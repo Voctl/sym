@@ -26,8 +26,6 @@ The syntax is still being worked on.
 
 ### Status
 
-Very early. Right now I'm working on the token definitions. The lexer is next.
-
 I'd like to eventually get into things like differentiation, expression simplification and numerical operations.
 
 ### Building
