@@ -1,18 +1,13 @@
-# sym
 
-<p align="center">
-<img src="docs/sym.jpg" width="200">
+Sym is a small math-oriented programming language written in C. I started this project because I wanted to build my own language and experiment with symbolic and numerical mathematics.
 
+The main idea behind Sym is simplicity. I want to keep the language small, understandable, and focused on mathematics. No virtual machine, no large runtime, just a compiler written in C.
 
-A small math-oriented programming language written in C.
+The language is still evolving, and its syntax is being worked on. I want to explore symbolic differentiation, expression simplification, numerical operations, and eventually make Sym a useful environment for mathematical computation.
 
-I'm writing this mostly because I wanted to build my own language and experiment with symbolic and numerical math.
+A small example of the current syntax:
 
-The idea is to keep it small. No VM, no big runtime, just a compiler written in C.
-
-### Example
-
-```text
+```c
 fn square(x: Real) -> Real = x * x;
 
 fn main() -> Int {
@@ -22,18 +17,8 @@ fn main() -> Int {
 }
 ```
 
-The syntax is still being worked on.
+Sym is a work in progress. The goal is not to build another enormous language, but to understand the process of designing and implementing one.
 
-### Status
+Build with `make`.
 
-I'd like to eventually get into things like differentiation, expression simplification and numerical operations.
-
-### Building
-
-``` makefile
-make
-```
-
-### License
-
-BSD 2-Clause
+Licensed under BSD 2-Clause.
