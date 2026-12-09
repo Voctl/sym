@@ -425,6 +425,19 @@ static void test_assign_to_parameter_in_block(void){
 static void test_loop_local_after_loop_lower_fails(void){
     check_lower_invalid("{ let i = 0; while (i < 1) { let t = 5; i = i + 1 } t }");
 }
+static void test_sparse_variable_execution(void){
+    IrModule *module = manual_module(5);
+    IrInstruction *ins = module->functions[0].instructions;
+    ins[1].op = IR_CONST; ins[1].destination = 1; ins[1].constant_value = 42.0;
+    ins[2].op = IR_DECLARE; ins[2].variable_id = 99; ins[2].source1 = 1;
+    ins[2].name = malloc(2); assert(ins[2].name != NULL); memcpy(ins[2].name, "x", 2);
+    ins[3].op = IR_LOAD; ins[3].destination = 2; ins[3].variable_id = 99;
+    ins[3].name = malloc(2); assert(ins[3].name != NULL); memcpy(ins[3].name, "x", 2);
+    ins[4].op = IR_RETURN; ins[4].source1 = 2;
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 42.0);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -481,6 +494,7 @@ int main(void){
     test_sibling_block_variables();
     test_assign_to_parameter_in_block();
     test_loop_local_after_loop_lower_fails();
+    test_sparse_variable_execution();
     puts("ir interpreter tests passed");
     return 0;
 }
