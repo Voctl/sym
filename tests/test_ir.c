@@ -265,6 +265,19 @@ static void test_invalid_ast_lowering(void){
     unknown->kind = STMT_EXPRESSION;
     stmt_free(unknown);
 }
+static void test_partial_lowering_failure(void){
+    Stmt **stmts = calloc(2, sizeof(*stmts));
+    assert(stmts != NULL);
+    stmts[0] = stmt_expression(expr_number("1", 1));
+    stmts[1] = stmt_expression(expr_number("bad", 3));
+    assert(stmts[0] != NULL && stmts[1] != NULL);
+    Stmt *block = stmt_block(stmts, 2);
+    assert(block != NULL);
+    IrModule *module = (IrModule *)1;
+    assert(ir_lower_statement(block, &module) == IR_LOWER_INVALID_AST);
+    assert(module == NULL);
+    stmt_free(block);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -282,6 +295,7 @@ int main(void){
     test_unique_temporaries();
     test_deterministic_repeated_lowering();
     test_invalid_ast_lowering();
+    test_partial_lowering_failure();
     puts("ir tests passed");
     return 0;
 }
