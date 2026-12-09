@@ -860,6 +860,14 @@ static void test_deep_nested_if_results(void){
     assert(last_return_source(fn) == 0);
     ir_module_free(module);
 }
+static void test_assign_in_loop_writes_result(void){
+    IrModule *module = lower_ok("fn f() { let i = 0; while (i < 2) { i = i + 1 } }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_STORE) == 2);
+    assert(count_op(fn, IR_MOV) >= 1);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -930,6 +938,7 @@ int main(void){
     test_partial_failure_in_while_body();
     test_deep_block_result_resets();
     test_deep_nested_if_results();
+    test_assign_in_loop_writes_result();
     puts("ir tests passed");
     return 0;
 }
