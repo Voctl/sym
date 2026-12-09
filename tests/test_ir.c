@@ -1,0 +1,93 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "parser.h"
+#include "tokenizer.h"
+#include "ast.h"
+#include "ir.h"
+#include "ir_lower.h"
+static Stmt *parse_stmt(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    return stmt;
+}
+static IrModule *lower_ok(const char *source){
+    Stmt *stmt = parse_stmt(source);
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    assert(module != NULL);
+    stmt_free(stmt);
+    return module;
+}
+static const IrFunction *find_function(const IrModule *module, const char *name){
+    for (size_t i = 0; i < module->function_count; i++){
+        if (strcmp(module->functions[i].name, name) == 0)
+            return &module->functions[i];
+    }
+    return NULL;
+}
+static size_t count_op(const IrFunction *function, IrOp op){
+    size_t count = 0;
+    for (size_t i = 0; i < function->instruction_count; i++){
+        if (function->instructions[i].op == op)
+            count++;
+    }
+    return count;
+}
+static char *printed(const IrModule *module){
+    FILE *file = tmpfile();
+    assert(file != NULL);
+    ir_print(file, module);
+    rewind(file);
+    size_t capacity = 256;
+    size_t length = 0;
+    char *buffer = malloc(capacity);
+    assert(buffer != NULL);
+    size_t n;
+    while ((n = fread(buffer + length, 1, capacity - length - 1, file)) > 0){
+        length += n;
+        if (capacity - length < 2){
+            capacity *= 2;
+            char *next = realloc(buffer, capacity);
+            assert(next != NULL);
+            buffer = next;
+        }
+    }
+    buffer[length] = '\0';
+    fclose(file);
+    return buffer;
+}
+static void test_module_construction(void){
+    IrModule *module = ir_module_new();
+    assert(module != NULL);
+    assert(module->function_count == 0);
+    ir_module_free(module);
+    ir_module_free(NULL);
+}
+static void test_constant_lowering(void){
+    IrModule *module = lower_ok("let x = 10");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(main_fn != NULL);
+    assert(main_fn->instruction_count >= 2);
+    assert(main_fn->instructions[0].op == IR_CONST);
+    assert(main_fn->instructions[0].destination == 0);
+    assert(main_fn->instructions[0].constant_value == 10.0);
+    assert(main_fn->instructions[1].op == IR_STORE);
+    char *text = printed(module);
+    assert(strstr(text, "%0 = const 10") != NULL);
+    assert(strstr(text, "store x, %0") != NULL);
+    free(text);
+    ir_module_free(module);
+}
+int main(void){
+    test_module_construction();
+    test_constant_lowering();
+    puts("ir tests passed");
+    return 0;
+}
