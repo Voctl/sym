@@ -206,6 +206,19 @@ static void test_builtin_arity_left_to_evaluator(void){
     assert(run(&env, "sin()", &result) == EVAL_ARGUMENT_COUNT);
     environment_free(&env);
 }
+static void test_user_function_from_environment(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn triple(x) { return x * 3 }", &result) == EVAL_OK);
+    Stmt *stmt = parse_stmt("triple(2)");
+    assert(semantic_analyze_in(stmt, &env) == SEMANTIC_OK);
+    stmt_free(stmt);
+    stmt = parse_stmt("quadruple(2)");
+    assert(semantic_analyze_in(stmt, &env) == SEMANTIC_UNDEFINED_FUNCTION);
+    stmt_free(stmt);
+    environment_free(&env);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -226,6 +239,7 @@ int main(void){
     test_repeated_analysis();
     test_short_circuit_still_checked_statically();
     test_builtin_arity_left_to_evaluator();
+    test_user_function_from_environment();
     puts("semantic tests passed");
     return 0;
 }
