@@ -972,6 +972,14 @@ static void test_null_then_branch(void){
     assert(module == NULL);
     stmt_free(stmt);
 }
+static void test_comparison_expression_result(void){
+    IrModule *module = lower_ok("fn f(x) { !x > 1 }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_MOV) == 1);
+    assert(count_op(fn, IR_UNARY) == 1);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1054,6 +1062,7 @@ int main(void){
     test_call_expression_result();
     test_null_while_body();
     test_null_then_branch();
+    test_comparison_expression_result();
     puts("ir tests passed");
     return 0;
 }
