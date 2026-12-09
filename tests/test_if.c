@@ -329,6 +329,10 @@ static void test_deep_nesting_recursion_limit(void){
         strcat(source, " }");
     check_status(source, EVAL_RECURSION_LIMIT);
 }
+static void test_if_inside_else_block(void){
+    check("if (false) { 1 } else { if (true) { 2 } else { 3 } }", 2);
+    check("if (false) { 1 } else { if (false) { 2 } }", 0);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -366,6 +370,7 @@ int main(void){
     test_comments_and_whitespace();
     test_else_if_short_circuit();
     test_deep_nesting_recursion_limit();
+    test_if_inside_else_block();
     puts("if tests passed");
     return 0;
 }
