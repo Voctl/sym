@@ -315,6 +315,14 @@ static void test_nested_function_lowering(void){
     assert(find_function(module, "inner") != NULL);
     ir_module_free(module);
 }
+static void test_expression_bodied_function(void){
+    IrModule *module = lower_ok("fn square(x) = x ^ 2");
+    const IrFunction *fn = find_function(module, "square");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_BINARY) == 1);
+    assert(count_op(fn, IR_RETURN) == 1);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -336,6 +344,7 @@ int main(void){
     test_ast_not_modified_by_lowering();
     test_empty_block_and_function();
     test_nested_function_lowering();
+    test_expression_bodied_function();
     puts("ir tests passed");
     return 0;
 }
