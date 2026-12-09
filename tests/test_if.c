@@ -306,6 +306,10 @@ static void test_condition_uses_outer_scope(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 10);
     environment_free(&env);
 }
+static void test_sequential_ifs_in_block(void){
+    check("{ let x = 0; if (true) { let x = 1; x }; if (true) { let x = 2; x } }", 2);
+    check("{ if (false) { 1 } if (true) { 2 } }", 2);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -339,6 +343,7 @@ int main(void){
     test_null_condition_if();
     test_repeated_parse_and_free();
     test_condition_uses_outer_scope();
+    test_sequential_ifs_in_block();
     puts("if tests passed");
     return 0;
 }
