@@ -133,6 +133,102 @@ static IrCfgStatus compute_dominators(IrCfgFunction *function){
     free(dom);
     return IR_CFG_OK;
 }
+static int dominates_block(const IrCfgFunction *function, int dominator, int block){
+    for (int current = block; current >= 0; current = function->blocks[current].immediate_dominator){
+        if (current == dominator)
+            return 1;
+        if (current == function->entry_block)
+            break;
+    }
+    return 0;
+}
+static IrCfgStatus compute_natural_loops(IrCfgFunction *function){
+    size_t count = function->block_count;
+    if (!count)
+        return IR_CFG_OK;
+    unsigned char *is_header = calloc(count, sizeof(*is_header));
+    unsigned char *in_loop = NULL;
+    size_t *stack = NULL;
+    IrCfgStatus status = IR_CFG_OK;
+    if (!is_header)
+        return IR_CFG_OUT_OF_MEMORY;
+    for (size_t u = 0; u < count; u++){
+        if (!function->blocks[u].reachable)
+            continue;
+        for (size_t s = 0; s < function->blocks[u].successor_count; s++){
+            int v = function->blocks[u].successor_ids[s];
+            if (v >= 0 && function->blocks[v].reachable && dominates_block(function, v, (int)u))
+                is_header[v] = 1;
+        }
+    }
+    for (size_t header = 0; header < count && status == IR_CFG_OK; header++){
+        if (!is_header[header])
+            continue;
+        in_loop = calloc(count, sizeof(*in_loop));
+        stack = malloc(count * sizeof(*stack));
+        if (!in_loop || !stack){
+            status = IR_CFG_OUT_OF_MEMORY;
+            break;
+        }
+        size_t depth = 0;
+        in_loop[header] = 1;
+        for (size_t u = 0; u < count; u++){
+            int has_back_edge = 0;
+            for (size_t s = 0; s < function->blocks[u].successor_count; s++){
+                if (function->blocks[u].successor_ids[s] == (int)header)
+                    has_back_edge = 1;
+            }
+            if (has_back_edge && function->blocks[u].reachable && !in_loop[u]){
+                in_loop[u] = 1;
+                stack[depth++] = u;
+            }
+        }
+        while (depth){
+            size_t current = stack[--depth];
+            for (size_t p = 0; p < function->blocks[current].predecessor_count; p++){
+                int pred = function->blocks[current].predecessor_ids[p];
+                if (pred >= 0 && function->blocks[pred].reachable && !in_loop[pred]){
+                    in_loop[pred] = 1;
+                    stack[depth++] = (size_t)pred;
+                }
+            }
+        }
+        size_t loop_size = 0;
+        for (size_t i = 0; i < count; i++){
+            if (in_loop[i])
+                loop_size++;
+        }
+        IrNaturalLoop *loops = realloc(function->loops, (function->loop_count + 1) * sizeof(*loops));
+        if (!loops){
+            status = IR_CFG_OUT_OF_MEMORY;
+            break;
+        }
+        function->loops = loops;
+        IrNaturalLoop *loop = &loops[function->loop_count];
+        memset(loop, 0, sizeof(*loop));
+        loop->header_block = (int)header;
+        loop->block_ids = malloc(loop_size * sizeof(*loop->block_ids));
+        if (!loop->block_ids){
+            status = IR_CFG_OUT_OF_MEMORY;
+            break;
+        }
+        size_t next = 0;
+        for (size_t i = 0; i < count; i++){
+            if (in_loop[i])
+                loop->block_ids[next++] = (int)i;
+        }
+        loop->block_count = loop_size;
+        function->loop_count++;
+        free(in_loop);
+        in_loop = NULL;
+        free(stack);
+        stack = NULL;
+    }
+    free(stack);
+    free(in_loop);
+    free(is_header);
+    return status;
+}
 static IrCfgStatus build_function_cfg(const IrFunction *function, IrCfgFunction *out){
     memset(out, 0, sizeof(*out));
     out->function_id = function->id;
@@ -252,6 +348,8 @@ static IrCfgStatus build_function_cfg(const IrFunction *function, IrCfgFunction 
     }
     if (status == IR_CFG_OK)
         status = compute_dominators(out);
+    if (status == IR_CFG_OK)
+        status = compute_natural_loops(out);
 done:
     free(stack);
     free(pred_capacities);
