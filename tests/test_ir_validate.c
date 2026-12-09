@@ -147,6 +147,14 @@ static void test_invalid_result_slot(void){
     assert(ir_validate(module) == IR_VALID_INVALID_RESULT_SLOT);
     ir_module_free(module);
 }
+static void test_undefined_temporary_return(void){
+    IrModule *module = manual_module(2);
+    init_result_slot(module);
+    at(module, 1)->op = IR_RETURN;
+    at(module, 1)->source1 = 7;
+    assert(ir_validate(module) == IR_VALID_UNDEFINED_TEMPORARY);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -154,6 +162,7 @@ int main(void){
     test_invalid_function_metadata();
     test_duplicate_function_names();
     test_invalid_result_slot();
+    test_undefined_temporary_return();
     puts("ir validation tests passed");
     return 0;
 }
