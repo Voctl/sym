@@ -535,6 +535,12 @@ static void test_loop_carried_temporary_valid(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_repeated_validation(void){
+    IrModule *module = lower_ok("{ let i = 0; while (i < 3) { if (i == 1) { i = 9 } i = i + 1 } }");
+    for (int i = 0; i < 20; i++)
+        assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -574,6 +580,7 @@ int main(void){
     test_binary_unary_undefined_sources();
     test_lowered_short_circuit_validates();
     test_loop_carried_temporary_valid();
+    test_repeated_validation();
     puts("ir validation tests passed");
     return 0;
 }
