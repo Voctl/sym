@@ -299,6 +299,9 @@ static void test_repeated_parse_analyze_free(void){
         stmt_free(stmt);
     }
 }
+static void test_block_function_forward_reference(void){
+    check_semantic("{ fn a() { return b() } fn b() { return 1 } a() }", SEMANTIC_OK);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -330,6 +333,7 @@ int main(void){
     test_analyze_in_parent_chain();
     test_multiline_program();
     test_repeated_parse_analyze_free();
+    test_block_function_forward_reference();
     puts("semantic tests passed");
     return 0;
 }
