@@ -676,6 +676,167 @@ static IrOptStatus unreachable_pass(IrFunction *function){
     function->instruction_count = kept;
     return IR_OPT_OK;
 }
+static int instruction_uses_temp(const IrInstruction *instruction, int id){
+    switch (instruction->op){
+    case IR_MOV:
+    case IR_STORE:
+    case IR_DECLARE:
+    case IR_UNARY:
+    case IR_BRANCH:
+    case IR_RETURN:
+        return instruction->source1 == id;
+    case IR_BINARY:
+        return instruction->source1 == id || instruction->source2 == id;
+    case IR_CALL:
+        for (size_t i = 0; i < instruction->argument_count; i++){
+            if (instruction->arguments[i] == id)
+                return 1;
+        }
+        return 0;
+    default:
+        return 0;
+    }
+}
+static int is_removable_dead(const IrInstruction *instruction){
+    if (instruction->destination == 0)
+        return 0;
+    switch (instruction->op){
+    case IR_CONST:
+    case IR_MOV:
+    case IR_UNARY:
+        return 1;
+    case IR_BINARY:
+        return instruction->binary_op == BINARY_EQ || instruction->binary_op == BINARY_NE ||
+               instruction->binary_op == BINARY_LT || instruction->binary_op == BINARY_LE ||
+               instruction->binary_op == BINARY_GT || instruction->binary_op == BINARY_GE ||
+               instruction->binary_op == BINARY_AND || instruction->binary_op == BINARY_OR;
+    default:
+        return 0;
+    }
+}
+static IrOptStatus dead_pass(IrFunction *function){
+    int removed_any = 1;
+    while (removed_any){
+        removed_any = 0;
+        size_t count = function->instruction_count;
+        if (!count)
+            return IR_OPT_OK;
+        int *ids = NULL;
+        size_t id_count = 0;
+        IrOptStatus status = collect_temp_ids(function, &ids, &id_count);
+        if (status != IR_OPT_OK)
+            return status;
+        if (!id_count){
+            free(ids);
+            return IR_OPT_OK;
+        }
+        OptLabel *labels = NULL;
+        size_t label_count = 0;
+        for (size_t i = 0; i < count; i++){
+            if (function->instructions[i].op == IR_LABEL)
+                label_count++;
+        }
+        if (label_count){
+            labels = malloc(label_count * sizeof(*labels));
+            if (!labels){
+                free(ids);
+                return IR_OPT_OUT_OF_MEMORY;
+            }
+            size_t next = 0;
+            for (size_t i = 0; i < count; i++){
+                if (function->instructions[i].op == IR_LABEL){
+                    labels[next].label = function->instructions[i].label;
+                    labels[next].index = i;
+                    next++;
+                }
+            }
+            if (label_count > 1)
+                qsort(labels, label_count, sizeof(*labels), compare_opt_labels);
+        }
+        size_t words = (id_count + 63) / 64;
+        if (count > SIZE_MAX / (words * sizeof(unsigned long long))){
+            free(labels);
+            free(ids);
+            return IR_OPT_OUT_OF_MEMORY;
+        }
+        unsigned long long *live_in = calloc(count * words, sizeof(*live_in));
+        unsigned long long *live_out = calloc(count * words, sizeof(*live_out));
+        if (!live_in || !live_out){
+            free(live_in);
+            free(live_out);
+            free(labels);
+            free(ids);
+            return IR_OPT_OUT_OF_MEMORY;
+        }
+        int changed = 1;
+        while (changed){
+            changed = 0;
+            for (size_t rev = count; rev > 0; rev--){
+                size_t i = rev - 1;
+                const IrInstruction *instruction = &function->instructions[i];
+                unsigned long long *out_bits = &live_out[i * words];
+                memset(out_bits, 0, words * sizeof(*out_bits));
+                size_t successors[2];
+                size_t successor_count = 0;
+                if (instruction->op == IR_JUMP || instruction->op == IR_BRANCH){
+                    OptLabel key;
+                    key.label = instruction->label;
+                    key.index = 0;
+                    const OptLabel *found = label_count ? bsearch(&key, labels, label_count, sizeof(*labels), compare_opt_labels) : NULL;
+                    if (found)
+                        successors[successor_count++] = found->index;
+                    if (instruction->op == IR_BRANCH && i + 1 < count)
+                        successors[successor_count++] = i + 1;
+                } else if (instruction->op != IR_RETURN && i + 1 < count){
+                    successors[successor_count++] = i + 1;
+                }
+                for (size_t s = 0; s < successor_count; s++){
+                    for (size_t w = 0; w < words; w++)
+                        out_bits[w] |= live_in[successors[s] * words + w];
+                }
+                unsigned long long *in_bits = &live_in[i * words];
+                for (size_t w = 0; w < words; w++){
+                    unsigned long long before = in_bits[w];
+                    in_bits[w] = out_bits[w];
+                    int definition = instruction_definition_opt(instruction);
+                    if (definition >= 0){
+                        int column = temp_column_opt(ids, id_count, definition);
+                        if (column >= 0 && (int)(column / 64) == (int)w)
+                            in_bits[w] &= ~(1ULL << (column % 64));
+                    }
+                    for (size_t c = 0; c < id_count; c++){
+                        if (instruction_uses_temp(instruction, ids[c]) && (int)(c / 64) == (int)w)
+                            in_bits[w] |= 1ULL << (c % 64);
+                    }
+                    if (in_bits[w] != before)
+                        changed = 1;
+                }
+            }
+        }
+        size_t kept = 0;
+        for (size_t i = 0; i < count; i++){
+            IrInstruction *instruction = &function->instructions[i];
+            int definition = instruction_definition_opt(instruction);
+            int column = definition >= 0 ? temp_column_opt(ids, id_count, definition) : -1;
+            int live = column >= 0 && ((live_out[i * words + column / 64] >> (column % 64)) & 1ULL);
+            if (is_removable_dead(instruction) && column >= 0 && !live){
+                free(instruction->name);
+                free(instruction->arguments);
+                removed_any = 1;
+            } else {
+                function->instructions[kept++] = *instruction;
+            }
+        }
+        function->instruction_count = kept;
+        free(live_out);
+        free(live_in);
+        free(labels);
+        free(ids);
+        if (kept == count)
+            break;
+    }
+    return IR_OPT_OK;
+}
 static IrOptStatus optimize_function_inplace(IrFunction *function, const IrOptOptions *options){
     if (options->unreachable_code){
         IrOptStatus status = unreachable_pass(function);
@@ -699,6 +860,11 @@ static IrOptStatus optimize_function_inplace(IrFunction *function, const IrOptOp
     }
     if (options->algebraic){
         IrOptStatus status = algebraic_pass(function);
+        if (status != IR_OPT_OK)
+            return status;
+    }
+    if (options->dead_code){
+        IrOptStatus status = dead_pass(function);
         if (status != IR_OPT_OK)
             return status;
     }
