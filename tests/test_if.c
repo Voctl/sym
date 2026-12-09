@@ -223,6 +223,15 @@ static void test_else_if_recursion_limit(void){
     strcat(source, "{ 9 }");
     check_status(source, EVAL_RECURSION_LIMIT);
 }
+static void test_functions_with_if(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn positive(x) = x > 0", &result) == EVAL_OK);
+    assert(run(&env, "if (positive(5)) { 1 } else { 0 }", &result) == EVAL_OK && result == 1);
+    assert(run(&env, "{ fn double(x) = x * 2; if (double(3) == 6) { double(10) } }", &result) == EVAL_OK && result == 20);
+    environment_free(&env);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -244,6 +253,7 @@ int main(void){
     test_manual_if_ownership();
     test_deep_nested_ifs();
     test_else_if_recursion_limit();
+    test_functions_with_if();
     puts("if tests passed");
     return 0;
 }
