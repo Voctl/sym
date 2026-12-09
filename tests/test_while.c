@@ -364,6 +364,16 @@ static void test_repeated_parse_and_free(void){
         stmt_free(stmt);
     }
 }
+static void test_while_prefixed_identifier(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let whilex = 1", &result) == EVAL_OK);
+    assert(run(&env, "whilex = whilex + 1", &result) == EVAL_OK && result == 2);
+    assert(run(&env, "while (whilex < 4) { whilex = whilex + 1 }", &result) == EVAL_OK);
+    assert(run(&env, "whilex", &result) == EVAL_OK && result == 4);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -400,6 +410,7 @@ int main(void){
     test_while_token();
     test_multiline_examples();
     test_repeated_parse_and_free();
+    test_while_prefixed_identifier();
     puts("while tests passed");
     return 0;
 }
