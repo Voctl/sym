@@ -515,6 +515,11 @@ static void test_binary_unary_undefined_sources(void){
     assert(ir_validate(module) == IR_VALID_UNDEFINED_TEMPORARY);
     ir_module_free(module);
 }
+static void test_lowered_short_circuit_validates(void){
+    IrModule *module = lower_ok("{ let a = true && false; let b = true || false; a && b }");
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -552,6 +557,7 @@ int main(void){
     test_store_undefined_temporary();
     test_branch_undefined_temporary();
     test_binary_unary_undefined_sources();
+    test_lowered_short_circuit_validates();
     puts("ir validation tests passed");
     return 0;
 }
