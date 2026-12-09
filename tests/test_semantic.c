@@ -333,6 +333,10 @@ static void test_symbolic_features_unaffected(void){
     expr_free(derivative);
     expr_free(simplified);
 }
+static void test_loop_local_not_visible_after(void){
+    check_semantic("{ let i = 0; while (i < 1) { let t = 5; i = i + 1 } t }", SEMANTIC_UNDEFINED_VARIABLE);
+    check_semantic("{ let i = 0; while (i < 1) { let t = 5; i = t } }", SEMANTIC_OK);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -368,6 +372,7 @@ int main(void){
     test_else_if_analysis();
     test_analysis_does_not_mutate_environment();
     test_symbolic_features_unaffected();
+    test_loop_local_not_visible_after();
     puts("semantic tests passed");
     return 0;
 }
