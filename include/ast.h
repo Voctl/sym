@@ -103,5 +103,7 @@ Stmt *stmt_let(const char *name, size_t length, Expr *initializer);
 Stmt *stmt_function(const char *name, size_t length, char **parameters, size_t parameter_count, Expr *body);
 Stmt *stmt_block(Stmt **statements, size_t statement_count);
 Stmt *stmt_if(Expr *condition, Stmt *then_branch, Stmt *else_branch);
+Stmt *stmt_assign(const char *name, size_t length, Expr *value);
+Stmt *stmt_while(Expr *condition, Stmt *body);
 void stmt_free(Stmt *stmt);
 #endif
