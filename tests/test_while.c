@@ -332,6 +332,11 @@ static void test_assign_in_deep_blocks(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 11);
     environment_free(&env);
 }
+static void test_while_in_block_result(void){
+    check("{ let i = 0; while (i < 2) { i = i + 1; i } }", 2);
+    check("{ let i = 0; while (i < 2) { i = i + 1 }; 99 }", 99);
+    check("while (false) { 1 };", 0);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -363,6 +368,7 @@ int main(void){
     test_loop_budget_resets_between_statements();
     test_deep_nested_while_limit();
     test_assign_in_deep_blocks();
+    test_while_in_block_result();
     puts("while tests passed");
     return 0;
 }
