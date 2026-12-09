@@ -179,6 +179,17 @@ static void test_with_variables(void){
     assert(run(&env, "!flag", &result) == EVAL_OK && result == 1);
     environment_free(&env);
 }
+static void test_in_user_function(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn in_range(x) = x >= 0 && x <= 10", &result) == EVAL_OK);
+    assert(run(&env, "in_range(5)", &result) == EVAL_OK && result == 1);
+    assert(run(&env, "in_range(50)", &result) == EVAL_OK && result == 0);
+    assert(run(&env, "fn both(a, b) = a && b", &result) == EVAL_OK);
+    assert(run(&env, "both(true, !false)", &result) == EVAL_OK && result == 1);
+    environment_free(&env);
+}
 int main(void){
     test_literals();
     test_not();
@@ -193,6 +204,7 @@ int main(void){
     test_invalid_expressions();
     test_chained_operators();
     test_with_variables();
+    test_in_user_function();
     puts("boolean tests passed");
     return 0;
 }
