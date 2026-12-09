@@ -661,6 +661,9 @@ static void test_call_between_redefinitions(void){
 static void test_mutual_call_before_declarations(void){
     check_both("{ let r = even(2); fn even(n) { if (n == 0) { return true } return odd(n - 1) } fn odd(n) { if (n == 0) { return false } return even(n - 1) } r }", 1);
 }
+static void test_forward_call_in_function_body(void){
+    check_both("{ fn outer() { let r = inner(); fn inner() { return 9 } return r } outer() }", 9);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -727,6 +730,7 @@ int main(void){
     test_forward_call_matches_evaluator();
     test_call_between_redefinitions();
     test_mutual_call_before_declarations();
+    test_forward_call_in_function_body();
     test_function_shadow_in_else();
     test_triple_function_shadowing();
     test_function_shadow_in_loop();
