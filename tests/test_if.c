@@ -271,6 +271,11 @@ static void test_branch_error_cleanup(void){
     assert(run(&env, "y", &result) == EVAL_UNDEFINED_SYMBOL);
     environment_free(&env);
 }
+static void test_if_is_not_expression(void){
+    check_status("let x = if (true) { 1 }", EVAL_INVALID_EXPRESSION);
+    check_status("fn f() = if (true) { 1 }", EVAL_INVALID_EXPRESSION);
+    check_status("1 + if (true) { 1 }", EVAL_INVALID_EXPRESSION);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -299,6 +304,7 @@ int main(void){
     test_if_semicolons();
     test_parenthesized_conditions();
     test_branch_error_cleanup();
+    test_if_is_not_expression();
     puts("if tests passed");
     return 0;
 }
