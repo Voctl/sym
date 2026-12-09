@@ -268,6 +268,10 @@ static void test_deep_nesting_analysis(void){
     strcat(source, " }");
     check_semantic(source, SEMANTIC_OK);
 }
+static void test_boolean_expressions(void){
+    check_semantic("{ let x = 1; x > 0 && x < 10 || false }", SEMANTIC_OK);
+    check_semantic("{ let x = 1; !x && missing }", SEMANTIC_UNDEFINED_VARIABLE);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -295,6 +299,7 @@ int main(void){
     test_invalid_function_headers();
     test_eval_is_builtin_function();
     test_deep_nesting_analysis();
+    test_boolean_expressions();
     puts("semantic tests passed");
     return 0;
 }
