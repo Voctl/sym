@@ -161,6 +161,110 @@ static IrValidateStatus validate_labels(const IrFunction *function){
     free(labels);
     return status;
 }
+static LabelEntry *build_label_map(const IrFunction *function, size_t *count_out, IrValidateStatus *status_out){
+    size_t label_count = 0;
+    for (size_t i = 0; i < function->instruction_count; i++){
+        if (function->instructions[i].op == IR_LABEL)
+            label_count++;
+    }
+    *count_out = label_count;
+    LabelEntry *labels = NULL;
+    if (label_count){
+        if (label_count > SIZE_MAX / sizeof(*labels)){
+            *status_out = IR_VALID_OUT_OF_MEMORY;
+            return NULL;
+        }
+        labels = malloc(label_count * sizeof(*labels));
+        if (!labels){
+            *status_out = IR_VALID_OUT_OF_MEMORY;
+            return NULL;
+        }
+    }
+    size_t next = 0;
+    for (size_t i = 0; i < function->instruction_count; i++){
+        if (function->instructions[i].op == IR_LABEL){
+            labels[next].label = function->instructions[i].label;
+            labels[next].index = i;
+            next++;
+        }
+    }
+    if (label_count > 1)
+        qsort(labels, label_count, sizeof(*labels), compare_labels);
+    *status_out = IR_VALID_OK;
+    return labels;
+}
+static size_t instruction_successors(const IrFunction *function, const LabelEntry *labels, size_t label_count, size_t index, size_t successors[2]){
+    const IrInstruction *instruction = &function->instructions[index];
+    if (instruction->op == IR_RETURN)
+        return 0;
+    if (instruction->op == IR_JUMP){
+        const LabelEntry *target = find_label(labels, label_count, instruction->label);
+        if (!target)
+            return 0;
+        successors[0] = target->index;
+        return 1;
+    }
+    if (instruction->op == IR_BRANCH){
+        const LabelEntry *target = find_label(labels, label_count, instruction->label);
+        size_t count = 0;
+        if (target)
+            successors[count++] = target->index;
+        if (index + 1 < function->instruction_count)
+            successors[count++] = index + 1;
+        return count;
+    }
+    if (index + 1 < function->instruction_count){
+        successors[0] = index + 1;
+        return 1;
+    }
+    return 0;
+}
+static IrValidateStatus validate_control_flow(const IrFunction *function){
+    size_t count = function->instruction_count;
+    if (!count)
+        return IR_VALID_INVALID_RETURN;
+    const IrInstruction *last = &function->instructions[count - 1];
+    if (last->op != IR_RETURN && last->op != IR_JUMP)
+        return IR_VALID_INVALID_RETURN;
+    size_t label_count = 0;
+    IrValidateStatus status = IR_VALID_OK;
+    LabelEntry *labels = build_label_map(function, &label_count, &status);
+    if (status != IR_VALID_OK)
+        return status;
+    if (count > SIZE_MAX / sizeof(size_t) || count > SIZE_MAX / sizeof(unsigned char)){
+        free(labels);
+        return IR_VALID_OUT_OF_MEMORY;
+    }
+    size_t *stack = malloc(count * sizeof(*stack));
+    unsigned char *reachable = calloc(count, sizeof(*reachable));
+    if (!stack || !reachable){
+        free(stack);
+        free(reachable);
+        free(labels);
+        return IR_VALID_OUT_OF_MEMORY;
+    }
+    size_t depth = 0;
+    stack[depth++] = 0;
+    reachable[0] = 1;
+    int has_return = 0;
+    while (depth){
+        size_t index = stack[--depth];
+        if (function->instructions[index].op == IR_RETURN)
+            has_return = 1;
+        size_t successors[2];
+        size_t successor_count = instruction_successors(function, labels, label_count, index, successors);
+        for (size_t i = 0; i < successor_count; i++){
+            if (!reachable[successors[i]]){
+                reachable[successors[i]] = 1;
+                stack[depth++] = successors[i];
+            }
+        }
+    }
+    free(stack);
+    free(reachable);
+    free(labels);
+    return has_return ? IR_VALID_OK : IR_VALID_INVALID_RETURN;
+}
 IrValidateStatus ir_validate(const IrModule *module){
     if (!module)
         return IR_VALID_INVALID_MODULE;
@@ -174,6 +278,9 @@ IrValidateStatus ir_validate(const IrModule *module){
         if (status != IR_VALID_OK)
             return status;
         status = validate_labels(&module->functions[i]);
+        if (status != IR_VALID_OK)
+            return status;
+        status = validate_control_flow(&module->functions[i]);
         if (status != IR_VALID_OK)
             return status;
     }
