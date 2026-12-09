@@ -14,7 +14,8 @@ typedef enum {
 } ExprKind;
 typedef enum {
     UNARY_POSITIVE,
-    UNARY_NEGATIVE
+    UNARY_NEGATIVE,
+    UNARY_NOT
 } UnaryOp;
 typedef enum {
     BINARY_ADD,

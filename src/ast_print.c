@@ -72,7 +72,7 @@ static void print_node(FILE *stream, const Expr *expr, int parent_precedence, in
         fputs(expr->as.symbol.name, stream);
         break;
     case EXPR_UNARY:
-        fputc(expr->as.unary.op == UNARY_NEGATIVE ? '-' : '+', stream);
+        fputc(expr->as.unary.op == UNARY_NEGATIVE ? '-' : expr->as.unary.op == UNARY_NOT ? '!' : '+', stream);
         print_node(stream, expr->as.unary.operand, current_precedence, 0, BINARY_ADD);
         break;
     case EXPR_BINARY:
