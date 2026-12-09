@@ -269,9 +269,57 @@ static IrInterpreterStatus apply_binary(BinaryOp op, double left, double right, 
     *result = value;
     return IR_INTERPRETER_OK;
 }
+typedef double (*MathFunction)(double);
+static const struct {
+    const char *name;
+    MathFunction function;
+} builtin_functions[] = {
+    {"sin", sin}, {"cos", cos}, {"tan", tan}, {"asin", asin},
+    {"acos", acos}, {"atan", atan}, {"sqrt", sqrt}, {"abs", fabs},
+    {"log", log}, {"log10", log10}, {"log2", log2}, {"exp", exp},
+    {"floor", floor}, {"ceil", ceil}, {"round", round}
+};
+static int try_builtin(const char *name, const double *arguments, size_t argument_count, double *result, IrInterpreterStatus *status){
+    if (strcmp(name, "pow") == 0){
+        if (argument_count != 2){
+            *status = IR_INTERPRETER_INVALID_ARGUMENT_COUNT;
+            return 1;
+        }
+        errno = 0;
+        double value = pow(arguments[0], arguments[1]);
+        if (errno == EDOM || errno == ERANGE || !isfinite(value)){
+            *status = IR_INTERPRETER_RUNTIME_ERROR;
+            return 1;
+        }
+        *result = value;
+        *status = IR_INTERPRETER_OK;
+        return 1;
+    }
+    for (size_t i = 0; i < sizeof(builtin_functions) / sizeof(builtin_functions[0]); i++){
+        if (strcmp(name, builtin_functions[i].name) != 0)
+            continue;
+        if (argument_count != 1){
+            *status = IR_INTERPRETER_INVALID_ARGUMENT_COUNT;
+            return 1;
+        }
+        errno = 0;
+        double value = builtin_functions[i].function(arguments[0]);
+        if (errno == EDOM || errno == ERANGE || !isfinite(value)){
+            *status = IR_INTERPRETER_RUNTIME_ERROR;
+            return 1;
+        }
+        *result = value;
+        *status = IR_INTERPRETER_OK;
+        return 1;
+    }
+    return 0;
+}
 static const IrFunction *find_function(const IrModule *module, const char *name);
 static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, const double *arguments, size_t argument_count, unsigned depth, double *result);
 static IrInterpreterStatus call_function(ExecCtx *ctx, const char *name, const double *arguments, size_t argument_count, unsigned depth, double *result){
+    IrInterpreterStatus builtin_status = IR_INTERPRETER_OK;
+    if (try_builtin(name, arguments, argument_count, result, &builtin_status))
+        return builtin_status;
     const IrFunction *function = find_function(ctx->module, name);
     if (!function)
         return IR_INTERPRETER_UNDEFINED_FUNCTION;
