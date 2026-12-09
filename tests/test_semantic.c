@@ -234,6 +234,21 @@ static void test_call_arguments_checked(void){
     check_semantic("{ let x = 1; pow(x, missing) }", SEMANTIC_UNDEFINED_VARIABLE);
     check_semantic("{ let x = 1; sin(x) + cos(x) }", SEMANTIC_OK);
 }
+static void test_invalid_function_headers(void){
+    Stmt *stmt = stmt_function("", 0, NULL, 0, stmt_expression(expr_number("1", 1)));
+    assert(stmt != NULL);
+    assert(semantic_analyze(stmt) == SEMANTIC_INVALID_EXPRESSION);
+    stmt_free(stmt);
+    char **params = calloc(1, sizeof(*params));
+    assert(params != NULL);
+    params[0] = malloc(1);
+    assert(params[0] != NULL);
+    params[0][0] = '\0';
+    stmt = stmt_function("f", 1, params, 1, stmt_expression(expr_number("1", 1)));
+    assert(stmt != NULL);
+    assert(semantic_analyze(stmt) == SEMANTIC_INVALID_EXPRESSION);
+    stmt_free(stmt);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -258,6 +273,7 @@ int main(void){
     test_return_nesting_validation();
     test_assignment_in_functions();
     test_call_arguments_checked();
+    test_invalid_function_headers();
     puts("semantic tests passed");
     return 0;
 }
