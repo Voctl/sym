@@ -180,6 +180,12 @@ static void test_sibling_blocks(void){
     check("{ { let x = 1; x } }", 1);
     environment_free(&env);
 }
+static void test_boolean_inside_blocks(void){
+    check("{ let x = 5; x > 3 && x < 10 }", 1);
+    check("{ false && undefined_symbol }", 0);
+    check("{ true || undefined_symbol }", 1);
+    check("{ let flag = !false; flag }", 1);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -196,6 +202,7 @@ int main(void){
     test_function_inside_block();
     test_outer_function_called_in_block();
     test_sibling_blocks();
+    test_boolean_inside_blocks();
     puts("block tests passed");
     return 0;
 }
