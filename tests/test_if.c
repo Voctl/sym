@@ -243,6 +243,14 @@ static void test_condition_precedence(void){
     check("if ((1 < 2) == true) { 1 } else { 0 }", 1);
     check("if (2 ^ 3 == 8) { 1 } else { 0 }", 1);
 }
+static void test_if_tokens(void){
+    Lexer lexer;
+    lexer_init(&lexer, "if else ifx elsey");
+    assert(lexer_next_token(&lexer).kind == TOKEN_IF);
+    assert(lexer_next_token(&lexer).kind == TOKEN_ELSE);
+    assert(lexer_next_token(&lexer).kind == TOKEN_IDENT);
+    assert(lexer_next_token(&lexer).kind == TOKEN_IDENT);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -267,6 +275,7 @@ int main(void){
     test_functions_with_if();
     test_multiline_examples();
     test_condition_precedence();
+    test_if_tokens();
     puts("if tests passed");
     return 0;
 }
