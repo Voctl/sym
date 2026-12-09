@@ -115,7 +115,7 @@ static int is_valid_binary_op(BinaryOp op){
 static int is_valid_unary_op(UnaryOp op){
     return op >= UNARY_POSITIVE && op <= UNARY_NOT;
 }
-static IrValidateStatus validate_instructions(const IrModule *module, const IrFunction *function){
+static IrValidateStatus validate_instructions(const IrModule *module, const IrFunction *function, IrValidateDiagnostic *diag){
     if (function->instruction_count && !function->instructions)
         return IR_VALID_INVALID_FUNCTION;
     if (!function->instruction_count)
@@ -125,6 +125,11 @@ static IrValidateStatus validate_instructions(const IrModule *module, const IrFu
         return IR_VALID_INVALID_RESULT_SLOT;
     for (size_t i = 0; i < function->instruction_count; i++){
         const IrInstruction *instruction = &function->instructions[i];
+        if (diag){
+            diag->instruction_index = i;
+            diag->line = instruction->line;
+            diag->column = instruction->column;
+        }
         switch (instruction->op){
         case IR_CONST:
             if (instruction->destination < 0)
@@ -198,7 +203,7 @@ static IrValidateStatus validate_instructions(const IrModule *module, const IrFu
     }
     return IR_VALID_OK;
 }
-static IrValidateStatus validate_labels(const IrFunction *function){
+static IrValidateStatus validate_labels(const IrFunction *function, IrValidateDiagnostic *diag){
     size_t label_count = 0;
     for (size_t i = 0; i < function->instruction_count; i++){
         if (function->instructions[i].op == IR_LABEL)
@@ -225,14 +230,25 @@ static IrValidateStatus validate_labels(const IrFunction *function){
     IrValidateStatus status = IR_VALID_OK;
     for (size_t i = 1; i < label_count; i++){
         if (labels[i].label == labels[i - 1].label){
+            if (diag){
+                diag->instruction_index = labels[i].index;
+                diag->line = function->instructions[labels[i].index].line;
+                diag->column = function->instructions[labels[i].index].column;
+            }
             status = IR_VALID_DUPLICATE_LABEL;
             break;
         }
     }
     for (size_t i = 0; status == IR_VALID_OK && i < function->instruction_count; i++){
         const IrInstruction *instruction = &function->instructions[i];
-        if ((instruction->op == IR_JUMP || instruction->op == IR_BRANCH) && !find_label(labels, label_count, instruction->label))
+        if ((instruction->op == IR_JUMP || instruction->op == IR_BRANCH) && !find_label(labels, label_count, instruction->label)){
+            if (diag){
+                diag->instruction_index = i;
+                diag->line = instruction->line;
+                diag->column = instruction->column;
+            }
             status = IR_VALID_UNDEFINED_LABEL;
+        }
     }
     free(labels);
     return status;
@@ -327,13 +343,19 @@ static IrValidateStatus compute_reachable(const IrFunction *function, const Labe
     *reachable_out = reachable;
     return IR_VALID_OK;
 }
-static IrValidateStatus validate_control_flow(const IrFunction *function){
+static IrValidateStatus validate_control_flow(const IrFunction *function, IrValidateDiagnostic *diag){
     size_t count = function->instruction_count;
     if (!count)
         return IR_VALID_INVALID_RETURN;
     const IrInstruction *last = &function->instructions[count - 1];
-    if (last->op != IR_RETURN && last->op != IR_JUMP)
+    if (last->op != IR_RETURN && last->op != IR_JUMP){
+        if (diag){
+            diag->instruction_index = count - 1;
+            diag->line = last->line;
+            diag->column = last->column;
+        }
         return IR_VALID_INVALID_RETURN;
+    }
     size_t label_count = 0;
     IrValidateStatus status = IR_VALID_OK;
     LabelEntry *labels = build_label_map(function, &label_count, &status);
@@ -479,7 +501,7 @@ static int all_uses_defined(const IrInstruction *instruction, const int *ids, si
         return 1;
     }
 }
-static IrValidateStatus validate_temporary_uses(const IrFunction *function){
+static IrValidateStatus validate_temporary_uses(const IrFunction *function, IrValidateDiagnostic *diag){
     size_t count = function->instruction_count;
     size_t label_count = 0;
     IrValidateStatus status = IR_VALID_OK;
@@ -542,8 +564,14 @@ static IrValidateStatus validate_temporary_uses(const IrFunction *function){
             }
         }
         for (size_t i = 0; i < count && status == IR_VALID_OK; i++){
-            if (reachable[i] && !all_uses_defined(&function->instructions[i], ids, id_count, &in_bits[i * words]))
+            if (reachable[i] && !all_uses_defined(&function->instructions[i], ids, id_count, &in_bits[i * words])){
+                if (diag){
+                    diag->instruction_index = i;
+                    diag->line = function->instructions[i].line;
+                    diag->column = function->instructions[i].column;
+                }
                 status = IR_VALID_UNDEFINED_TEMPORARY;
+            }
         }
     }
     free(scratch);
@@ -553,7 +581,7 @@ static IrValidateStatus validate_temporary_uses(const IrFunction *function){
     free(labels);
     return status;
 }
-static IrValidateStatus validate_variable_bindings(const IrFunction *function){
+static IrValidateStatus validate_variable_bindings(const IrFunction *function, IrValidateDiagnostic *diag){
     size_t count = function->instruction_count;
     size_t label_count = 0;
     IrValidateStatus status = IR_VALID_OK;
@@ -677,8 +705,14 @@ static IrValidateStatus validate_variable_bindings(const IrFunction *function){
                 continue;
             if (instruction->op == IR_LOAD || instruction->op == IR_STORE){
                 int column = temp_column(ids, id_count, instruction->variable_id);
-                if (column < 0 || !use_is_defined(&in_bits[i * words], column))
+                if (column < 0 || !use_is_defined(&in_bits[i * words], column)){
+                    if (diag){
+                        diag->instruction_index = i;
+                        diag->line = instruction->line;
+                        diag->column = instruction->column;
+                    }
                     status = IR_VALID_UNDEFINED_VARIABLE;
+                }
             }
         }
     }
@@ -689,32 +723,66 @@ static IrValidateStatus validate_variable_bindings(const IrFunction *function){
     free(labels);
     return status;
 }
-IrValidateStatus ir_validate(const IrModule *module){
-    if (!module)
+IrValidateStatus ir_validate_diag(const IrModule *module, IrValidateDiagnostic *diagnostic){
+    if (diagnostic){
+        memset(diagnostic, 0, sizeof(*diagnostic));
+        diagnostic->function_index = SIZE_MAX;
+        diagnostic->instruction_index = SIZE_MAX;
+    }
+    if (!module){
+        if (diagnostic)
+            diagnostic->status = IR_VALID_INVALID_MODULE;
         return IR_VALID_INVALID_MODULE;
-    if (module->function_count && !module->functions)
+    }
+    if (module->function_count && !module->functions){
+        if (diagnostic)
+            diagnostic->status = IR_VALID_INVALID_MODULE;
         return IR_VALID_INVALID_MODULE;
+    }
     for (size_t i = 0; i < module->function_count; i++){
+        if (diagnostic)
+            diagnostic->function_index = i;
         IrValidateStatus status = validate_function_metadata(module, &module->functions[i]);
-        if (status != IR_VALID_OK)
+        if (status != IR_VALID_OK){
+            if (diagnostic)
+                diagnostic->status = status;
             return status;
-        status = validate_instructions(module, &module->functions[i]);
-        if (status != IR_VALID_OK)
+        }
+        status = validate_instructions(module, &module->functions[i], diagnostic);
+        if (status != IR_VALID_OK){
+            if (diagnostic)
+                diagnostic->status = status;
             return status;
-        status = validate_labels(&module->functions[i]);
-        if (status != IR_VALID_OK)
+        }
+        status = validate_labels(&module->functions[i], diagnostic);
+        if (status != IR_VALID_OK){
+            if (diagnostic)
+                diagnostic->status = status;
             return status;
-        status = validate_control_flow(&module->functions[i]);
-        if (status != IR_VALID_OK)
+        }
+        status = validate_control_flow(&module->functions[i], diagnostic);
+        if (status != IR_VALID_OK){
+            if (diagnostic)
+                diagnostic->status = status;
             return status;
-        status = validate_temporary_uses(&module->functions[i]);
-        if (status != IR_VALID_OK)
+        }
+        status = validate_temporary_uses(&module->functions[i], diagnostic);
+        if (status != IR_VALID_OK){
+            if (diagnostic)
+                diagnostic->status = status;
             return status;
-        status = validate_variable_bindings(&module->functions[i]);
-        if (status != IR_VALID_OK)
+        }
+        status = validate_variable_bindings(&module->functions[i], diagnostic);
+        if (status != IR_VALID_OK){
+            if (diagnostic)
+                diagnostic->status = status;
             return status;
+        }
     }
     return IR_VALID_OK;
+}
+IrValidateStatus ir_validate(const IrModule *module){
+    return ir_validate_diag(module, NULL);
 }
 const char *ir_validate_status_string(IrValidateStatus status){
     switch (status){

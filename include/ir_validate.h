@@ -19,6 +19,14 @@ typedef enum {
     IR_VALID_OUT_OF_MEMORY,
     IR_VALID_UNDEFINED_VARIABLE
 } IrValidateStatus;
+typedef struct {
+    IrValidateStatus status;
+    size_t function_index;
+    size_t instruction_index;
+    size_t line;
+    size_t column;
+} IrValidateDiagnostic;
 IrValidateStatus ir_validate(const IrModule *module);
+IrValidateStatus ir_validate_diag(const IrModule *module, IrValidateDiagnostic *diagnostic);
 const char *ir_validate_status_string(IrValidateStatus status);
 #endif
