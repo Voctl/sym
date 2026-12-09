@@ -159,6 +159,11 @@ void stmt_free(Stmt *stmt){
         free(stmt->as.function.parameters);
         expr_free(stmt->as.function.body);
         break;
+    case STMT_BLOCK:
+        for (size_t i = 0; i < stmt->as.block.statement_count; i++)
+            stmt_free(stmt->as.block.statements[i]);
+        free(stmt->as.block.statements);
+        break;
     }
     free(stmt);
 }
