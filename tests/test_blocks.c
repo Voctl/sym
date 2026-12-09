@@ -352,6 +352,16 @@ static void test_task_scope_example(void){
     assert(run(&env, "{ let x = 20; { let y = 5; x + y } }", &result) == EVAL_OK && result == 25);
     environment_free(&env);
 }
+static void test_let_initializer_error_cleanup(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 1", &result) == EVAL_OK);
+    assert(run(&env, "{ let y = undefined_symbol; y }", &result) == EVAL_UNDEFINED_SYMBOL);
+    assert(run(&env, "y", &result) == EVAL_UNDEFINED_SYMBOL);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 1);
+    environment_free(&env);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -392,6 +402,7 @@ int main(void){
     test_recursive_function_in_block();
     test_nested_block_result();
     test_task_scope_example();
+    test_let_initializer_error_cleanup();
     puts("block tests passed");
     return 0;
 }
