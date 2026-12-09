@@ -224,6 +224,11 @@ static void test_return_nesting_validation(void){
     check_semantic("fn f() { while (true) { if (true) { return 1 } } }", SEMANTIC_OK);
     check_semantic("fn f() { return }", SEMANTIC_OK);
 }
+static void test_assignment_in_functions(void){
+    check_semantic("fn f(x) { x = x + 1; return x }", SEMANTIC_OK);
+    check_semantic("{ let y = 1; fn f() { y = 2 } }", SEMANTIC_OK);
+    check_semantic("fn f() { missing = 2 }", SEMANTIC_INVALID_ASSIGNMENT);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -246,6 +251,7 @@ int main(void){
     test_builtin_arity_left_to_evaluator();
     test_user_function_from_environment();
     test_return_nesting_validation();
+    test_assignment_in_functions();
     puts("semantic tests passed");
     return 0;
 }
