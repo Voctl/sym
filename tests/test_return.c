@@ -1,0 +1,66 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "parser.h"
+#include "eval.h"
+#include "environment.h"
+#include "tokenizer.h"
+static EvalStatus run(Environment *env, const char *source, double *result){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    if (!stmt)
+        return EVAL_INVALID_EXPRESSION;
+    if (parser.current.kind != TOKEN_EOF){
+        stmt_free(stmt);
+        return EVAL_INVALID_EXPRESSION;
+    }
+    EvalStatus status = eval_statement(stmt, env, result);
+    stmt_free(stmt);
+    return status;
+}
+static Stmt *parse_stmt(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    return stmt;
+}
+static void check(const char *source, double expected){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, source, &result) == EVAL_OK);
+    assert(result == expected);
+    environment_free(&env);
+}
+static void check_status(const char *source, EvalStatus expected){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, source, &result) == expected);
+    environment_free(&env);
+}
+static void test_return_outside_function(void){
+    check_status("return 42", EVAL_RETURN);
+    check_status("{ return 42 }", EVAL_RETURN);
+    check_status("return", EVAL_RETURN);
+    Stmt *stmt = parse_stmt("return 42");
+    assert(stmt->kind == STMT_RETURN);
+    stmt_free(stmt);
+}
+static void test_expression_bodied_preserved(void){
+    check("{ fn square(x) = x ^ 2; square(5) }", 25);
+}
+int main(void){
+    test_return_outside_function();
+    test_expression_bodied_preserved();
+    puts("return tests passed");
+    return 0;
+}
