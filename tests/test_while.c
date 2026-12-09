@@ -303,6 +303,16 @@ static void test_symbolic_features_unaffected(void){
 static void test_large_loop_under_limit(void){
     check("{ let i = 0; while (i < 10000) { i = i + 1 } i }", 10000);
 }
+static void test_loop_budget_resets_between_statements(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let i = 0", &result) == EVAL_OK);
+    assert(run(&env, "while (true) { i = i + 1 }", &result) == EVAL_LOOP_LIMIT);
+    assert(run(&env, "i = 0", &result) == EVAL_OK);
+    assert(run(&env, "while (i < 3) { i = i + 1 }", &result) == EVAL_OK && result == 3);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -331,6 +341,7 @@ int main(void){
     test_short_circuit_in_loop();
     test_symbolic_features_unaffected();
     test_large_loop_under_limit();
+    test_loop_budget_resets_between_statements();
     puts("while tests passed");
     return 0;
 }
