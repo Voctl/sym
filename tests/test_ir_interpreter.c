@@ -324,6 +324,9 @@ static void test_power_forms_execute(void){
     check_both("{ 2 ^ 10 }", 1024);
     check_both("pow(2, 10)", 1024);
 }
+static void test_nested_error_propagation(void){
+    check_status("{ fn inner() { return 1 / 0 } fn outer() { return inner() } outer() }", IR_INTERPRETER_RUNTIME_ERROR);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -359,6 +362,7 @@ int main(void){
     test_missing_main_function();
     test_builtin_shadows_user_function();
     test_power_forms_execute();
+    test_nested_error_propagation();
     puts("ir interpreter tests passed");
     return 0;
 }
