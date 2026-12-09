@@ -49,6 +49,8 @@ static const char *binary_operator(BinaryOp op){
     case BINARY_LE: return "<=";
     case BINARY_GT: return ">";
     case BINARY_GE: return ">=";
+    case BINARY_AND: return "&&";
+    case BINARY_OR: return "||";
     }
     return "?";
 }

@@ -28,7 +28,9 @@ typedef enum {
     BINARY_LT,
     BINARY_LE,
     BINARY_GT,
-    BINARY_GE
+    BINARY_GE,
+    BINARY_AND,
+    BINARY_OR
 } BinaryOp;
 typedef struct Expr Expr;
 struct Expr {
