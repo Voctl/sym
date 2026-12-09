@@ -258,6 +258,28 @@ static void test_lexer_tokens(void){
     lexer_init(&lexer, "|");
     assert(lexer_next_token(&lexer).kind == TOKEN_INVALID);
 }
+static void test_printing(void){
+    const struct { const char *source; const char *expected; } cases[] = {
+        {"!x", "!x"},
+        {"x && y", "x && y"},
+        {"x || y && z", "x || y && z"},
+        {"(x || y) && z", "(x || y) && z"},
+        {"!(x && y)", "!(x && y)"}
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++){
+        Expr *expr = parse_expr(cases[i].source);
+        FILE *file = tmpfile();
+        assert(file != NULL);
+        expr_print(file, expr);
+        rewind(file);
+        char buffer[128];
+        size_t length = fread(buffer, 1, sizeof(buffer) - 1, file);
+        buffer[length] = '\0';
+        assert(strcmp(buffer, cases[i].expected) == 0);
+        fclose(file);
+        expr_free(expr);
+    }
+}
 int main(void){
     test_literals();
     test_not();
@@ -277,6 +299,7 @@ int main(void){
     test_simplify_preserves_symbolic_logical();
     test_differentiation_interaction();
     test_lexer_tokens();
+    test_printing();
     puts("boolean tests passed");
     return 0;
 }
