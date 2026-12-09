@@ -735,6 +735,17 @@ static void test_same_declare_id_both_branches_rejected(void){
     assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
     ir_module_free(module);
 }
+static void test_null_parameter_ids(void){
+    IrModule *module = manual_module(2);
+    init_result_slot(module);
+    at(module, 1)->op = IR_RETURN; at(module, 1)->source1 = 0;
+    module->functions[0].parameters = calloc(1, sizeof(char *));
+    assert(module->functions[0].parameters != NULL);
+    module->functions[0].parameters[0] = dup_text("x");
+    module->functions[0].parameter_count = 1;
+    assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -792,6 +803,7 @@ int main(void){
     test_sparse_variable_ids();
     test_declare_undefined_source_temp();
     test_same_declare_id_both_branches_rejected();
+    test_null_parameter_ids();
     puts("ir validation tests passed");
     return 0;
 }
