@@ -116,6 +116,9 @@ static void test_closures(void){
     check_semantic("fn outer() { let y = 5; fn inner() { return y } return inner() }", SEMANTIC_OK);
     check_semantic("{ fn f() { return missing } f() }", SEMANTIC_UNDEFINED_VARIABLE);
 }
+static void test_mutual_recursion(void){
+    check_semantic("{ fn even(n) { if (n == 0) { return true } return odd(n - 1) } fn odd(n) { if (n == 0) { return false } return even(n - 1) } even(10) }", SEMANTIC_OK);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -127,6 +130,7 @@ int main(void){
     test_function_parameters();
     test_recursive_and_nested_functions();
     test_closures();
+    test_mutual_recursion();
     puts("semantic tests passed");
     return 0;
 }
