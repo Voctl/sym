@@ -310,6 +310,10 @@ static void test_sequential_ifs_in_block(void){
     check("{ let x = 0; if (true) { let x = 1; x }; if (true) { let x = 2; x } }", 2);
     check("{ if (false) { 1 } if (true) { 2 } }", 2);
 }
+static void test_comments_and_whitespace(void){
+    check("if (true) { // yes\n 5 }", 5);
+    check("  if   (  true  )   {   6   }  ", 6);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -344,6 +348,7 @@ int main(void){
     test_repeated_parse_and_free();
     test_condition_uses_outer_scope();
     test_sequential_ifs_in_block();
+    test_comments_and_whitespace();
     puts("if tests passed");
     return 0;
 }
