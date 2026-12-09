@@ -88,7 +88,7 @@ static void test_constant_lowering(void){
     assert(main_fn->instructions[2].op == IR_STORE);
     char *text = printed(module);
     assert(strstr(text, "%1 = const 10") != NULL);
-    assert(strstr(text, "store x, %1") != NULL);
+    assert(strstr(text, "store x#0, %1") != NULL);
     free(text);
     ir_module_free(module);
 }
@@ -115,7 +115,7 @@ static void test_task_example_program(void){
     assert(strstr(text, "function main():") != NULL);
     assert(strstr(text, "%1 = const 10") != NULL);
     assert(strstr(text, "%2 = const 20") != NULL);
-    assert(strstr(text, "store z, %") != NULL);
+    assert(strstr(text, "store z#") != NULL);
     assert(strstr(text, "return %") != NULL);
     free(text);
     ir_module_free(module);

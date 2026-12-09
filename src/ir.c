@@ -36,10 +36,13 @@ static void print_instruction(FILE *stream, const IrInstruction *instruction){
         fprintf(stream, "    %%%d = const %.17g\n", instruction->destination, instruction->constant_value);
         break;
     case IR_LOAD:
-        fprintf(stream, "    %%%d = load %s\n", instruction->destination, instruction->name ? instruction->name : "?");
+        fprintf(stream, "    %%%d = load %s#%d\n", instruction->destination, instruction->name ? instruction->name : "?", instruction->variable_id);
         break;
     case IR_STORE:
-        fprintf(stream, "    store %s, %%%d\n", instruction->name ? instruction->name : "?", instruction->source1);
+        fprintf(stream, "    store %s#%d, %%%d\n", instruction->name ? instruction->name : "?", instruction->variable_id, instruction->source1);
+        break;
+    case IR_DECLARE:
+        fprintf(stream, "    declare %s#%d, %%%d\n", instruction->name ? instruction->name : "?", instruction->variable_id, instruction->source1);
         break;
     case IR_UNARY:
         fprintf(stream, "    %%%d = %s %%%d\n", instruction->destination, unary_symbol(instruction->unary_op), instruction->source1);
@@ -92,6 +95,7 @@ static void instruction_free(IrInstruction *instruction){
 }
 static void function_free(IrFunction *function){
     free(function->name);
+    free(function->parameter_ids);
     if (function->parameters){
         for (size_t i = 0; i < function->parameter_count; i++)
             free(function->parameters[i]);
