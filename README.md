@@ -1,24 +1,28 @@
-
-Sym is a small math-oriented programming language written in C. I started this project because I wanted to build my own language and experiment with symbolic and numerical mathematics.
-
-The main idea behind Sym is simplicity. I want to keep the language small, understandable, and focused on mathematics. No virtual machine, no large runtime, just a compiler written in C.
-
-The language is still evolving, and its syntax is being worked on. I want to explore symbolic differentiation, expression simplification, numerical operations, and eventually make Sym a useful environment for mathematical computation.
-
-A small example of the current syntax:
-
+# sym
+sym is a math-oriented programming language written in c. i'm working on it with the idea of having a small language where mathematical expressions and symbolic computation are the main focus. i want sym to stay simple, readable and reasonably lightweight. i'm not interested in adding features just for the sake of making the language bigger.
+the main focus of sym is symbolic and numerical mathematics. things like expression evaluation, simplification, differentiation and mathematical functions are what i want to work on. i'd also like to have a simple syntax for writing mathematical expressions without making the language feel like a completely different tool from a normal programming language.
+i want to keep the implementation in c, avoid a large runtime and unnecessary dependencies. the language should have its own lexer, parser and expression representation, with the mathematical operations built around that. for now, i'm focusing on getting the core parts right before adding more language features.
+**syntax**
+the syntax is still being developed. this is an example of the direction i'm exploring:
 ```c
 fn square(x: Real) -> Real = x * x;
-
 fn main() -> Int {
     let x: Real = 12.0;
     print(square(x));
     return 0;
 }
 ```
-
-Sym is a work in progress. The goal is not to build another enormous language, but to understand the process of designing and implementing one.
-
-Build with `make`.
-
-Licensed under BSD 2-Clause.
+**current state**
+the lexer and initial test infrastructure are implemented. the parser, ast and mathematical engine are still being developed. expect things to change as the language takes shape.
+**building**
+```sh
+make
+```
+**running tests**
+```sh
+make -C tests test
+```
+**contributing**
+sym is open source and contributions are welcome. i'm interested in working with people who enjoy c, programming languages, compilers and mathematics. ideas, code reviews, bug reports and improvements are appreciated.
+**license**
+bsd 2-clause.
