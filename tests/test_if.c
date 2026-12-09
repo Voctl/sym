@@ -131,6 +131,16 @@ static void test_else_if_chain(void){
     assert(run(&env, source, &result) == EVAL_OK && result == 0);
     environment_free(&env);
 }
+static void test_if_ast_structure(void){
+    Stmt *stmt = parse_stmt("if (true) { 1 } else if (false) { 2 } else { 3 }");
+    assert(stmt->kind == STMT_IF);
+    assert(stmt->as.if_statement.then_branch->kind == STMT_BLOCK);
+    Stmt *else_branch = stmt->as.if_statement.else_branch;
+    assert(else_branch != NULL && else_branch->kind == STMT_IF);
+    assert(else_branch->as.if_statement.else_branch != NULL);
+    assert(else_branch->as.if_statement.else_branch->kind == STMT_BLOCK);
+    stmt_free(stmt);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -143,6 +153,7 @@ int main(void){
     test_nested_conditionals();
     test_else_binds_to_nearest_if();
     test_else_if_chain();
+    test_if_ast_structure();
     puts("if tests passed");
     return 0;
 }
