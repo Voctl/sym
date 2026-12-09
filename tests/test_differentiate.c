@@ -126,6 +126,11 @@ static void test_tan(void){
     check_derivative("tan(x)", "x", 0.5, 0, 1 / (cos(0.5) * cos(0.5)));
     check_derivative("tan(2 * x)", "x", 0.25, 0, 2 / (cos(0.5) * cos(0.5)));
 }
+static void test_sqrt(void){
+    check_derivative("sqrt(x)", "x", 4, 0, 0.25);
+    check_derivative("sqrt(x)", "x", 1, 0, 0.5);
+    check_derivative("sqrt(4 * x)", "x", 1, 0, 1);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -139,6 +144,7 @@ int main(void){
     test_sin();
     test_cos();
     test_tan();
+    test_sqrt();
     puts("differentiation passed");
     return 0;
 }
