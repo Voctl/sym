@@ -217,6 +217,9 @@ void stmt_free(Stmt *stmt){
         expr_free(stmt->as.while_statement.condition);
         stmt_free(stmt->as.while_statement.body);
         break;
+    case STMT_RETURN:
+        expr_free(stmt->as.return_statement.value);
+        break;
     }
     free(stmt);
 }
