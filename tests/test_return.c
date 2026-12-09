@@ -317,6 +317,12 @@ static void test_top_level_return_keeps_env(void){
     assert(run(&env, "y", &result) == EVAL_UNDEFINED_SYMBOL);
     environment_free(&env);
 }
+static void test_return_token(void){
+    Lexer lexer;
+    lexer_init(&lexer, "return returnx");
+    assert(lexer_next_token(&lexer).kind == TOKEN_RETURN);
+    assert(lexer_next_token(&lexer).kind == TOKEN_IDENT);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -345,6 +351,7 @@ int main(void){
     test_block_function_argument_count();
     test_multiline_block_function();
     test_top_level_return_keeps_env();
+    test_return_token();
     puts("return tests passed");
     return 0;
 }
