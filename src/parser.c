@@ -120,6 +120,7 @@ static Expr *parse_primary(Parser *parser){
         }
         return expr;
     }
+    set_error(parser, "expected expression");
     return NULL;
 }
 
