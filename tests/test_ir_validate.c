@@ -168,6 +168,21 @@ static void test_use_before_definition(void){
     assert(ir_validate(module) == IR_VALID_UNDEFINED_TEMPORARY);
     ir_module_free(module);
 }
+static void test_branch_only_temporary_after_merge(void){
+    IrModule *module = manual_module(10);
+    init_result_slot(module);
+    at(module, 1)->op = IR_CONST; at(module, 1)->destination = 1; at(module, 1)->constant_value = 1.0;
+    at(module, 2)->op = IR_BRANCH; at(module, 2)->source1 = 1; at(module, 2)->label = 0;
+    at(module, 3)->op = IR_JUMP; at(module, 3)->label = 1;
+    at(module, 4)->op = IR_LABEL; at(module, 4)->label = 0;
+    at(module, 5)->op = IR_CONST; at(module, 5)->destination = 2; at(module, 5)->constant_value = 10.0;
+    at(module, 6)->op = IR_JUMP; at(module, 6)->label = 2;
+    at(module, 7)->op = IR_LABEL; at(module, 7)->label = 1;
+    at(module, 8)->op = IR_LABEL; at(module, 8)->label = 2;
+    at(module, 9)->op = IR_RETURN; at(module, 9)->source1 = 2;
+    assert(ir_validate(module) == IR_VALID_UNDEFINED_TEMPORARY);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -177,6 +192,7 @@ int main(void){
     test_invalid_result_slot();
     test_undefined_temporary_return();
     test_use_before_definition();
+    test_branch_only_temporary_after_merge();
     puts("ir validation tests passed");
     return 0;
 }
