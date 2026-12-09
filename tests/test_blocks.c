@@ -246,6 +246,11 @@ static void test_nested_error_cleanup(void){
     assert(run(&env, "inner", &result) == EVAL_UNDEFINED_SYMBOL);
     environment_free(&env);
 }
+static void test_block_ending_with_function(void){
+    check("{ fn five() = 5 }", 0);
+    check("{ fn five() = 5; five() }", 5);
+    check("{ 7; fn five() = 5 }", 7);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -270,6 +275,7 @@ int main(void){
     test_arithmetic_precedence();
     test_brace_tokens();
     test_nested_error_cleanup();
+    test_block_ending_with_function();
     puts("block tests passed");
     return 0;
 }
