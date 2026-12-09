@@ -237,6 +237,30 @@ static void test_short_circuit_and_errors_preserved(void){
     ir_module_free(module);
     ir_module_free(optimized);
 }
+static void test_random_arithmetic_equivalence(void){
+    unsigned int state = 12345u;
+    const char *ops[] = {"+", "-", "*"};
+    for (int iter = 0; iter < 100; iter++){
+        int values[4];
+        for (int k = 0; k < 4; k++){
+            state = state * 1664525u + 1013904223u;
+            values[k] = (int)((state >> 16) % 20);
+        }
+        char source[256];
+        snprintf(source, sizeof(source), "{ let x = %d; let y = %d; (x %s %d) %s (y %s %d) }",
+            values[0], values[1], ops[iter % 3], values[2], ops[(iter + 1) % 3], ops[(iter + 2) % 3], values[3]);
+        IrModule *original = lower_ok(source);
+        IrModule *optimized = NULL;
+        assert(ir_optimize_module(original, NULL, &optimized) == IR_OPT_OK);
+        double before = 0.0;
+        double after = 0.0;
+        assert(ir_interpret(original, &before) == IR_INTERPRETER_OK);
+        assert(ir_interpret(optimized, &after) == IR_INTERPRETER_OK);
+        assert(before == after);
+        ir_module_free(original);
+        ir_module_free(optimized);
+    }
+}
 int main(void){
     test_constant_folding_execution();
     test_constant_propagation_execution();
@@ -247,6 +271,7 @@ int main(void){
     test_optimize_function_api();
     test_loop_program_optimized_equivalence();
     test_short_circuit_and_errors_preserved();
+    test_random_arithmetic_equivalence();
     puts("ir optimizer tests passed");
     return 0;
 }
