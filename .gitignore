@@ -1,8 +1,5 @@
 # Build artifacts
 /sym
-/tests/.build/
-<<<<<<< HEAD
-=======
 /nob
-/build
->>>>>>> 729caa6 (Fix extra new line on every command in Repl)
+/build/
+/tests/.build/
