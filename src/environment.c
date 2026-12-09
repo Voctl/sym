@@ -84,12 +84,171 @@ static Expr *clone_expr(const Expr *expr){
     }
     return copy;
 }
+static void free_parameters(char **parameters, size_t count){
+    if (!parameters)
+        return;
+    for (size_t i = 0; i < count; i++)
+        free(parameters[i]);
+    free(parameters);
+}
+static Stmt *clone_stmt(const Stmt *stmt){
+    if (!stmt)
+        return NULL;
+    Stmt *copy = NULL;
+    switch (stmt->kind){
+    case STMT_EXPRESSION: {
+        Expr *expression = clone_expr(stmt->as.expression);
+        if (!expression)
+            return NULL;
+        copy = stmt_expression(expression);
+        if (!copy)
+            expr_free(expression);
+        break;
+    }
+    case STMT_LET: {
+        Expr *initializer = clone_expr(stmt->as.let.initializer);
+        if (!initializer)
+            return NULL;
+        copy = stmt_let(stmt->as.let.name, strlen(stmt->as.let.name), initializer);
+        if (!copy)
+            expr_free(initializer);
+        break;
+    }
+    case STMT_FUNCTION: {
+        size_t count = stmt->as.function.parameter_count;
+        char **parameters = NULL;
+        if (count){
+            if (count > SIZE_MAX / sizeof(*parameters))
+                return NULL;
+            parameters = calloc(count, sizeof(*parameters));
+            if (!parameters)
+                return NULL;
+        }
+        size_t done = 0;
+        while (done < count){
+            parameters[done] = copy_string(stmt->as.function.parameters[done]);
+            if (!parameters[done])
+                break;
+            done++;
+        }
+        if (done < count){
+            free_parameters(parameters, done);
+            return NULL;
+        }
+        Stmt *body = clone_stmt(stmt->as.function.body);
+        if (!body){
+            free_parameters(parameters, count);
+            return NULL;
+        }
+        copy = stmt_function(stmt->as.function.name, strlen(stmt->as.function.name), parameters, count, body);
+        if (!copy){
+            free_parameters(parameters, count);
+            stmt_free(body);
+        }
+        break;
+    }
+    case STMT_BLOCK: {
+        size_t count = stmt->as.block.statement_count;
+        Stmt **statements = NULL;
+        if (count){
+            if (count > SIZE_MAX / sizeof(*statements))
+                return NULL;
+            statements = calloc(count, sizeof(*statements));
+            if (!statements)
+                return NULL;
+        }
+        size_t done = 0;
+        while (done < count){
+            statements[done] = clone_stmt(stmt->as.block.statements[done]);
+            if (!statements[done])
+                break;
+            done++;
+        }
+        if (done < count){
+            for (size_t i = 0; i < done; i++)
+                stmt_free(statements[i]);
+            free(statements);
+            return NULL;
+        }
+        copy = stmt_block(statements, count);
+        if (!copy){
+            for (size_t i = 0; i < count; i++)
+                stmt_free(statements[i]);
+            free(statements);
+        }
+        break;
+    }
+    case STMT_IF: {
+        Expr *condition = clone_expr(stmt->as.if_statement.condition);
+        if (!condition)
+            return NULL;
+        Stmt *then_branch = clone_stmt(stmt->as.if_statement.then_branch);
+        if (!then_branch){
+            expr_free(condition);
+            return NULL;
+        }
+        Stmt *else_branch = NULL;
+        if (stmt->as.if_statement.else_branch)
+            else_branch = clone_stmt(stmt->as.if_statement.else_branch);
+        if (stmt->as.if_statement.else_branch && !else_branch){
+            expr_free(condition);
+            stmt_free(then_branch);
+            return NULL;
+        }
+        copy = stmt_if(condition, then_branch, else_branch);
+        if (!copy){
+            expr_free(condition);
+            stmt_free(then_branch);
+            stmt_free(else_branch);
+        }
+        break;
+    }
+    case STMT_ASSIGN: {
+        Expr *value = clone_expr(stmt->as.assign.value);
+        if (!value)
+            return NULL;
+        copy = stmt_assign(stmt->as.assign.name, strlen(stmt->as.assign.name), value);
+        if (!copy)
+            expr_free(value);
+        break;
+    }
+    case STMT_WHILE: {
+        Expr *condition = clone_expr(stmt->as.while_statement.condition);
+        if (!condition)
+            return NULL;
+        Stmt *body = clone_stmt(stmt->as.while_statement.body);
+        if (!body){
+            expr_free(condition);
+            return NULL;
+        }
+        copy = stmt_while(condition, body);
+        if (!copy){
+            expr_free(condition);
+            stmt_free(body);
+        }
+        break;
+    }
+    case STMT_RETURN: {
+        Expr *value = NULL;
+        if (stmt->as.return_statement.value){
+            value = clone_expr(stmt->as.return_statement.value);
+            if (!value)
+                return NULL;
+        }
+        copy = stmt_return(value);
+        if (!copy)
+            expr_free(value);
+        break;
+    }
+    }
+    return copy;
+}
 static void function_entry_free(FunctionEntry *function){
     free(function->name);
     for (size_t i = 0; i < function->parameter_count; i++)
         free(function->parameters[i]);
     free(function->parameters);
-    expr_free(function->body);
+    stmt_free(function->body);
     memset(function, 0, sizeof(*function));
 }
 void environment_init(Environment *env){
@@ -173,7 +332,7 @@ int environment_get(const Environment *env, const char *name, double *value){
     }
     return 0;
 }
-int environment_set_function(Environment *env, const char *name, char *const *parameters, size_t parameter_count, const Expr *body){
+int environment_set_function(Environment *env, const char *name, char *const *parameters, size_t parameter_count, const Stmt *body){
     if (!env || !name || !body || (parameter_count && !parameters))
         return 0;
     FunctionEntry function = {0};
@@ -193,7 +352,7 @@ int environment_set_function(Environment *env, const char *name, char *const *pa
             goto fail;
         function.parameter_count++;
     }
-    function.body = clone_expr(body);
+    function.body = clone_stmt(body);
     if (!function.body)
         goto fail;
     function.closure = env;

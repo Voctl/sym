@@ -15,7 +15,7 @@ typedef struct {
     char *name;
     char **parameters;
     size_t parameter_count;
-    Expr *body;
+    Stmt *body;
     const Environment *closure;
 } FunctionEntry;
 struct Environment {
@@ -33,6 +33,6 @@ void environment_free(Environment *env);
 int environment_set(Environment *env, const char *name, double value);
 int environment_assign(Environment *env, const char *name, double value);
 int environment_get(const Environment *env, const char *name, double *value);
-int environment_set_function(Environment *env, const char *name, char *const *parameters, size_t parameter_count, const Expr *body);
+int environment_set_function(Environment *env, const char *name, char *const *parameters, size_t parameter_count, const Stmt *body);
 const FunctionEntry *environment_get_function(const Environment *env, const char *name);
 #endif

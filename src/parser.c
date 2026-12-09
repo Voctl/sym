@@ -28,6 +28,7 @@ void parser_init(Parser *parser, Lexer *lexer){
 }
 
 static Expr *parse_primary(Parser *parser);
+static Stmt *parse_block(Parser *parser);
 static Expr *parse_power(Parser *parser);
 static Expr *parse_unary(Parser *parser);
 static Expr *parse_factor(Parser *parser);
@@ -310,14 +311,28 @@ static Stmt *parse_function(Parser *parser){
                 break;
         }
     }
-    if (!match(parser, TOKEN_RPAREN) || !match(parser, TOKEN_ASSIGN))
+    if (!match(parser, TOKEN_RPAREN))
         goto fail;
-    Expr *body = parser_parse_expression(parser);
-    if (!body)
+    Stmt *body = NULL;
+    if (match(parser, TOKEN_ASSIGN)){
+        Expr *expression = parser_parse_expression(parser);
+        if (!expression)
+            goto fail;
+        body = stmt_expression(expression);
+        if (!body){
+            expr_free(expression);
+            goto fail;
+        }
+    } else if (check(parser, TOKEN_LBRACE)){
+        body = parse_block(parser);
+        if (!body)
+            goto fail;
+    } else {
         goto fail;
+    }
     Stmt *stmt = stmt_function(name.start, name.length, parameters, count, body);
     if (!stmt){
-        expr_free(body);
+        stmt_free(body);
         goto fail;
     }
     match(parser, TOKEN_SEMICOLON);

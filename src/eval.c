@@ -39,6 +39,7 @@ static const BuiltinFunction builtins[] = {
 };
 
 static EvalStatus eval_node(const Expr *expr, const Environment *env, double *result, unsigned depth);
+static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double *result, unsigned depth);
 
 static EvalStatus eval_call(const Expr *expr, const Environment *env, double *result, unsigned depth){
     const char *name = expr->as.call.name;
@@ -95,8 +96,10 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
             return EVAL_OUT_OF_MEMORY;
         }
     }
-    EvalStatus status = eval_node(function->body, &local, result, depth + 1);
+    EvalStatus status = eval_statement_node(function->body, &local, result, depth);
     environment_free(&local);
+    if (status == EVAL_RETURN)
+        return EVAL_OK;
     return status;
 }
 
@@ -227,10 +230,10 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         return EVAL_RECURSION_LIMIT;
     switch (stmt->kind){
     case STMT_EXPRESSION:
-        return eval_node(stmt->as.expression, env, result, 0);
+        return eval_node(stmt->as.expression, env, result, depth);
     case STMT_LET: {
         double value;
-        EvalStatus status = eval_node(stmt->as.let.initializer, env, &value, 0);
+        EvalStatus status = eval_node(stmt->as.let.initializer, env, &value, depth);
         if (status != EVAL_OK)
             return status;
         if (!environment_set(env, stmt->as.let.name, value))
@@ -272,7 +275,7 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
     }
     case STMT_ASSIGN: {
         double value;
-        EvalStatus status = eval_node(stmt->as.assign.value, env, &value, 0);
+        EvalStatus status = eval_node(stmt->as.assign.value, env, &value, depth);
         if (status != EVAL_OK)
             return status;
         if (!environment_assign(env, stmt->as.assign.name, value))
@@ -282,7 +285,7 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
     }
     case STMT_IF: {
         double condition = 0.0;
-        EvalStatus status = eval_node(stmt->as.if_statement.condition, env, &condition, 0);
+        EvalStatus status = eval_node(stmt->as.if_statement.condition, env, &condition, depth);
         if (status != EVAL_OK)
             return status;
         if (condition != 0.0)
@@ -297,7 +300,7 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
             *result = 0.0;
             return EVAL_RETURN;
         }
-        EvalStatus status = eval_node(stmt->as.return_statement.value, env, result, 0);
+        EvalStatus status = eval_node(stmt->as.return_statement.value, env, result, depth);
         if (status != EVAL_OK)
             return status;
         return EVAL_RETURN;
@@ -306,7 +309,7 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         double last = 0.0;
         for (;;){
             double condition = 0.0;
-            EvalStatus status = eval_node(stmt->as.while_statement.condition, env, &condition, 0);
+            EvalStatus status = eval_node(stmt->as.while_statement.condition, env, &condition, depth);
             if (status != EVAL_OK)
                 return status;
             if (condition == 0.0)

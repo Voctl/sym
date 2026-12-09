@@ -117,7 +117,7 @@ Stmt *stmt_let(const char *name, size_t length, Expr *initializer){
     stmt->as.let.initializer = initializer;
     return stmt;
 }
-Stmt *stmt_function(const char *name, size_t length, char **parameters, size_t parameter_count, Expr *body){
+Stmt *stmt_function(const char *name, size_t length, char **parameters, size_t parameter_count, Stmt *body){
     Stmt *stmt = calloc(1, sizeof(*stmt));
     if (!stmt)
         return NULL;
@@ -197,7 +197,7 @@ void stmt_free(Stmt *stmt){
         for (size_t i = 0; i < stmt->as.function.parameter_count; i++)
             free(stmt->as.function.parameters[i]);
         free(stmt->as.function.parameters);
-        expr_free(stmt->as.function.body);
+        stmt_free(stmt->as.function.body);
         break;
     case STMT_BLOCK:
         for (size_t i = 0; i < stmt->as.block.statement_count; i++)
