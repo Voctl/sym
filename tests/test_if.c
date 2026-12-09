@@ -280,6 +280,16 @@ static void test_else_if_without_final_else(void){
     check("if (false) { 1 } else if (false) { 2 }", 0);
     check("if (false) { 1 } else if (true) { 2 }", 2);
 }
+static void test_null_condition_if(void){
+    Stmt *stmt = stmt_if(NULL, stmt_block(NULL, 0), NULL);
+    assert(stmt != NULL);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(eval_statement(stmt, &env, &result) == EVAL_INVALID_EXPRESSION);
+    environment_free(&env);
+    stmt_free(stmt);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -310,6 +320,7 @@ int main(void){
     test_branch_error_cleanup();
     test_if_is_not_expression();
     test_else_if_without_final_else();
+    test_null_condition_if();
     puts("if tests passed");
     return 0;
 }
