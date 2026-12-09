@@ -73,12 +73,20 @@ static void test_declaration_order(void){
     check_semantic("{ let x = 10; { let x = x + 1; x } }", SEMANTIC_OK);
     check_semantic("{ x; let x = 1 }", SEMANTIC_UNDEFINED_VARIABLE);
 }
+static void test_assignment_resolution(void){
+    check_semantic("{ let x = 1; x = 2 }", SEMANTIC_OK);
+    check_semantic("{ let x = 1; { x = 2 } }", SEMANTIC_OK);
+    check_semantic("unknown = 10", SEMANTIC_INVALID_ASSIGNMENT);
+    check_semantic("{ let x = 1; { let y = 2; z = 3 } }", SEMANTIC_INVALID_ASSIGNMENT);
+    check_semantic("{ let x = 1; x = unknown_variable }", SEMANTIC_UNDEFINED_VARIABLE);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
     test_function_references();
     test_nested_scopes_and_shadowing();
     test_declaration_order();
+    test_assignment_resolution();
     puts("semantic tests passed");
     return 0;
 }
