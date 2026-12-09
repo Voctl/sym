@@ -16,11 +16,13 @@ fn main() -> Int {
 ***current state***
 the lexer and initial test infrastructure are implemented. the parser, ast and mathematical engine are still being developed. expect things to change as the language takes shape.
 ***building***
-```sh
-make
+```
+cc -o nob nob.c
+./nob
+
 ```
 ***running tests***
-```sh
+```
 make -C tests test
 ```
 ***contributing***

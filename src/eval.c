@@ -6,6 +6,71 @@
 #include <errno.h>
 #include <math.h>
 #include "eval.h"
+
+#include <string.h>
+typedef double (*MathFunction)(double);
+typedef struct {
+    const char *name;
+    MathFunction function;
+} BuiltinFunction;
+static const BuiltinFunction builtins[] = {
+    {"sin", sin},
+    {"cos", cos},
+    {"tan", tan},
+    {"asin", asin},
+    {"acos", acos},
+    {"atan", atan},
+    {"sqrt", sqrt},
+    {"abs", fabs},
+    {"log", log},
+    {"log10", log10},
+    {"log2", log2},
+    {"exp", exp},
+    {"floor", floor},
+    {"ceil", ceil},
+    {"round", round}
+};
+static EvalStatus eval_node(const Expr *expr, const Environment *env, double *result);
+
+static EvalStatus eval_call(const Expr *expr, const Environment *env, double *result){
+    const char *name = expr->as.call.name;
+    size_t count = expr->as.call.argument_count;
+    if (strcmp(name, "pow") == 0){
+        if (count != 2)
+            return EVAL_ARGUMENT_COUNT;
+        double a, b;
+        EvalStatus status = eval_node(expr->as.call.arguments[0], env, &a);
+        if (status != EVAL_OK)
+            return status;
+        status = eval_node(expr->as.call.arguments[1], env, &b);
+        if (status != EVAL_OK)
+            return status;
+        errno = 0;
+        double value = pow(a, b);
+        if (errno == EDOM || errno == ERANGE || !isfinite(value))
+            return EVAL_MATH_ERROR;
+        *result = value;
+        return EVAL_OK;
+    }
+    for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++){
+        if (strcmp(name, builtins[i].name) == 0){
+            if (count != 1)
+                return EVAL_ARGUMENT_COUNT;
+            double argument;
+            EvalStatus status = eval_node(expr->as.call.arguments[0], env, &argument);
+            if (status != EVAL_OK)
+                return status;
+            errno = 0;
+            double value = builtins[i].function(argument);
+            if (errno == EDOM || errno == ERANGE || !isfinite(value))
+                return EVAL_MATH_ERROR;
+            *result = value;
+            return EVAL_OK;
+        }
+    }
+    return EVAL_UNKNOWN_FUNCTION;
+}
+
 static EvalStatus eval_node(const Expr *expr, const Environment *env, double *result){
     if (!expr)
         return EVAL_INVALID_EXPRESSION;
@@ -19,10 +84,12 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
         *result = value;
         return EVAL_OK;
     }
+    case EXPR_CALL:
+      return eval_call(expr, env, result);
     case EXPR_SYMBOL:
-        if (!environment_get(env, expr->as.symbol.name, result))
-            return EVAL_UNDEFINED_SYMBOL;
-        return EVAL_OK;
+      if (!environment_get(env, expr->as.symbol.name, result))
+        return EVAL_UNDEFINED_SYMBOL;
+      return EVAL_OK;
     case EXPR_UNARY: {
         double value;
         EvalStatus status = eval_node(expr->as.unary.operand, env, &value);

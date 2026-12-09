@@ -80,9 +80,16 @@ void expr_free(Expr *expr){
         free(expr->as.symbol.name);
         break;
 
+    case EXPR_CALL:
+      free(expr->as.call.name);
+      for (size_t i = 0; i < expr->as.call.argument_count; i++)
+        expr_free(expr->as.call.arguments[i]);
+      free(expr->as.call.arguments);
+      break;
+
     case EXPR_UNARY:
-        expr_free(expr->as.unary.operand);
-        break;
+      expr_free(expr->as.unary.operand);
+      break;
 
     case EXPR_BINARY:
         expr_free(expr->as.binary.left);
@@ -126,4 +133,20 @@ void stmt_free(Stmt *stmt){
         break;
     }
     free(stmt);
+}
+
+
+Expr *expr_call(const char *name, size_t length, Expr **arguments, size_t argument_count){
+    Expr *expr = malloc(sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->as.call.name = copy_string(name, length);
+    if (!expr->as.call.name){
+        free(expr);
+        return NULL;
+    }
+    expr->kind = EXPR_CALL;
+    expr->as.call.arguments = arguments;
+    expr->as.call.argument_count = argument_count;
+    return expr;
 }

@@ -6,6 +6,7 @@
 /* parser implementation */
 
 #include "parser.h"
+#include <stdlib.h>
 
 static void advance(Parser *parser){
     parser->current = lexer_next_token(parser->lexer);
@@ -34,17 +35,56 @@ static Expr *parse_power(Parser *parser);
 static Expr *parse_unary(Parser *parser);
 static Expr *parse_factor(Parser *parser);
 
+
+
 /* nusm identfiers and parentheses */
+static Expr *parse_call(Parser *parser, Token name){
+    Expr **arguments = NULL;
+    size_t count = 0;
+    if (!check(parser, TOKEN_RPAREN)){
+        while (1){
+            Expr *arg = parser_parse_expression(parser);
+            if (!arg)
+                goto fail;
+            if (count == (size_t)-1 / sizeof(*arguments)){
+                expr_free(arg);
+                goto fail;
+            }
+            Expr **items = realloc(arguments, (count + 1) * sizeof(*arguments));
+            if (!items){
+                expr_free(arg);
+                goto fail;
+            }
+            arguments = items;
+            arguments[count++] = arg;
+            if (!match(parser, TOKEN_COMMA))
+                break;
+        }
+    }
+    if (!match(parser, TOKEN_RPAREN))
+        goto fail;
+    Expr *expr = expr_call(name.start, name.length, arguments, count);
+    if (!expr)
+        goto fail;
+    return expr;
+fail:
+    for (size_t i = 0; i < count; i++)
+        expr_free(arguments[i]);
+    free(arguments);
+    return NULL;
+}
 static Expr *parse_primary(Parser *parser){
     Token token = parser->current;
-
     if (match(parser, TOKEN_NUMBER))
         return expr_number(token.start, token.length);
-    if (match(parser, TOKEN_IDENT))
+    if (match(parser, TOKEN_IDENT)){
+        if (match(parser, TOKEN_LPAREN))
+            return parse_call(parser, token);
         return expr_symbol(token.start, token.length);
-    if (match(parser, TOKEN_LPAREN)) {
+    }
+    if (match(parser, TOKEN_LPAREN)){
         Expr *expr = parser_parse_expression(parser);
-        if (!expr || !match(parser, TOKEN_RPAREN)) {
+        if (!expr || !match(parser, TOKEN_RPAREN)){
             expr_free(expr);
             return NULL;
         }
@@ -52,6 +92,7 @@ static Expr *parse_primary(Parser *parser){
     }
     return NULL;
 }
+
 
 /* idk where did i stole this code :p */
 static Expr *parse_power(Parser *parser){
