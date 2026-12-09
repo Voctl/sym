@@ -327,6 +327,9 @@ static void test_return_builtin_calls(void){
     check("{ fn f(x) { return sqrt(x) } f(16) }", 4);
     check("{ fn f() { return sin(0) } f() }", 0);
 }
+static void test_function_inside_function_body(void){
+    check("{ fn outer() { fn inner(x) { return x + 1 } return inner(41) } outer() }", 42);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -357,6 +360,7 @@ int main(void){
     test_top_level_return_keeps_env();
     test_return_token();
     test_return_builtin_calls();
+    test_function_inside_function_body();
     puts("return tests passed");
     return 0;
 }
