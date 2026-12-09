@@ -482,6 +482,14 @@ static void test_call_undefined_argument(void){
     assert(ir_validate(module) == IR_VALID_UNDEFINED_TEMPORARY);
     ir_module_free(module);
 }
+static void test_store_undefined_temporary(void){
+    IrModule *module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_STORE; at(module, 1)->name = dup_text("x"); at(module, 1)->source1 = 8;
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 0;
+    assert(ir_validate(module) == IR_VALID_UNDEFINED_TEMPORARY);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -516,6 +524,7 @@ int main(void){
     test_result_slot_wrong_first_op();
     test_lowered_factorial_validates();
     test_call_undefined_argument();
+    test_store_undefined_temporary();
     puts("ir validation tests passed");
     return 0;
 }
