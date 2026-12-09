@@ -363,6 +363,15 @@ static void test_manual_ir_construction(void){
     free(text);
     ir_module_free(module);
 }
+static void test_temps_restart_per_function(void){
+    IrModule *module = lower_ok("{ fn f() { return 1 + 2 } fn g() { return 3 + 4 } f() }");
+    const IrFunction *f = find_function(module, "f");
+    const IrFunction *g = find_function(module, "g");
+    assert(f != NULL && g != NULL);
+    assert(f->instructions[0].destination == 0);
+    assert(g->instructions[0].destination == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -388,6 +397,7 @@ int main(void){
     test_printer_format();
     test_status_strings();
     test_manual_ir_construction();
+    test_temps_restart_per_function();
     puts("ir tests passed");
     return 0;
 }
