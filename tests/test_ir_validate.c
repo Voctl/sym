@@ -401,6 +401,32 @@ static void test_same_label_in_different_functions(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static char *printed_text(const IrModule *module){
+    FILE *file = tmpfile();
+    assert(file != NULL);
+    ir_print(file, module);
+    rewind(file);
+    char *buffer = malloc(8192);
+    assert(buffer != NULL);
+    size_t length = fread(buffer, 1, 8191, file);
+    buffer[length] = '\0';
+    fclose(file);
+    return buffer;
+}
+static void test_validation_does_not_mutate_input(void){
+    IrModule *module = lower_ok("fn f(x) { if (x) { return 1 } return 0 }");
+    char *before = printed_text(module);
+    size_t count_before = module->functions[1].instruction_count;
+    int dest_before = module->functions[1].instructions[1].destination;
+    assert(ir_validate(module) == IR_VALID_OK);
+    char *after = printed_text(module);
+    assert(strcmp(before, after) == 0);
+    assert(module->functions[1].instruction_count == count_before);
+    assert(module->functions[1].instructions[1].destination == dest_before);
+    free(before);
+    free(after);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -428,6 +454,7 @@ int main(void){
     test_valid_lowered_programs();
     test_multiple_function_namespaces();
     test_same_label_in_different_functions();
+    test_validation_does_not_mutate_input();
     puts("ir validation tests passed");
     return 0;
 }
