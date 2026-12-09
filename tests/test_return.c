@@ -258,6 +258,15 @@ static void test_closure_in_block(void){
     assert(run(&env, "addbase(1)", &result) == EVAL_UNKNOWN_FUNCTION);
     environment_free(&env);
 }
+static void test_inner_return_does_not_exit_outer(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn inner() { return 1 }", &result) == EVAL_OK);
+    assert(run(&env, "fn outer() { let x = inner(); x = x + 10; return x }", &result) == EVAL_OK);
+    assert(run(&env, "outer()", &result) == EVAL_OK && result == 11);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -279,6 +288,7 @@ int main(void){
     test_function_ast_structure();
     test_manual_return_ownership();
     test_closure_in_block();
+    test_inner_return_does_not_exit_outer();
     puts("return tests passed");
     return 0;
 }
