@@ -265,6 +265,20 @@ static void test_diff_call_shape(void){
     expr_free(derivative);
     expr_free(expr);
 }
+static void test_power_edge_cases(void){
+    Expr *derivative = NULL;
+    assert(differentiate("x ^ 0", "x", &derivative) == DIFF_OK);
+    assert(get_number_value(derivative) == 0);
+    expr_free(derivative);
+    derivative = NULL;
+    assert(differentiate("x ^ 1", "x", &derivative) == DIFF_OK);
+    assert(get_number_value(derivative) == 1);
+    expr_free(derivative);
+    derivative = NULL;
+    assert(differentiate("42", "x", &derivative) == DIFF_OK);
+    assert(get_number_value(derivative) == 0);
+    expr_free(derivative);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -292,6 +306,7 @@ int main(void){
     test_multiple_variables();
     test_combined_rules();
     test_diff_call_shape();
+    test_power_edge_cases();
     puts("differentiation passed");
     return 0;
 }
