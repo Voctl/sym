@@ -150,6 +150,7 @@ static IrModule *manual_module(size_t instruction_count){
     module->function_count = 1;
     IrFunction *fn = &module->functions[0];
     fn->name = malloc(5);
+    fn->lexical_parent_id = -1;
     assert(fn->name != NULL);
     memcpy(fn->name, "main", 5);
     if (instruction_count){
@@ -214,10 +215,8 @@ static void test_empty_and_explicit_control_returns(void){
 static void test_shadowing_matches_evaluator(void){
     check_both("{ let x = 1; { let x = 2 }; x }", 1);
 }
-static void test_closure_limitation(void){
-    const char *source = "{ let base = 100; fn addbase(x) { return x + base } addbase(1) }";
-    assert(eval_ok(source) == 101);
-    check_lower_invalid(source);
+static void test_closure_execution(void){
+    check_both("{ let base = 100; fn addbase(x) { return x + base } addbase(1) }", 101);
 }
 static void test_store_creates_variable(void){
     check_lower_invalid("y = 10");
@@ -652,8 +651,8 @@ static void test_function_shadow_in_loop(void){
 static void test_two_level_nested_calls(void){
     check_both("{ fn leaf() { return 40 } fn mid() { fn inner() { return leaf() } return inner() } mid() + 2 }", 42);
 }
-static void test_closure_param_capture_rejected(void){
-    check_lower_invalid("{ fn outer(x) { fn inner() { return x } return inner() } outer(1) }");
+static void test_closure_param_capture_execution(void){
+    check_both("{ fn outer(x) { fn inner() { return x } return inner() } outer(1) }", 1);
 }
 static void test_call_between_redefinitions(void){
     check_both("{ fn f() = 1; let a = f(); fn f() = 2; a * 10 + f() }", 22);
@@ -685,7 +684,7 @@ int main(void){
     test_result_slot_while_regressions();
     test_empty_and_explicit_control_returns();
     test_shadowing_matches_evaluator();
-    test_closure_limitation();
+    test_closure_execution();
     test_store_creates_variable();
     test_repeated_interpretation_deterministic();
     test_error_cleanup_and_reuse();
@@ -735,7 +734,7 @@ int main(void){
     test_triple_function_shadowing();
     test_function_shadow_in_loop();
     test_two_level_nested_calls();
-    test_closure_param_capture_rejected();
+    test_closure_param_capture_execution();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();

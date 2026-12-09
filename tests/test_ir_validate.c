@@ -41,6 +41,7 @@ static IrModule *manual_module(size_t instruction_count){
     module->function_count = 1;
     IrFunction *fn = &module->functions[0];
     fn->name = dup_text("main");
+    fn->lexical_parent_id = -1;
     if (instruction_count){
         fn->instructions = calloc(instruction_count, sizeof(*fn->instructions));
         assert(fn->instructions != NULL);

@@ -52,6 +52,55 @@ static IrValidateStatus validate_function_metadata(const IrModule *module, const
     }
     if (function->id < 0)
         return IR_VALID_INVALID_FUNCTION;
+    if (function->lexical_parent_id < -1)
+        return IR_VALID_INVALID_FUNCTION;
+    if (function->lexical_parent_id >= 0){
+        int found_parent = 0;
+        for (size_t i = 0; i < module->function_count; i++){
+            if (module->functions[i].id == function->lexical_parent_id)
+                found_parent = 1;
+        }
+        if (!found_parent || function->lexical_parent_id == function->id)
+            return IR_VALID_INVALID_FUNCTION;
+    }
+    if (function->capture_count && !function->captures)
+        return IR_VALID_INVALID_FUNCTION;
+    for (size_t i = 0; i < function->capture_count; i++){
+        const IrCapture *capture = &function->captures[i];
+        if (capture->local_id < 0 || capture->function_id < 0 || capture->variable_id < 0)
+            return IR_VALID_INVALID_FUNCTION;
+        if (capture->function_id == function->id)
+            return IR_VALID_INVALID_FUNCTION;
+        int found_source = 0;
+        int found_variable = 0;
+        for (size_t f = 0; f < module->function_count; f++){
+            const IrFunction *source = &module->functions[f];
+            if (source->id != capture->function_id)
+                continue;
+            found_source = 1;
+            if (source->parameter_ids){
+                for (size_t p = 0; p < source->parameter_count; p++){
+                    if (source->parameter_ids[p] == capture->variable_id)
+                        found_variable = 1;
+                }
+            }
+            if (source->instructions){
+                for (size_t ins = 0; ins < source->instruction_count; ins++){
+                    const IrInstruction *candidate = &source->instructions[ins];
+                    if (candidate->op == IR_DECLARE && candidate->variable_id == capture->variable_id)
+                        found_variable = 1;
+                }
+            }
+            if (source->captures){
+                for (size_t c = 0; c < source->capture_count; c++){
+                    if (source->captures[c].local_id == capture->variable_id)
+                        found_variable = 1;
+                }
+            }
+        }
+        if (!found_source || !found_variable)
+            return IR_VALID_INVALID_FUNCTION;
+    }
     for (size_t i = 0; i < module->function_count; i++){
         if (&module->functions[i] == function)
             continue;
@@ -520,6 +569,24 @@ static IrValidateStatus validate_variable_bindings(const IrFunction *function){
     status = compute_reachable(function, labels, label_count, &reachable);
     for (size_t i = 0; i < function->parameter_count && status == IR_VALID_OK; i++)
         status = push_temp(&ids, &id_count, &id_capacity, function->parameter_ids[i]);
+    for (size_t i = 0; i < function->capture_count && status == IR_VALID_OK; i++){
+        int capture_id = function->captures[i].local_id;
+        for (size_t p = 0; p < function->parameter_count && status == IR_VALID_OK; p++){
+            if (function->parameter_ids[p] == capture_id)
+                status = IR_VALID_INVALID_INSTRUCTION;
+        }
+        for (size_t j = 0; j < i && status == IR_VALID_OK; j++){
+            if (function->captures[j].local_id == capture_id)
+                status = IR_VALID_INVALID_INSTRUCTION;
+        }
+        for (size_t j = 0; j < count && status == IR_VALID_OK; j++){
+            const IrInstruction *candidate = &function->instructions[j];
+            if (candidate->op == IR_DECLARE && candidate->variable_id == capture_id)
+                status = IR_VALID_INVALID_INSTRUCTION;
+        }
+        if (status == IR_VALID_OK)
+            status = push_temp(&ids, &id_count, &id_capacity, capture_id);
+    }
     for (size_t i = 0; i < count && status == IR_VALID_OK; i++){
         const IrInstruction *instruction = &function->instructions[i];
         if (instruction->op != IR_LOAD && instruction->op != IR_STORE && instruction->op != IR_DECLARE)
@@ -562,6 +629,11 @@ static IrValidateStatus validate_variable_bindings(const IrFunction *function){
         memset(in_bits, 0, words * sizeof(*in_bits));
         for (size_t p = 0; p < function->parameter_count; p++){
             int column = temp_column(ids, id_count, function->parameter_ids[p]);
+            if (column >= 0)
+                in_bits[column / 64] |= 1ULL << (column % 64);
+        }
+        for (size_t c = 0; c < function->capture_count; c++){
+            int column = temp_column(ids, id_count, function->captures[c].local_id);
             if (column >= 0)
                 in_bits[column / 64] |= 1ULL << (column % 64);
         }

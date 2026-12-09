@@ -448,12 +448,14 @@ static void test_while_if_combined(void){
     assert(count_op(main_fn, IR_LABEL) == 6);
     ir_module_free(module);
 }
-static void test_closure_capture_rejected_by_lowering(void){
-    Stmt *stmt = parse_stmt("{ let base = 100; fn addbase(x) { return x + base } addbase(1) }");
-    IrModule *module = (IrModule *)1;
-    assert(ir_lower_statement(stmt, &module) == IR_LOWER_INVALID_AST);
-    assert(module == NULL);
-    stmt_free(stmt);
+static void test_closure_capture_lowered_with_capture(void){
+    IrModule *module = lower_ok("{ let base = 100; fn addbase(x) { return x + base } addbase(1) }");
+    const IrFunction *fn = find_function(module, "addbase");
+    assert(fn != NULL);
+    assert(fn->capture_count == 1);
+    assert(fn->captures[0].function_id == 0);
+    assert(fn->captures[0].variable_id == 0);
+    ir_module_free(module);
 }
 static void test_argument_evaluation_order(void){
     IrModule *module = lower_ok("{ let a = 1; let b = 2; pow(a + b, a * b) }");
@@ -1238,7 +1240,7 @@ int main(void){
     test_null_symbol_name();
     test_shadowing_stores();
     test_while_if_combined();
-    test_closure_capture_rejected_by_lowering();
+    test_closure_capture_lowered_with_capture();
     test_argument_evaluation_order();
     test_constant_values();
     test_repeated_lower_and_free();

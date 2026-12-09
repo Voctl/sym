@@ -16,8 +16,9 @@ typedef struct {
     int label;
     size_t index;
 } LabelEntry;
-typedef struct {
+typedef struct Frame {
     const IrFunction *function;
+    struct Frame *parent_frame;
     int *temp_ids;
     size_t temp_count;
     double *temps;
@@ -31,6 +32,7 @@ typedef struct {
 typedef struct {
     const IrModule *module;
     unsigned long long steps;
+    Frame *top;
 } ExecCtx;
 static int compare_ints(const void *a, const void *b){
     int left = *(const int *)a;
@@ -180,6 +182,8 @@ static IrInterpreterStatus collect_variable_ids(const IrFunction *function, int 
     IrInterpreterStatus status = IR_INTERPRETER_OK;
     for (size_t i = 0; i < function->parameter_count && status == IR_INTERPRETER_OK; i++)
         status = push_temp(&ids, &count, &capacity, function->parameter_ids[i]);
+    for (size_t i = 0; i < function->capture_count && status == IR_INTERPRETER_OK; i++)
+        status = push_temp(&ids, &count, &capacity, function->captures[i].local_id);
     for (size_t i = 0; i < function->instruction_count && status == IR_INTERPRETER_OK; i++){
         const IrInstruction *instruction = &function->instructions[i];
         if (instruction->op == IR_LOAD || instruction->op == IR_STORE || instruction->op == IR_DECLARE)
@@ -214,22 +218,44 @@ static IrInterpreterStatus variable_define(Frame *frame, int id, double value){
     frame->variable_defined[column] = 1;
     return IR_INTERPRETER_OK;
 }
-static IrInterpreterStatus variable_assign(Frame *frame, int id, double value){
+static IrInterpreterStatus resolve_variable_slot(Frame *frame, int id, Frame **owner_out, int *column_out){
+    for (size_t i = 0; i < frame->function->capture_count; i++){
+        const IrCapture *capture = &frame->function->captures[i];
+        if (capture->local_id != id)
+            continue;
+        for (Frame *ancestor = frame->parent_frame; ancestor; ancestor = ancestor->parent_frame){
+            if (ancestor->function->id == capture->function_id)
+                return resolve_variable_slot(ancestor, capture->variable_id, owner_out, column_out);
+        }
+        return IR_INTERPRETER_UNDEFINED_VARIABLE;
+    }
     int column = variable_column(frame, id);
     if (column < 0)
         return IR_INTERPRETER_INVALID_IR;
-    if (!frame->variable_defined[column])
-        return IR_INTERPRETER_UNDEFINED_VARIABLE;
-    frame->variable_values[column] = value;
+    *owner_out = frame;
+    *column_out = column;
     return IR_INTERPRETER_OK;
 }
-static IrInterpreterStatus variable_load(const Frame *frame, int id, double *value){
-    int column = variable_column(frame, id);
-    if (column < 0)
-        return IR_INTERPRETER_INVALID_IR;
-    if (!frame->variable_defined[column])
+static IrInterpreterStatus variable_assign(Frame *frame, int id, double value){
+    Frame *owner = NULL;
+    int column = -1;
+    IrInterpreterStatus status = resolve_variable_slot(frame, id, &owner, &column);
+    if (status != IR_INTERPRETER_OK)
+        return status;
+    if (!owner->variable_defined[column])
         return IR_INTERPRETER_UNDEFINED_VARIABLE;
-    *value = frame->variable_values[column];
+    owner->variable_values[column] = value;
+    return IR_INTERPRETER_OK;
+}
+static IrInterpreterStatus variable_load(Frame *frame, int id, double *value){
+    Frame *owner = NULL;
+    int column = -1;
+    IrInterpreterStatus status = resolve_variable_slot(frame, id, &owner, &column);
+    if (status != IR_INTERPRETER_OK)
+        return status;
+    if (!owner->variable_defined[column])
+        return IR_INTERPRETER_UNDEFINED_VARIABLE;
+    *value = owner->variable_values[column];
     return IR_INTERPRETER_OK;
 }
 static void frame_free(Frame *frame){
@@ -399,6 +425,10 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
     }
     for (size_t i = 0; i < argument_count && status == IR_INTERPRETER_OK; i++)
         status = variable_define(&frame, function->parameter_ids[i], arguments[i]);
+    if (status == IR_INTERPRETER_OK){
+        frame.parent_frame = ctx->top;
+        ctx->top = &frame;
+    }
     size_t pc = 0;
     int returned = 0;
     while (status == IR_INTERPRETER_OK && pc < function->instruction_count){
@@ -504,6 +534,8 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
     }
     if (status == IR_INTERPRETER_OK && !returned)
         status = IR_INTERPRETER_INVALID_IR;
+    if (ctx->top == &frame)
+        ctx->top = frame.parent_frame;
     frame_free(&frame);
     return status;
 }
