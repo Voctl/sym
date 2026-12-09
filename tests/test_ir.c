@@ -811,6 +811,18 @@ static void test_deterministic_control_flow_lowering(void){
     ir_module_free(b);
     stmt_free(stmt);
 }
+static void test_control_program_ast_unchanged(void){
+    Stmt *stmt = parse_stmt("{ let i = 0; let total = 0; while (i <= 4) { if (i == 2) { total = total + 10 } else { total = total + i } i = i + 1 } total }");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(eval_statement(stmt, &env, &result) == EVAL_OK && result == 18);
+    environment_free(&env);
+    ir_module_free(module);
+    stmt_free(stmt);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -877,6 +889,7 @@ int main(void){
     test_result_slot_initialized_first();
     test_all_mov_target_result_slot();
     test_deterministic_control_flow_lowering();
+    test_control_program_ast_unchanged();
     puts("ir tests passed");
     return 0;
 }
