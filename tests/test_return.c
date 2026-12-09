@@ -381,6 +381,17 @@ static void test_return_prefixed_identifier(void){
     assert(run(&env, "f()", &result) == EVAL_OK && result == 3);
     environment_free(&env);
 }
+static void test_return_in_deep_blocks(void){
+    char source[2048];
+    strcpy(source, "{ fn f() { ");
+    for (int i = 0; i < 50; i++)
+        strcat(source, "{ ");
+    strcat(source, "return 42");
+    for (int i = 0; i < 50; i++)
+        strcat(source, " }");
+    strcat(source, " } f() }");
+    check(source, 42);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -417,6 +428,7 @@ int main(void){
     test_symbolic_features_unaffected();
     test_repeated_parse_and_free();
     test_return_prefixed_identifier();
+    test_return_in_deep_blocks();
     puts("return tests passed");
     return 0;
 }
