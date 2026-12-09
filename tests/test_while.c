@@ -150,6 +150,10 @@ static void test_if_inside_while(void){
     check("{ let i = 0; let evens = 0; while (i < 6) { if (i == 0 || i == 2 || i == 4) { evens = evens + 1 } i = i + 1 } evens }", 3);
     check("{ let i = 0; let label = 0; while (i < 3) { if (i < 2) { label = 1 } else { label = 2 } i = i + 1 } label }", 2);
 }
+static void test_while_inside_if(void){
+    check("{ let i = 0; if (true) { while (i < 4) { i = i + 1 } } i }", 4);
+    check("{ let i = 0; if (false) { while (i < 4) { i = i + 1 } } else { i = 99 } i }", 99);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -162,6 +166,7 @@ int main(void){
     test_while_logical_conditions();
     test_nested_loops();
     test_if_inside_while();
+    test_while_inside_if();
     puts("while tests passed");
     return 0;
 }
