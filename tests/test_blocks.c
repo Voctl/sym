@@ -302,6 +302,15 @@ static void test_multiline_examples(void){
     check("{\n    let x = 10\n    let y = 20\n    x + y\n}", 30);
     check("{\nlet x = 20\n{\nlet y = 5\nx + y\n}\n}", 25);
 }
+static void test_function_shadowing(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn f() = 1", &result) == EVAL_OK);
+    assert(run(&env, "{ fn f() = 2; f() }", &result) == EVAL_OK && result == 2);
+    assert(run(&env, "f()", &result) == EVAL_OK && result == 1);
+    environment_free(&env);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -333,6 +342,7 @@ int main(void){
     test_unknown_function_in_block();
     test_blocks_are_statements();
     test_multiline_examples();
+    test_function_shadowing();
     puts("block tests passed");
     return 0;
 }
