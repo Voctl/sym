@@ -15,8 +15,6 @@ typedef struct {
     int next_temp;
     int next_label;
     int result_temp;
-    int last_temp;
-    int has_last;
     IrLowerStatus status;
 } Lowerer;
 static char *copy_string(const char *text){
@@ -456,8 +454,6 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         lower_expr(ctx, stmt->as.expression, &value);
         if (ctx->status == IR_LOWER_OK){
             emit_mov(ctx, ctx->result_temp, value);
-            ctx->last_temp = value;
-            ctx->has_last = 1;
         }
         return;
     }
@@ -485,8 +481,6 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         if (ctx->status == IR_LOWER_OK)
             emit_mov(ctx, ctx->result_temp, value);
         if (ctx->status == IR_LOWER_OK){
-            ctx->last_temp = value;
-            ctx->has_last = 1;
         }
         return;
     }
@@ -609,7 +603,6 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         memset(&child, 0, sizeof(child));
         child.module = ctx->module;
         child.function_index = index;
-        child.last_temp = -1;
         child.result_temp = -1;
         init_result_temp(&child);
         lower_stmt(&child, stmt->as.function.body);
@@ -653,7 +646,6 @@ IrLowerStatus ir_lower_statement(const Stmt *statement, IrModule **result){
     memset(&ctx, 0, sizeof(ctx));
     ctx.module = module;
     ctx.function_index = index;
-    ctx.last_temp = -1;
     ctx.result_temp = -1;
     init_result_temp(&ctx);
     lower_stmt(&ctx, statement);
