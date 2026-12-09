@@ -126,6 +126,14 @@ static void test_precedence_structure(void){
     assert(expr->as.binary.left->as.unary.op == UNARY_NOT);
     expr_free(expr);
 }
+static void test_nested(void){
+    check("!(true && false)", 1);
+    check("!(false || false)", 1);
+    check("!!(true || false)", 1);
+    check("(true || false) && (false || true)", 1);
+    check("!((1 < 2) && (3 < 4))", 0);
+    check("((true))", 1);
+}
 int main(void){
     test_literals();
     test_not();
@@ -135,6 +143,7 @@ int main(void){
     test_right_operand_evaluated_when_needed();
     test_precedence();
     test_precedence_structure();
+    test_nested();
     puts("boolean tests passed");
     return 0;
 }
