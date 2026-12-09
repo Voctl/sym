@@ -68,7 +68,7 @@ static void test_constant_folding_execution(void){
     options.dead_code = 0;
     options.constant_propagation = 0;
     options.copy_propagation = 0;
-    assert(ir_optimize_module(module, &optimized, &options) == IR_OPT_OK);
+    assert(ir_optimize_module(module, &options, &optimized) == IR_OPT_OK);
     const IrFunction *main_fn = find_function(optimized, "main");
     assert(main_fn != NULL);
     int folded = 0;
@@ -80,8 +80,27 @@ static void test_constant_folding_execution(void){
     ir_module_free(module);
     ir_module_free(optimized);
 }
+static void test_constant_propagation_execution(void){
+    check_equiv("{ let a = 5; let b = a + 1; b }", 6);
+    IrModule *module = lower_ok("{ let b = 5 + 5; b }");
+    IrModule *optimized = NULL;
+    IrOptOptions options;
+    memset(&options, 0, sizeof(options));
+    options.constant_propagation = 1;
+    assert(ir_optimize_module(module, &options, &optimized) == IR_OPT_OK);
+    const IrFunction *main_fn = find_function(optimized, "main");
+    int found = 0;
+    for (size_t i = 0; i < main_fn->instruction_count; i++){
+        if (main_fn->instructions[i].op == IR_BINARY && main_fn->instructions[i].source1 == main_fn->instructions[i].source2)
+            found = 1;
+    }
+    assert(found);
+    ir_module_free(module);
+    ir_module_free(optimized);
+}
 int main(void){
     test_constant_folding_execution();
+    test_constant_propagation_execution();
     puts("ir optimizer tests passed");
     return 0;
 }
