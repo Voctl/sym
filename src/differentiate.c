@@ -294,7 +294,8 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
         int is_cos = strcmp(expr->as.call.name, "cos") == 0;
         int is_tan = strcmp(expr->as.call.name, "tan") == 0;
         int is_sqrt = strcmp(expr->as.call.name, "sqrt") == 0;
-        if (expr->as.call.argument_count != 1 || (!is_sin && !is_cos && !is_tan && !is_sqrt)){
+        int is_log = strcmp(expr->as.call.name, "log") == 0;
+        if (expr->as.call.argument_count != 1 || (!is_sin && !is_cos && !is_tan && !is_sqrt && !is_log)){
             *status = DIFF_UNSUPPORTED_EXPRESSION;
             return NULL;
         }
@@ -335,6 +336,8 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
             }
             return make_binary(BINARY_DIV, argument_diff, denominator, status);
         }
+        if (is_log)
+            return make_binary(BINARY_DIV, argument_diff, clone_expr(expr->as.call.arguments[0], status), status);
         Expr *sine = make_call1("sin", clone_expr(expr->as.call.arguments[0], status), status);
         if (!sine){
             expr_free(argument_diff);
