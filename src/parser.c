@@ -363,9 +363,52 @@ fail:
     return NULL;
 }
 
+/* If statement: if (expression) block [else block]; TOKEN_IF already consumed */
+static Stmt *parse_if(Parser *parser){
+    if (!match(parser, TOKEN_LPAREN))
+        return NULL;
+    Expr *condition = parser_parse_expression(parser);
+    if (!condition)
+        return NULL;
+    if (!match(parser, TOKEN_RPAREN) || !check(parser, TOKEN_LBRACE)){
+        expr_free(condition);
+        return NULL;
+    }
+    Stmt *then_branch = parse_block(parser);
+    if (!then_branch){
+        expr_free(condition);
+        return NULL;
+    }
+    Stmt *else_branch = NULL;
+    if (match(parser, TOKEN_ELSE)){
+        if (!check(parser, TOKEN_LBRACE)){
+            expr_free(condition);
+            stmt_free(then_branch);
+            return NULL;
+        }
+        else_branch = parse_block(parser);
+        if (!else_branch){
+            expr_free(condition);
+            stmt_free(then_branch);
+            return NULL;
+        }
+    }
+    Stmt *stmt = stmt_if(condition, then_branch, else_branch);
+    if (!stmt){
+        expr_free(condition);
+        stmt_free(then_branch);
+        stmt_free(else_branch);
+        return NULL;
+    }
+    match(parser, TOKEN_SEMICOLON);
+    return stmt;
+}
+
 Stmt *parser_parse_statement(Parser *parser){
     if (check(parser, TOKEN_LBRACE))
         return parse_block(parser);
+    if (match(parser, TOKEN_IF))
+        return parse_if(parser);
     if (match(parser, TOKEN_FN))
         return parse_function(parser);
     if (match(parser, TOKEN_LET)){
