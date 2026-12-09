@@ -185,6 +185,9 @@ static void test_sparse_temporary_execution(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 42.0);
     ir_module_free(module);
 }
+static void test_independent_call_frames(void){
+    check_both("{ fn fact(n) { if (n <= 1) { return 1 } return n * fact(n - 1) } fact(3) + fact(3) + fact(2) }", 14);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -201,6 +204,7 @@ int main(void){
     test_invalid_ir_rejected();
     test_manual_invalid_ir();
     test_sparse_temporary_execution();
+    test_independent_call_frames();
     puts("ir interpreter tests passed");
     return 0;
 }
