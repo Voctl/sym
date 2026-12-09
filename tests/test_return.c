@@ -181,6 +181,15 @@ static void test_block_function_errors(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 3);
     environment_free(&env);
 }
+static void test_syntax_errors(void){
+    const char *sources[] = {
+        "fn f() { return } extra }", "fn f( { return 1 }",
+        "fn f() return 1", "fn f() = ", "fn f() { return 1 ",
+        "{ return 1 + }"
+    };
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
+        check_status(sources[i], EVAL_INVALID_EXPRESSION);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -196,6 +205,7 @@ int main(void){
     test_nested_calls_and_scope();
     test_return_does_not_escape_function();
     test_block_function_errors();
+    test_syntax_errors();
     puts("return tests passed");
     return 0;
 }
