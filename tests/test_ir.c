@@ -835,6 +835,15 @@ static void test_partial_failure_in_while_body(void){
     assert(module == NULL);
     stmt_free(stmt);
 }
+static void test_deep_block_result_resets(void){
+    IrModule *module = lower_ok("fn f() { {{{{{ 42 }}}}}}");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_result_writes(fn) >= 6);
+    assert(count_op(fn, IR_MOV) == 1);
+    assert(last_return_source(fn) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -903,6 +912,7 @@ int main(void){
     test_deterministic_control_flow_lowering();
     test_control_program_ast_unchanged();
     test_partial_failure_in_while_body();
+    test_deep_block_result_resets();
     puts("ir tests passed");
     return 0;
 }
