@@ -308,6 +308,12 @@ static void test_boolean_arguments(void){
     check("pow(2, true)", 2);
     check("pow(2, false)", 1);
 }
+static void test_boolean_arithmetic(void){
+    check("true + true", 2);
+    check("true * 5", 5);
+    check("false - 1", -1);
+    check("true + false", 1);
+}
 int main(void){
     test_literals();
     test_not();
@@ -332,6 +338,7 @@ int main(void){
     test_not_with_other_unary();
     test_arithmetic_operands();
     test_boolean_arguments();
+    test_boolean_arithmetic();
     puts("boolean tests passed");
     return 0;
 }
