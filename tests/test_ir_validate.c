@@ -371,6 +371,36 @@ static void test_multiple_function_namespaces(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_same_label_in_different_functions(void){
+    IrModule *module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_LABEL; at(module, 1)->label = 0;
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 0;
+    IrFunction *functions = calloc(2, sizeof(*functions));
+    assert(functions != NULL);
+    functions[0] = module->functions[0];
+    functions[1].name = dup_text("other");
+    functions[1].instructions = calloc(3, sizeof(IrInstruction));
+    assert(functions[1].instructions != NULL);
+    functions[1].instruction_count = 3;
+    for (size_t i = 0; i < 3; i++){
+        functions[1].instructions[i].destination = -1;
+        functions[1].instructions[i].source1 = -1;
+        functions[1].instructions[i].source2 = -1;
+        functions[1].instructions[i].label = -1;
+    }
+    functions[1].instructions[0].op = IR_CONST;
+    functions[1].instructions[0].destination = 0;
+    functions[1].instructions[1].op = IR_LABEL;
+    functions[1].instructions[1].label = 0;
+    functions[1].instructions[2].op = IR_RETURN;
+    functions[1].instructions[2].source1 = 0;
+    free(module->functions);
+    module->functions = functions;
+    module->function_count = 2;
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -397,6 +427,7 @@ int main(void){
     test_unreachable_return_only();
     test_valid_lowered_programs();
     test_multiple_function_namespaces();
+    test_same_label_in_different_functions();
     puts("ir validation tests passed");
     return 0;
 }
