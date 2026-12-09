@@ -205,6 +205,21 @@ static void test_invalid_assignment_targets(void){
     check("{ let x = 5; x == 5 }", 1);
     check("{ let x = 5; x = 5 }", 5);
 }
+static void test_ast_structure(void){
+    Stmt *stmt = parse_stmt("while (i < 5) { i = i + 1 }");
+    assert(stmt->kind == STMT_WHILE);
+    assert(stmt->as.while_statement.condition != NULL);
+    assert(stmt->as.while_statement.body != NULL);
+    assert(stmt->as.while_statement.body->kind == STMT_BLOCK);
+    assert(stmt->as.while_statement.body->as.block.statement_count == 1);
+    assert(stmt->as.while_statement.body->as.block.statements[0]->kind == STMT_ASSIGN);
+    stmt_free(stmt);
+    stmt = parse_stmt("x = 42");
+    assert(stmt->kind == STMT_ASSIGN);
+    assert(strcmp(stmt->as.assign.name, "x") == 0);
+    assert(stmt->as.assign.value != NULL);
+    stmt_free(stmt);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -224,6 +239,7 @@ int main(void){
     test_nested_loop_total_limit();
     test_syntax_errors();
     test_invalid_assignment_targets();
+    test_ast_structure();
     puts("while tests passed");
     return 0;
 }
