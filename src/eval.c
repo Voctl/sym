@@ -248,10 +248,11 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         Environment local;
         environment_init_scope(&local, env);
         double block_result = 0.0;
+        double child_result = 0.0;
         EvalStatus status = EVAL_OK;
         for (size_t i = 0; i < stmt->as.block.statement_count; i++){
             const Stmt *child = stmt->as.block.statements[i];
-            double child_result = 0.0;
+            child_result = 0.0;
             status = eval_statement_node(child, &local, &child_result, depth + 1);
             if (status != EVAL_OK)
                 break;
@@ -260,6 +261,10 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
                 block_result = child_result;
         }
         environment_free(&local);
+        if (status == EVAL_RETURN){
+            *result = child_result;
+            return status;
+        }
         if (status != EVAL_OK)
             return status;
         *result = block_result;
