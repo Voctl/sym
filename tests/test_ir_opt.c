@@ -133,11 +133,26 @@ static void test_algebraic_identities(void){
     ir_module_free(module);
     ir_module_free(optimized);
 }
+static void test_unreachable_elimination(void){
+    const char *source = "{ fn f() { return 1; { 2 } } f() }";
+    check_equiv(source, 1);
+    IrModule *module = lower_ok(source);
+    size_t before = find_function(module, "f")->instruction_count;
+    IrModule *optimized = NULL;
+    IrOptOptions options;
+    memset(&options, 0, sizeof(options));
+    options.unreachable_code = 1;
+    assert(ir_optimize_module(module, &options, &optimized) == IR_OPT_OK);
+    assert(find_function(optimized, "f")->instruction_count < before);
+    ir_module_free(module);
+    ir_module_free(optimized);
+}
 int main(void){
     test_constant_folding_execution();
     test_constant_propagation_execution();
     test_copy_propagation_execution();
     test_algebraic_identities();
+    test_unreachable_elimination();
     puts("ir optimizer tests passed");
     return 0;
 }
