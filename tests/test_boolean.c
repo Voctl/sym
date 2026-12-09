@@ -190,6 +190,21 @@ static void test_in_user_function(void){
     assert(run(&env, "both(true, !false)", &result) == EVAL_OK && result == 1);
     environment_free(&env);
 }
+static void test_simplify_boolean(void){
+    const struct { const char *source; double expected; } cases[] = {
+        {"!true", 0}, {"!false", 1}, {"!0", 1}, {"!5", 0},
+        {"true && false", 0}, {"true || false", 1},
+        {"1 && 2", 1}, {"0 || 0", 0}
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++){
+        Expr *expr = parse_expr(cases[i].source);
+        Expr *result = expr_simplify(expr);
+        assert(result != NULL && result->kind == EXPR_NUMBER);
+        assert(strtod(result->as.number.lexeme, NULL) == cases[i].expected);
+        expr_free(expr);
+        expr_free(result);
+    }
+}
 int main(void){
     test_literals();
     test_not();
@@ -205,6 +220,7 @@ int main(void){
     test_chained_operators();
     test_with_variables();
     test_in_user_function();
+    test_simplify_boolean();
     puts("boolean tests passed");
     return 0;
 }
