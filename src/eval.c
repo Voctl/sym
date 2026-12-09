@@ -178,6 +178,12 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
         case BINARY_GE:
             value = left >= right ? 1.0 : 0.0;
             break;
+        case BINARY_AND:
+            value = left != 0.0 && right != 0.0 ? 1.0 : 0.0;
+            break;
+        case BINARY_OR:
+            value = left != 0.0 || right != 0.0 ? 1.0 : 0.0;
+            break;
         default:
             return EVAL_INVALID_EXPRESSION;
         }
