@@ -673,6 +673,35 @@ static void test_declare_in_both_branches(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_loop_declare_after_loop(void){
+    IrModule *module = manual_module(10);
+    init_result_slot(module);
+    at(module, 1)->op = IR_CONST; at(module, 1)->destination = 1; at(module, 1)->constant_value = 1.0;
+    at(module, 2)->op = IR_LABEL; at(module, 2)->label = 0;
+    at(module, 3)->op = IR_BRANCH; at(module, 3)->source1 = 1; at(module, 3)->label = 1;
+    at(module, 4)->op = IR_JUMP; at(module, 4)->label = 2;
+    at(module, 5)->op = IR_LABEL; at(module, 5)->label = 1;
+    at(module, 6)->op = IR_DECLARE; at(module, 6)->variable_id = 0; at(module, 6)->name = dup_text("x"); at(module, 6)->source1 = 1;
+    at(module, 7)->op = IR_JUMP; at(module, 7)->label = 0;
+    at(module, 8)->op = IR_LABEL; at(module, 8)->label = 2;
+    at(module, 9)->op = IR_RETURN; at(module, 9)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+    module = manual_module(11);
+    init_result_slot(module);
+    at(module, 1)->op = IR_CONST; at(module, 1)->destination = 1; at(module, 1)->constant_value = 1.0;
+    at(module, 2)->op = IR_LABEL; at(module, 2)->label = 0;
+    at(module, 3)->op = IR_BRANCH; at(module, 3)->source1 = 1; at(module, 3)->label = 1;
+    at(module, 4)->op = IR_JUMP; at(module, 4)->label = 2;
+    at(module, 5)->op = IR_LABEL; at(module, 5)->label = 1;
+    at(module, 6)->op = IR_DECLARE; at(module, 6)->variable_id = 0; at(module, 6)->name = dup_text("x"); at(module, 6)->source1 = 1;
+    at(module, 7)->op = IR_JUMP; at(module, 7)->label = 0;
+    at(module, 8)->op = IR_LABEL; at(module, 8)->label = 2;
+    at(module, 9)->op = IR_LOAD; at(module, 9)->destination = 2; at(module, 9)->variable_id = 0; at(module, 9)->name = dup_text("x");
+    at(module, 10)->op = IR_RETURN; at(module, 10)->source1 = 2;
+    assert(ir_validate(module) == IR_VALID_UNDEFINED_VARIABLE);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -726,6 +755,7 @@ int main(void){
     test_duplicate_parameter_ids();
     test_branch_declare_after_merge();
     test_declare_in_both_branches();
+    test_loop_declare_after_loop();
     puts("ir validation tests passed");
     return 0;
 }
