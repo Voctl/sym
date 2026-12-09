@@ -128,12 +128,32 @@ static void test_duplicate_function_names(void){
     assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
     ir_module_free(module);
 }
+static void test_invalid_result_slot(void){
+    IrModule *module = manual_module(2);
+    at(module, 0)->op = IR_CONST;
+    at(module, 0)->destination = 1;
+    at(module, 1)->op = IR_RETURN;
+    at(module, 1)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_INVALID_RESULT_SLOT);
+    ir_module_free(module);
+    module = manual_module(2);
+    init_result_slot(module);
+    at(module, 0)->constant_value = 5.0;
+    at(module, 1)->op = IR_RETURN;
+    at(module, 1)->source1 = 0;
+    assert(ir_validate(module) == IR_VALID_INVALID_RESULT_SLOT);
+    ir_module_free(module);
+    module = manual_module(0);
+    assert(ir_validate(module) == IR_VALID_INVALID_RESULT_SLOT);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
     test_null_module_and_status_strings();
     test_invalid_function_metadata();
     test_duplicate_function_names();
+    test_invalid_result_slot();
     puts("ir validation tests passed");
     return 0;
 }
