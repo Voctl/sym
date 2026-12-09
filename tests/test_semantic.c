@@ -346,6 +346,12 @@ static void test_invalid_assignment_name(void){
     assert(semantic_analyze(stmt) == SEMANTIC_INVALID_EXPRESSION);
     stmt_free(stmt);
 }
+static void test_null_expression_operand(void){
+    Stmt *stmt = stmt_expression(expr_unary(UNARY_NEGATIVE, NULL));
+    assert(stmt != NULL);
+    assert(semantic_analyze(stmt) == SEMANTIC_INVALID_EXPRESSION);
+    stmt_free(stmt);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -384,6 +390,7 @@ int main(void){
     test_loop_local_not_visible_after();
     test_forward_variable_in_function_body();
     test_invalid_assignment_name();
+    test_null_expression_operand();
     puts("semantic tests passed");
     return 0;
 }
