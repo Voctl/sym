@@ -448,6 +448,9 @@ static void test_store_undeclared_manual_invalid(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_INVALID_IR);
     ir_module_free(module);
 }
+static void test_shadow_initializer_uses_outer(void){
+    check_both("{ let x = 10; { let x = x + 1; x } }", 11);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -506,6 +509,7 @@ int main(void){
     test_loop_local_after_loop_lower_fails();
     test_sparse_variable_execution();
     test_store_undeclared_manual_invalid();
+    test_shadow_initializer_uses_outer();
     puts("ir interpreter tests passed");
     return 0;
 }
