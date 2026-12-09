@@ -372,6 +372,15 @@ static void test_repeated_parse_and_free(void){
         stmt_free(stmt);
     }
 }
+static void test_return_prefixed_identifier(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let returnx = 3", &result) == EVAL_OK);
+    assert(run(&env, "fn f() { return returnx }", &result) == EVAL_OK);
+    assert(run(&env, "f()", &result) == EVAL_OK && result == 3);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -407,6 +416,7 @@ int main(void){
     test_return_through_loop_and_if();
     test_symbolic_features_unaffected();
     test_repeated_parse_and_free();
+    test_return_prefixed_identifier();
     puts("return tests passed");
     return 0;
 }
