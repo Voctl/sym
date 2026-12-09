@@ -222,6 +222,33 @@ static void test_function_ast_structure(void){
     assert(stmt->as.function.body->kind == STMT_EXPRESSION);
     stmt_free(stmt);
 }
+static void test_manual_return_ownership(void){
+    Stmt *ret = stmt_return(expr_number("8", 1));
+    assert(ret != NULL);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(eval_statement(ret, &env, &result) == EVAL_RETURN && result == 8);
+    environment_free(&env);
+    stmt_free(ret);
+    Stmt *bare = stmt_return(NULL);
+    assert(bare != NULL);
+    environment_init(&env);
+    assert(eval_statement(bare, &env, &result) == EVAL_RETURN && result == 0);
+    environment_free(&env);
+    stmt_free(bare);
+    Stmt **stmts = calloc(1, sizeof(*stmts));
+    assert(stmts != NULL);
+    stmts[0] = stmt_return(expr_number("3", 1));
+    assert(stmts[0] != NULL);
+    Stmt *fn = stmt_function("manual", 6, NULL, 0, stmt_block(stmts, 1));
+    assert(fn != NULL);
+    environment_init(&env);
+    assert(eval_statement(fn, &env, &result) == EVAL_OK);
+    assert(run(&env, "manual()", &result) == EVAL_OK && result == 3);
+    environment_free(&env);
+    stmt_free(fn);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -241,6 +268,7 @@ int main(void){
     test_block_function_recursion_limit();
     test_loop_limit_inside_function();
     test_function_ast_structure();
+    test_manual_return_ownership();
     puts("return tests passed");
     return 0;
 }
