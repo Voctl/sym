@@ -213,6 +213,9 @@ static void test_closure_limitation(void){
     assert(eval_ok(source) == 101);
     check_status(source, IR_INTERPRETER_UNDEFINED_VARIABLE);
 }
+static void test_store_creates_variable(void){
+    assert(interpret_ok("y = 10") == 10);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -235,6 +238,7 @@ int main(void){
     test_empty_and_explicit_control_returns();
     test_shadowing_limitation();
     test_closure_limitation();
+    test_store_creates_variable();
     puts("ir interpreter tests passed");
     return 0;
 }
