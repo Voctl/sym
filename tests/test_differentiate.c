@@ -208,6 +208,19 @@ static void test_invalid_built_expressions(void){
     assert(expr_differentiate(bad_unary, "x", &result) == DIFF_INVALID_EXPRESSION);
     expr_free(bad_unary);
 }
+static void test_depth_limit(void){
+    Expr *expr = expr_symbol("x", 1);
+    assert(expr != NULL);
+    for (int i = 0; i < 300; i++){
+        Expr *next = expr_unary(UNARY_NEGATIVE, expr);
+        assert(next != NULL);
+        expr = next;
+    }
+    Expr *result = (Expr *)1;
+    assert(expr_differentiate(expr, "x", &result) == DIFF_INVALID_EXPRESSION);
+    assert(result == NULL);
+    expr_free(expr);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -230,6 +243,7 @@ int main(void){
     test_chain_rule();
     test_input_unchanged_and_derivative_independent();
     test_invalid_built_expressions();
+    test_depth_limit();
     puts("differentiation passed");
     return 0;
 }
