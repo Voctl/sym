@@ -30,6 +30,7 @@ static void print_eval_error(EvalStatus status){
     case EVAL_UNKNOWN_FUNCTION: puts("error: unknown function"); break;
     case EVAL_ARGUMENT_COUNT: puts("error: invalid number of arguments"); break;
     case EVAL_RECURSION_LIMIT: puts("error: maximum evaluation depth exceeded"); break;
+    case EVAL_LOOP_LIMIT: puts("error: loop iteration limit exceeded"); break;
     case EVAL_OK: break;
     }
 }
