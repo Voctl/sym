@@ -572,6 +572,11 @@ static void test_unreachable_code_tolerated(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_nested_control_flow_validates(void){
+    IrModule *module = lower_ok("fn f(n) { let i = 0; while (i < n) { if (i == 3) { return i } i = i + 1 } return 0 }");
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -616,6 +621,7 @@ int main(void){
     test_negative_jump_label();
     test_sparse_temporary_ids();
     test_unreachable_code_tolerated();
+    test_nested_control_flow_validates();
     puts("ir validation tests passed");
     return 0;
 }
