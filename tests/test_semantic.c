@@ -229,6 +229,11 @@ static void test_assignment_in_functions(void){
     check_semantic("{ let y = 1; fn f() { y = 2 } }", SEMANTIC_OK);
     check_semantic("fn f() { missing = 2 }", SEMANTIC_INVALID_ASSIGNMENT);
 }
+static void test_call_arguments_checked(void){
+    check_semantic("sin(missing)", SEMANTIC_UNDEFINED_VARIABLE);
+    check_semantic("{ let x = 1; pow(x, missing) }", SEMANTIC_UNDEFINED_VARIABLE);
+    check_semantic("{ let x = 1; sin(x) + cos(x) }", SEMANTIC_OK);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -252,6 +257,7 @@ int main(void){
     test_user_function_from_environment();
     test_return_nesting_validation();
     test_assignment_in_functions();
+    test_call_arguments_checked();
     puts("semantic tests passed");
     return 0;
 }
