@@ -137,9 +137,241 @@ static IrOptStatus validate_as_opt(const IrModule *module){
         return IR_OPT_OUT_OF_MEMORY;
     return status == IR_VALID_OK ? IR_OPT_OK : IR_OPT_INVALID_IR;
 }
+static int compare_ints_opt(const void *a, const void *b){
+    int left = *(const int *)a;
+    int right = *(const int *)b;
+    return (left > right) - (left < right);
+}
+static IrOptStatus push_id(int **ids, size_t *count, size_t *capacity, int id){
+    if (*count == *capacity){
+        size_t next_capacity = *capacity ? *capacity * 2 : 16;
+        if (next_capacity < *capacity || next_capacity > SIZE_MAX / sizeof(**ids))
+            return IR_OPT_OUT_OF_MEMORY;
+        int *next = realloc(*ids, next_capacity * sizeof(**ids));
+        if (!next)
+            return IR_OPT_OUT_OF_MEMORY;
+        *ids = next;
+        *capacity = next_capacity;
+    }
+    (*ids)[(*count)++] = id;
+    return IR_OPT_OK;
+}
+static int instruction_definition_opt(const IrInstruction *instruction){
+    switch (instruction->op){
+    case IR_CONST:
+    case IR_MOV:
+    case IR_LOAD:
+    case IR_UNARY:
+    case IR_BINARY:
+    case IR_CALL:
+        return instruction->destination;
+    default:
+        return -1;
+    }
+}
+static IrOptStatus collect_temp_ids(const IrFunction *function, int **ids_out, size_t *count_out){
+    int *ids = NULL;
+    size_t count = 0;
+    size_t capacity = 0;
+    IrOptStatus status = IR_OPT_OK;
+    for (size_t i = 0; i < function->instruction_count && status == IR_OPT_OK; i++){
+        const IrInstruction *instruction = &function->instructions[i];
+        int definition = instruction_definition_opt(instruction);
+        if (definition >= 0)
+            status = push_id(&ids, &count, &capacity, definition);
+        switch (instruction->op){
+        case IR_MOV:
+        case IR_STORE:
+        case IR_DECLARE:
+        case IR_UNARY:
+        case IR_BRANCH:
+        case IR_RETURN:
+            if (status == IR_OPT_OK)
+                status = push_id(&ids, &count, &capacity, instruction->source1);
+            break;
+        case IR_BINARY:
+            if (status == IR_OPT_OK)
+                status = push_id(&ids, &count, &capacity, instruction->source1);
+            if (status == IR_OPT_OK)
+                status = push_id(&ids, &count, &capacity, instruction->source2);
+            break;
+        case IR_CALL:
+            for (size_t a = 0; a < instruction->argument_count && status == IR_OPT_OK; a++)
+                status = push_id(&ids, &count, &capacity, instruction->arguments[a]);
+            break;
+        default:
+            break;
+        }
+    }
+    if (status != IR_OPT_OK){
+        free(ids);
+        return status;
+    }
+    if (count > 1)
+        qsort(ids, count, sizeof(*ids), compare_ints_opt);
+    size_t unique = 0;
+    for (size_t i = 0; i < count; i++){
+        if (i == 0 || ids[i] != ids[i - 1])
+            ids[unique++] = ids[i];
+    }
+    *ids_out = ids;
+    *count_out = unique;
+    return IR_OPT_OK;
+}
+static int temp_column_opt(const int *ids, size_t count, int id){
+    if (!count)
+        return -1;
+    const int *found = bsearch(&id, ids, count, sizeof(*ids), compare_ints_opt);
+    return found ? (int)(found - ids) : -1;
+}
+static int is_block_start_opt(const IrFunction *function, size_t index){
+    if (!index)
+        return 1;
+    const IrInstruction *current = &function->instructions[index];
+    if (current->op == IR_LABEL)
+        return 1;
+    const IrInstruction *previous = &function->instructions[index - 1];
+    return previous->op == IR_JUMP || previous->op == IR_BRANCH || previous->op == IR_RETURN;
+}
+static void clear_instruction_opt(IrInstruction *instruction){
+    free(instruction->name);
+    free(instruction->arguments);
+    memset(instruction, 0, sizeof(*instruction));
+    instruction->destination = -1;
+    instruction->source1 = -1;
+    instruction->source2 = -1;
+    instruction->label = -1;
+    instruction->variable_id = -1;
+    instruction->function_id = -1;
+}
+static void turn_into_const(IrInstruction *instruction, double value){
+    int destination = instruction->destination;
+    clear_instruction_opt(instruction);
+    instruction->op = IR_CONST;
+    instruction->destination = destination;
+    instruction->constant_value = value;
+}
+static int fold_unary_value(UnaryOp op, double value, double *result){
+    switch (op){
+    case UNARY_POSITIVE: *result = value; return 1;
+    case UNARY_NEGATIVE: *result = -value; return 1;
+    case UNARY_NOT: *result = value == 0.0 ? 1.0 : 0.0; return 1;
+    }
+    return 0;
+}
+static int fold_binary_value(BinaryOp op, double left, double right, double *result){
+    double value = 0.0;
+    switch (op){
+    case BINARY_ADD: value = left + right; break;
+    case BINARY_SUB: value = left - right; break;
+    case BINARY_MUL: value = left * right; break;
+    case BINARY_DIV:
+        if (right == 0.0)
+            return 0;
+        value = left / right;
+        break;
+    case BINARY_POW:
+        errno = 0;
+        value = pow(left, right);
+        if (errno == EDOM || errno == ERANGE)
+            return 0;
+        break;
+    case BINARY_EQ: value = left == right ? 1.0 : 0.0; break;
+    case BINARY_NE: value = left != right ? 1.0 : 0.0; break;
+    case BINARY_LT: value = left < right ? 1.0 : 0.0; break;
+    case BINARY_LE: value = left <= right ? 1.0 : 0.0; break;
+    case BINARY_GT: value = left > right ? 1.0 : 0.0; break;
+    case BINARY_GE: value = left >= right ? 1.0 : 0.0; break;
+    case BINARY_AND: value = left != 0.0 && right != 0.0 ? 1.0 : 0.0; break;
+    case BINARY_OR: value = left != 0.0 || right != 0.0 ? 1.0 : 0.0; break;
+    default:
+        return 0;
+    }
+    if (!isfinite(value))
+        return 0;
+    *result = value;
+    return 1;
+}
+static IrOptStatus fold_pass(IrFunction *function){
+    int *ids = NULL;
+    size_t id_count = 0;
+    IrOptStatus status = collect_temp_ids(function, &ids, &id_count);
+    if (status != IR_OPT_OK)
+        return status;
+    if (!id_count){
+        free(ids);
+        return IR_OPT_OK;
+    }
+    unsigned char *is_const = calloc(id_count, sizeof(*is_const));
+    double *values = calloc(id_count, sizeof(*values));
+    if (!is_const || !values){
+        free(is_const);
+        free(values);
+        free(ids);
+        return IR_OPT_OUT_OF_MEMORY;
+    }
+    for (size_t i = 0; i < function->instruction_count; i++){
+        IrInstruction *instruction = &function->instructions[i];
+        if (is_block_start_opt(function, i))
+            memset(is_const, 0, id_count * sizeof(*is_const));
+        int definition = instruction_definition_opt(instruction);
+        int def_column = definition >= 0 ? temp_column_opt(ids, id_count, definition) : -1;
+        if (instruction->op == IR_UNARY){
+            int source_column = temp_column_opt(ids, id_count, instruction->source1);
+            double value = 0.0;
+            if (source_column >= 0 && is_const[source_column] && fold_unary_value(instruction->unary_op, values[source_column], &value)){
+                turn_into_const(instruction, value);
+                if (def_column >= 0){
+                    is_const[def_column] = 1;
+                    values[def_column] = value;
+                }
+                continue;
+            }
+        } else if (instruction->op == IR_BINARY){
+            int left_column = temp_column_opt(ids, id_count, instruction->source1);
+            int right_column = temp_column_opt(ids, id_count, instruction->source2);
+            double value = 0.0;
+            if (left_column >= 0 && right_column >= 0 && is_const[left_column] && is_const[right_column] &&
+                fold_binary_value(instruction->binary_op, values[left_column], values[right_column], &value)){
+                turn_into_const(instruction, value);
+                if (def_column >= 0){
+                    is_const[def_column] = 1;
+                    values[def_column] = value;
+                }
+                continue;
+            }
+        } else if (instruction->op == IR_MOV){
+            int source_column = temp_column_opt(ids, id_count, instruction->source1);
+            if (source_column >= 0 && is_const[source_column]){
+                double value = values[source_column];
+                turn_into_const(instruction, value);
+                if (def_column >= 0){
+                    is_const[def_column] = 1;
+                    values[def_column] = value;
+                }
+                continue;
+            }
+        }
+        if (instruction->op == IR_CONST){
+            if (def_column >= 0){
+                is_const[def_column] = 1;
+                values[def_column] = instruction->constant_value;
+            }
+        } else if (def_column >= 0){
+            is_const[def_column] = 0;
+        }
+    }
+    free(values);
+    free(is_const);
+    free(ids);
+    return IR_OPT_OK;
+}
 static IrOptStatus optimize_function_inplace(IrFunction *function, const IrOptOptions *options){
-    (void)function;
-    (void)options;
+    if (options->constant_folding){
+        IrOptStatus status = fold_pass(function);
+        if (status != IR_OPT_OK)
+            return status;
+    }
     return IR_OPT_OK;
 }
 IrOptOptions ir_opt_default_options(void){
