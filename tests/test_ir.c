@@ -387,6 +387,16 @@ static void test_label_ids_sequential(void){
     assert(labels[0] == 0 && labels[1] == 1 && labels[2] == 2);
     ir_module_free(module);
 }
+static void test_call_lowering_names(void){
+    IrModule *module = lower_ok("sqrt(4) + missing_fn(1)");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(count_op(main_fn, IR_CALL) == 2);
+    char *text = printed(module);
+    assert(strstr(text, "call sqrt(") != NULL);
+    assert(strstr(text, "call missing_fn(") != NULL);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -414,6 +424,7 @@ int main(void){
     test_manual_ir_construction();
     test_temps_restart_per_function();
     test_label_ids_sequential();
+    test_call_lowering_names();
     puts("ir tests passed");
     return 0;
 }
