@@ -290,6 +290,12 @@ static void test_null_condition_if(void){
     environment_free(&env);
     stmt_free(stmt);
 }
+static void test_repeated_parse_and_free(void){
+    for (int i = 0; i < 100; i++){
+        Stmt *stmt = parse_stmt("if (true) { 1 } else if (false) { 2 } else { 3 }");
+        stmt_free(stmt);
+    }
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -321,6 +327,7 @@ int main(void){
     test_if_is_not_expression();
     test_else_if_without_final_else();
     test_null_condition_if();
+    test_repeated_parse_and_free();
     puts("if tests passed");
     return 0;
 }
