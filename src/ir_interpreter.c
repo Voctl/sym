@@ -1,0 +1,359 @@
+/*
+ * Copyright (c) 2026, Voctl
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "ir_interpreter.h"
+#include "ir_validate.h"
+#define MAX_STEPS 1000000ULL
+#define MAX_CALL_DEPTH 256u
+typedef struct {
+    int label;
+    size_t index;
+} LabelEntry;
+typedef struct {
+    char *name;
+    double value;
+} Variable;
+typedef struct {
+    const IrFunction *function;
+    int *temp_ids;
+    size_t temp_count;
+    double *temps;
+    LabelEntry *labels;
+    size_t label_count;
+    Variable *variables;
+    size_t variable_count;
+    size_t variable_capacity;
+} Frame;
+typedef struct {
+    const IrModule *module;
+    unsigned long long steps;
+} ExecCtx;
+static int compare_ints(const void *a, const void *b){
+    int left = *(const int *)a;
+    int right = *(const int *)b;
+    return (left > right) - (left < right);
+}
+static int compare_labels(const void *a, const void *b){
+    const LabelEntry *left = a;
+    const LabelEntry *right = b;
+    if (left->label < right->label)
+        return -1;
+    if (left->label > right->label)
+        return 1;
+    return 0;
+}
+static char *copy_string(const char *text){
+    size_t length = strlen(text);
+    char *copy = malloc(length + 1);
+    if (!copy)
+        return NULL;
+    memcpy(copy, text, length + 1);
+    return copy;
+}
+static IrInterpreterStatus push_temp(int **ids, size_t *count, size_t *capacity, int id){
+    if (*count == *capacity){
+        size_t next_capacity = *capacity ? *capacity * 2 : 16;
+        if (next_capacity < *capacity || next_capacity > SIZE_MAX / sizeof(**ids))
+            return IR_INTERPRETER_OUT_OF_MEMORY;
+        int *next = realloc(*ids, next_capacity * sizeof(**ids));
+        if (!next)
+            return IR_INTERPRETER_OUT_OF_MEMORY;
+        *ids = next;
+        *capacity = next_capacity;
+    }
+    (*ids)[(*count)++] = id;
+    return IR_INTERPRETER_OK;
+}
+static int instruction_definition(const IrInstruction *instruction){
+    switch (instruction->op){
+    case IR_CONST:
+    case IR_MOV:
+    case IR_LOAD:
+    case IR_UNARY:
+    case IR_BINARY:
+    case IR_CALL:
+        return instruction->destination;
+    default:
+        return -1;
+    }
+}
+static IrInterpreterStatus collect_temps(const IrFunction *function, int **ids_out, size_t *count_out){
+    int *ids = NULL;
+    size_t count = 0;
+    size_t capacity = 0;
+    IrInterpreterStatus status = IR_INTERPRETER_OK;
+    for (size_t i = 0; i < function->instruction_count && status == IR_INTERPRETER_OK; i++){
+        const IrInstruction *instruction = &function->instructions[i];
+        int definition = instruction_definition(instruction);
+        if (definition >= 0)
+            status = push_temp(&ids, &count, &capacity, definition);
+        switch (instruction->op){
+        case IR_MOV:
+        case IR_STORE:
+        case IR_UNARY:
+        case IR_BRANCH:
+        case IR_RETURN:
+            if (status == IR_INTERPRETER_OK)
+                status = push_temp(&ids, &count, &capacity, instruction->source1);
+            break;
+        case IR_BINARY:
+            if (status == IR_INTERPRETER_OK)
+                status = push_temp(&ids, &count, &capacity, instruction->source1);
+            if (status == IR_INTERPRETER_OK)
+                status = push_temp(&ids, &count, &capacity, instruction->source2);
+            break;
+        case IR_CALL:
+            for (size_t a = 0; a < instruction->argument_count && status == IR_INTERPRETER_OK; a++)
+                status = push_temp(&ids, &count, &capacity, instruction->arguments[a]);
+            break;
+        default:
+            break;
+        }
+    }
+    if (status != IR_INTERPRETER_OK){
+        free(ids);
+        return status;
+    }
+    if (count > 1)
+        qsort(ids, count, sizeof(*ids), compare_ints);
+    size_t unique = 0;
+    for (size_t i = 0; i < count; i++){
+        if (i == 0 || ids[i] != ids[i - 1])
+            ids[unique++] = ids[i];
+    }
+    *ids_out = ids;
+    *count_out = unique;
+    return IR_INTERPRETER_OK;
+}
+static IrInterpreterStatus build_labels(const IrFunction *function, LabelEntry **labels_out, size_t *count_out){
+    size_t count = 0;
+    for (size_t i = 0; i < function->instruction_count; i++){
+        if (function->instructions[i].op == IR_LABEL)
+            count++;
+    }
+    *labels_out = NULL;
+    *count_out = count;
+    if (!count)
+        return IR_INTERPRETER_OK;
+    if (count > SIZE_MAX / sizeof(LabelEntry))
+        return IR_INTERPRETER_OUT_OF_MEMORY;
+    LabelEntry *labels = malloc(count * sizeof(*labels));
+    if (!labels)
+        return IR_INTERPRETER_OUT_OF_MEMORY;
+    size_t next = 0;
+    for (size_t i = 0; i < function->instruction_count; i++){
+        if (function->instructions[i].op == IR_LABEL){
+            labels[next].label = function->instructions[i].label;
+            labels[next].index = i;
+            next++;
+        }
+    }
+    if (count > 1)
+        qsort(labels, count, sizeof(*labels), compare_labels);
+    *labels_out = labels;
+    return IR_INTERPRETER_OK;
+}
+static int temp_column(const Frame *frame, int id){
+    if (!frame->temp_count)
+        return -1;
+    const int *found = bsearch(&id, frame->temp_ids, frame->temp_count, sizeof(*frame->temp_ids), compare_ints);
+    return found ? (int)(found - frame->temp_ids) : -1;
+}
+static double temp_get(const Frame *frame, int id){
+    int column = temp_column(frame, id);
+    return column >= 0 ? frame->temps[column] : 0.0;
+}
+static void temp_set(Frame *frame, int id, double value){
+    int column = temp_column(frame, id);
+    if (column >= 0)
+        frame->temps[column] = value;
+}
+static const LabelEntry *find_label(const Frame *frame, int label){
+    LabelEntry key;
+    key.label = label;
+    key.index = 0;
+    if (!frame->label_count)
+        return NULL;
+    return bsearch(&key, frame->labels, frame->label_count, sizeof(*frame->labels), compare_labels);
+}
+static int variable_find(const Frame *frame, const char *name){
+    for (size_t i = 0; i < frame->variable_count; i++){
+        if (strcmp(frame->variables[i].name, name) == 0)
+            return (int)i;
+    }
+    return -1;
+}
+static IrInterpreterStatus variable_set(Frame *frame, const char *name, double value){
+    int existing = variable_find(frame, name);
+    if (existing >= 0){
+        frame->variables[existing].value = value;
+        return IR_INTERPRETER_OK;
+    }
+    if (frame->variable_count == frame->variable_capacity){
+        size_t next_capacity = frame->variable_capacity ? frame->variable_capacity * 2 : 8;
+        if (next_capacity < frame->variable_capacity || next_capacity > SIZE_MAX / sizeof(*frame->variables))
+            return IR_INTERPRETER_OUT_OF_MEMORY;
+        Variable *next = realloc(frame->variables, next_capacity * sizeof(*next));
+        if (!next)
+            return IR_INTERPRETER_OUT_OF_MEMORY;
+        frame->variables = next;
+        frame->variable_capacity = next_capacity;
+    }
+    char *copy = copy_string(name);
+    if (!copy)
+        return IR_INTERPRETER_OUT_OF_MEMORY;
+    frame->variables[frame->variable_count].name = copy;
+    frame->variables[frame->variable_count].value = value;
+    frame->variable_count++;
+    return IR_INTERPRETER_OK;
+}
+static void frame_free(Frame *frame){
+    free(frame->temp_ids);
+    free(frame->temps);
+    free(frame->labels);
+    for (size_t i = 0; i < frame->variable_count; i++)
+        free(frame->variables[i].name);
+    free(frame->variables);
+}
+static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, const double *arguments, size_t argument_count, unsigned depth, double *result);
+static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, const double *arguments, size_t argument_count, unsigned depth, double *result){
+    Frame frame;
+    memset(&frame, 0, sizeof(frame));
+    frame.function = function;
+    IrInterpreterStatus status = collect_temps(function, &frame.temp_ids, &frame.temp_count);
+    if (status != IR_INTERPRETER_OK)
+        return status;
+    if (frame.temp_count){
+        if (frame.temp_count > SIZE_MAX / sizeof(*frame.temps)){
+            frame_free(&frame);
+            return IR_INTERPRETER_OUT_OF_MEMORY;
+        }
+        frame.temps = calloc(frame.temp_count, sizeof(*frame.temps));
+        if (!frame.temps){
+            frame_free(&frame);
+            return IR_INTERPRETER_OUT_OF_MEMORY;
+        }
+    }
+    status = build_labels(function, &frame.labels, &frame.label_count);
+    if (status != IR_INTERPRETER_OK){
+        frame_free(&frame);
+        return status;
+    }
+    for (size_t i = 0; i < argument_count && status == IR_INTERPRETER_OK; i++)
+        status = variable_set(&frame, function->parameters[i], arguments[i]);
+    size_t pc = 0;
+    int returned = 0;
+    while (status == IR_INTERPRETER_OK && pc < function->instruction_count){
+        if (++ctx->steps > MAX_STEPS){
+            status = IR_INTERPRETER_LOOP_LIMIT;
+            break;
+        }
+        const IrInstruction *instruction = &function->instructions[pc];
+        switch (instruction->op){
+        case IR_CONST:
+            temp_set(&frame, instruction->destination, instruction->constant_value);
+            pc++;
+            break;
+        case IR_MOV:
+            temp_set(&frame, instruction->destination, temp_get(&frame, instruction->source1));
+            pc++;
+            break;
+        case IR_LOAD: {
+            int index = variable_find(&frame, instruction->name);
+            if (index < 0){
+                status = IR_INTERPRETER_UNDEFINED_VARIABLE;
+                break;
+            }
+            temp_set(&frame, instruction->destination, frame.variables[index].value);
+            pc++;
+            break;
+        }
+        case IR_STORE:
+            status = variable_set(&frame, instruction->name, temp_get(&frame, instruction->source1));
+            pc++;
+            break;
+        case IR_LABEL:
+            pc++;
+            break;
+        case IR_JUMP: {
+            const LabelEntry *target = find_label(&frame, instruction->label);
+            if (!target){
+                status = IR_INTERPRETER_INVALID_IR;
+                break;
+            }
+            pc = target->index;
+            break;
+        }
+        case IR_BRANCH: {
+            const LabelEntry *target = find_label(&frame, instruction->label);
+            if (!target){
+                status = IR_INTERPRETER_INVALID_IR;
+                break;
+            }
+            pc = temp_get(&frame, instruction->source1) != 0.0 ? target->index : pc + 1;
+            break;
+        }
+        case IR_RETURN:
+            *result = temp_get(&frame, instruction->source1);
+            returned = 1;
+            pc = function->instruction_count;
+            break;
+        default:
+            status = IR_INTERPRETER_RUNTIME_ERROR;
+            break;
+        }
+    }
+    if (status == IR_INTERPRETER_OK && !returned)
+        status = IR_INTERPRETER_INVALID_IR;
+    frame_free(&frame);
+    (void)depth;
+    return status;
+}
+static const IrFunction *find_function(const IrModule *module, const char *name){
+    for (size_t i = 0; i < module->function_count; i++){
+        if (strcmp(module->functions[i].name, name) == 0)
+            return &module->functions[i];
+    }
+    return NULL;
+}
+IrInterpreterStatus ir_interpret(const IrModule *module, double *result){
+    if (!result)
+        return IR_INTERPRETER_INVALID_MODULE;
+    *result = 0.0;
+    if (!module)
+        return IR_INTERPRETER_INVALID_MODULE;
+    IrValidateStatus validated = ir_validate(module);
+    if (validated == IR_VALID_OUT_OF_MEMORY)
+        return IR_INTERPRETER_OUT_OF_MEMORY;
+    if (validated != IR_VALID_OK)
+        return IR_INTERPRETER_INVALID_IR;
+    const IrFunction *main_function = find_function(module, "main");
+    if (!main_function)
+        return IR_INTERPRETER_UNDEFINED_FUNCTION;
+    ExecCtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.module = module;
+    return execute_function(&ctx, main_function, NULL, 0, 0, result);
+}
+const char *ir_interpreter_status_string(IrInterpreterStatus status){
+    switch (status){
+    case IR_INTERPRETER_OK: return "ok";
+    case IR_INTERPRETER_INVALID_MODULE: return "invalid module";
+    case IR_INTERPRETER_INVALID_IR: return "invalid IR";
+    case IR_INTERPRETER_UNDEFINED_VARIABLE: return "undefined variable";
+    case IR_INTERPRETER_UNDEFINED_FUNCTION: return "undefined function";
+    case IR_INTERPRETER_INVALID_ARGUMENT_COUNT: return "invalid argument count";
+    case IR_INTERPRETER_RUNTIME_ERROR: return "runtime error";
+    case IR_INTERPRETER_LOOP_LIMIT: return "loop limit exceeded";
+    case IR_INTERPRETER_RECURSION_LIMIT: return "recursion limit exceeded";
+    case IR_INTERPRETER_OUT_OF_MEMORY: return "out of memory";
+    }
+    return "invalid module";
+}
