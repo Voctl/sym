@@ -1151,6 +1151,17 @@ static void test_mutual_call_ids(void){
     assert(even_calls_odd && odd_calls_even);
     ir_module_free(module);
 }
+static void test_builtin_call_id_minus_one(void){
+    IrModule *module = lower_ok("{ fn sin(x) { return 99 } sin(0) }");
+    const IrFunction *main_fn = find_function(module, "main");
+    int found = 0;
+    for (size_t i = 0; i < main_fn->instruction_count; i++){
+        if (main_fn->instructions[i].op == IR_CALL && main_fn->instructions[i].function_id == -1)
+            found = 1;
+    }
+    assert(found);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1249,6 +1260,7 @@ int main(void){
     test_undefined_call_lowering_fails();
     test_recursive_call_id_matches_self();
     test_mutual_call_ids();
+    test_builtin_call_id_minus_one();
     puts("ir tests passed");
     return 0;
 }
