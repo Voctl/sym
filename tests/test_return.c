@@ -117,6 +117,18 @@ static void test_return_in_while(void){
     assert(run(&env, "never()", &result) == EVAL_OK && result == 1);
     environment_free(&env);
 }
+static void test_no_explicit_return(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn f() { let x = 5; x + 1 }", &result) == EVAL_OK);
+    assert(run(&env, "f()", &result) == EVAL_OK && result == 6);
+    assert(run(&env, "fn g() { let x = 5 }", &result) == EVAL_OK);
+    assert(run(&env, "g()", &result) == EVAL_OK && result == 0);
+    assert(run(&env, "fn h() { }", &result) == EVAL_OK);
+    assert(run(&env, "h()", &result) == EVAL_OK && result == 0);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -126,6 +138,7 @@ int main(void){
     test_return_nested_blocks();
     test_return_in_if();
     test_return_in_while();
+    test_no_explicit_return();
     puts("return tests passed");
     return 0;
 }
