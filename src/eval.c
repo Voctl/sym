@@ -255,7 +255,8 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
             status = eval_statement_node(child, &local, &child_result, depth + 1);
             if (status != EVAL_OK)
                 break;
-            if (child->kind == STMT_EXPRESSION || child->kind == STMT_BLOCK || child->kind == STMT_IF)
+            if (child->kind == STMT_EXPRESSION || child->kind == STMT_BLOCK ||
+                child->kind == STMT_IF || child->kind == STMT_ASSIGN || child->kind == STMT_WHILE)
                 block_result = child_result;
         }
         environment_free(&local);
