@@ -67,6 +67,10 @@ static void test_shadowing(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 10);
     environment_free(&env);
 }
+static void test_relet_same_scope(void){
+    check("{ let x = 1; let x = 2; x }", 2);
+    check("{ let x = 1; { let x = 2; let x = 3; x } }", 3);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -74,6 +78,7 @@ int main(void){
     test_nested_blocks();
     test_parent_scope_and_no_leak();
     test_shadowing();
+    test_relet_same_scope();
     puts("block tests passed");
     return 0;
 }
