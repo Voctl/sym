@@ -266,6 +266,14 @@ static void test_environment_assign_api(void){
     environment_free(&child);
     environment_free(&parent);
 }
+static void test_functions_and_arithmetic_in_loop(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn square(x) = x * x", &result) == EVAL_OK);
+    assert(run(&env, "{ let i = 1; let total = 0; while (i <= 4) { total = total + square(i); i = i + 1 } total }", &result) == EVAL_OK && result == 30);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -290,6 +298,7 @@ int main(void){
     test_assignment_after_loop();
     test_countdown_loop();
     test_environment_assign_api();
+    test_functions_and_arithmetic_in_loop();
     puts("while tests passed");
     return 0;
 }
