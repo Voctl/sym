@@ -409,3 +409,171 @@ Guarantees and limits:
 - The optimized module is re-validated before being returned; on any
   failure the partial clone is freed and no output is produced.
 
+## 12. Examples
+
+All examples are verbatim printer output of the current lowerer.
+Temps `\u00250`, `\u00251`, \u2026 are per-function; `%0` is the result slot.
+
+### 12.1 Arithmetic and declarations
+
+```sym
+{ let x = 10; let y = 20; let z = x + y * 2; z }
+```
+
+```text
+function main#0():
+    %0 = const 0
+    %0 = const 0
+    %1 = const 10
+    declare x#0, %1
+    %2 = const 20
+    declare y#1, %2
+    %3 = load x#0
+    %4 = load y#1
+    %5 = const 2
+    %6 = * %4, %5
+    %7 = + %3, %6
+    declare z#2, %7
+    %8 = load z#2
+    %0 = mov %8
+    return %0
+```
+
+### 12.2 Conditional
+
+```sym
+{ let x = 5; if (x > 3) { x + 1 } else { x - 1 } }
+```
+
+```text
+function main#0():
+    %0 = const 0
+    %0 = const 0
+    %1 = const 5
+    declare x#0, %1
+    %2 = load x#0
+    %3 = const 3
+    %4 = > %2, %3
+    branch %4, L0
+    jump L1
+L0:
+    %0 = const 0
+    %5 = load x#0
+    %6 = const 1
+    %7 = + %5, %6
+    %0 = mov %7
+    jump L2
+L1:
+    %0 = const 0
+    %8 = load x#0
+    %9 = const 1
+    %10 = - %8, %9
+    %0 = mov %10
+L2:
+    return %0
+```
+
+### 12.3 Loop
+
+```sym
+{ let i = 0; while (i < 3) { i = i + 1 } i }
+```
+
+```text
+function main#0():
+    %0 = const 0
+    %0 = const 0
+    %1 = const 0
+    declare i#0, %1
+    %0 = const 0
+L0:
+    %2 = load i#0
+    %3 = const 3
+    %4 = < %2, %3
+    branch %4, L1
+    jump L2
+L1:
+    %0 = const 0
+    %5 = load i#0
+    %6 = const 1
+    %7 = + %5, %6
+    store i#0, %7
+    %0 = mov %7
+    jump L0
+L2:
+    %8 = load i#0
+    %0 = mov %8
+    return %0
+```
+
+### 12.4 Recursion
+
+```sym
+fn fact(n) { if (n <= 1) { return 1 } return n * fact(n - 1) }
+```
+
+```text
+function main#0():
+    %0 = const 0
+    return %0
+function fact#1(n):
+    %0 = const 0
+    %0 = const 0
+    %1 = load n#0
+    %2 = const 1
+    %3 = <= %1, %2
+    branch %3, L0
+    jump L1
+L0:
+    %0 = const 0
+    %4 = const 1
+    return %4
+    jump L2
+L1:
+    %0 = const 0
+L2:
+    %5 = load n#0
+    %6 = load n#0
+    %7 = const 1
+    %8 = - %6, %7
+    %9 = call fact#1(%8)
+    %10 = * %5, %9
+    return %10
+    return %0
+```
+
+Note the unreachable `jump L2`/`return %0` after the explicit return:
+the lowerer always appends the implicit return.
+
+### 12.5 Nested function with capture
+
+```sym
+{ let c = 0; fn inc() { c = c + 1; return c } inc() }
+```
+
+```text
+function main#0():
+    %0 = const 0
+    %0 = const 0
+    %1 = const 0
+    declare c#0, %1
+    %2 = call inc#1()
+    %0 = mov %2
+    return %0
+function inc#1():
+    %0 = const 0
+    %0 = const 0
+    %1 = load c#0
+    %2 = const 1
+    %3 = + %1, %2
+    store c#0, %3
+    %0 = mov %3
+    %4 = load c#0
+    return %4
+    return %0
+```
+
+In `inc`, `c#0` is a **capture local id**: `inc`'s capture descriptor
+maps local `0` to `(function_id = 0, variable_id = 0)` — `main`'s `c`.
+The identical printed ids in `main` are a different namespace.
+
