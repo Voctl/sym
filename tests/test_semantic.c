@@ -302,6 +302,10 @@ static void test_repeated_parse_analyze_free(void){
 static void test_block_function_forward_reference(void){
     check_semantic("{ fn a() { return b() } fn b() { return 1 } a() }", SEMANTIC_OK);
 }
+static void test_else_if_analysis(void){
+    check_semantic("{ let x = 1; if (x > 2) { 1 } else if (x > 0) { 2 } else { 3 } }", SEMANTIC_OK);
+    check_semantic("{ let x = 1; if (x > 2) { 1 } else if (missing) { 2 } }", SEMANTIC_UNDEFINED_VARIABLE);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -334,6 +338,7 @@ int main(void){
     test_multiline_program();
     test_repeated_parse_analyze_free();
     test_block_function_forward_reference();
+    test_else_if_analysis();
     puts("semantic tests passed");
     return 0;
 }
