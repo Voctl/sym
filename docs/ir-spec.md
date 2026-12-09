@@ -162,3 +162,45 @@ constants whose folded result is finite are treated as removable by
 the optimizer; arithmetic that could overflow or divide by zero is
 kept (§10).
 
+### 4.8 `CALL` — `%d = call target(args...)`
+
+Operand evaluation order is the order of `arguments[]` (temps already
+computed by preceding instructions). Two disjoint call kinds exist:
+
+- **User call** (`function_id >= 0`): the `name` field is debug
+  metadata only. The interpreter executes exactly the function with
+  that id, binding `parameter_ids[i]` to argument `i`. Argument count
+  must equal the parameter count, else `INVALID_ARGUMENT_COUNT`.
+- **Builtin call** (`function_id == -1`): dispatched by `name` through
+  the shared builtin table (`pow` takes 2 arguments, every other
+  builtin takes 1). The lowerer chooses this form by name at lowering
+  time (builtin names shadow user functions, matching the evaluator).
+
+Side effects: arbitrary (callee may store to captured bindings, call
+builtins, fail). `CALL` must never be eliminated or reordered by
+consumers that cannot prove purity; the optimizer never removes calls.
+A missing user target is a validation error, not a runtime one (§9).
+
+### 4.9 `LABEL` — `L<id>:`
+
+A no-op marker and potential jump target. Label ids are unique per
+function. Execution falls through.
+
+### 4.10 `JUMP` — `jump L<id>`
+
+Transfers control to the instruction carrying that label, which begins
+a new basic block. No fall-through.
+
+### 4.11 `BRANCH` — `branch %t, L<id>`
+
+Transfers to the label if temp `source1` is nonzero (`-0.0` is false),
+otherwise falls through to the next instruction. There is no
+branch-if-false opcode; the lowerer swaps targets instead.
+
+### 4.12 `RETURN` — `return %t`
+
+Ends the current invocation with temp `source1` as its value. No
+instruction after a `RETURN` on the same path executes. A `RETURN`
+in the middle of a function is legal; the implicit final
+`return %0` emitted by the lowerer is then unreachable (see §5).
+
