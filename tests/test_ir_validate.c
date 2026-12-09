@@ -803,6 +803,14 @@ static void test_same_name_distinct_ids_valid(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_missing_call_target(void){
+    IrModule *module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_CALL; at(module, 1)->destination = 1; at(module, 1)->function_id = 99; at(module, 1)->name = dup_text("missing");
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_INVALID_CALL);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -865,6 +873,7 @@ int main(void){
     test_lowered_relet_validates();
     test_duplicate_function_ids();
     test_same_name_distinct_ids_valid();
+    test_missing_call_target();
     puts("ir validation tests passed");
     return 0;
 }
