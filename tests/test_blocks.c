@@ -33,8 +33,18 @@ static void test_empty_block(void){
     check("{}", 0);
     check("{ }", 0);
 }
+static void test_single_expression_block(void){
+    check("{ 42 }", 42);
+    check("{ 1 + 2 }", 3);
+}
+static void test_multiple_statements(void){
+    check("{ let x = 10; let y = 20; x + y }", 30);
+    check("{ let x = 10 let y = 20 x + y }", 30);
+}
 int main(void){
     test_empty_block();
+    test_single_expression_block();
+    test_multiple_statements();
     puts("block tests passed");
     return 0;
 }
