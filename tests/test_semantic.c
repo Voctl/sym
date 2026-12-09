@@ -288,6 +288,10 @@ static void test_analyze_in_parent_chain(void){
     environment_free(&child);
     environment_free(&parent);
 }
+static void test_multiline_program(void){
+    check_semantic("{\nfn f(n) {\nlet r = 1\nreturn r\n}\nf(3)\n}", SEMANTIC_OK);
+    check_semantic("{\nlet x = 1\nwhile (x) {\nx = x - 1\n}\n}", SEMANTIC_OK);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -317,6 +321,7 @@ int main(void){
     test_deep_nesting_analysis();
     test_boolean_expressions();
     test_analyze_in_parent_chain();
+    test_multiline_program();
     puts("semantic tests passed");
     return 0;
 }
