@@ -204,3 +204,45 @@ instruction after a `RETURN` on the same path executes. A `RETURN`
 in the middle of a function is legal; the implicit final
 `return %0` emitted by the lowerer is then unreachable (see §5).
 
+## 5. Control flow and basic blocks
+
+Basic-block leaders are: the first instruction, every `LABEL`, and the
+instruction after a `JUMP`/`BRANCH`/`RETURN`. A block ends at its
+terminator or just before the next leader. Edges:
+
+- `RETURN` — no successors.
+- `JUMP` — the block beginning at its label.
+- `BRANCH` — its label's block **and** the fall-through block.
+- Anything else — the next block (fall-through).
+
+The last instruction of a valid function must be `RETURN` or `JUMP`;
+falling off the end is rejected by the validator. Every function must
+have a reachable `RETURN`. Unreachable blocks are legal IR (the
+lowerer emits them after explicit returns) and are tolerated by the
+validator and CFG builder.
+
+Lowering patterns (label allocation order is then/else/end for `if`,
+condition/body/exit for `while`, each allocated before the branches
+that use them):
+
+- **`if` without else:** condition → `branch` then → `jump` false-label;
+  then-block; `jump` end; false-label: `%0 = const 0`; end. The
+  explicit zero assignment on the false path is what makes the
+  no-else result `0` even when a previous statement left a value in `%0`.
+- **`if`/`else`:** as above, with the else block at the false label.
+  Each branch block begins by resetting `%0` to `0` (§3), so a branch
+  ending in `let` yields `0`.
+- **`while`:** `%0 = const 0` once before the loop; condition label;
+  condition; `branch` body; `jump` exit; body label; body (its block
+  entry resets `%0` again each iteration); `jump` condition; exit.
+  Zero iterations therefore leave `0`, otherwise the last iteration's
+  block result survives.
+- **Short-circuit `&&`:** if the left operand is false, jump to the
+  label that writes `const 0` into the logical result temp; otherwise
+  evaluate the right operand and combine with `BINARY &&`. `||` is
+  dual (true jumps to the `const 1` label).
+- **`return` inside any nesting** propagates as an ordinary
+  `RETURN` instruction deep in the stream; the interpreter's
+  instruction-level return exits the invocation directly, so no
+  extra unwinding convention exists in the IR itself.
+
