@@ -1021,6 +1021,19 @@ static void test_assignment_resolves_nearest_id(void){
     free(text);
     ir_module_free(module);
 }
+static void test_parameter_variable_ids(void){
+    IrModule *module = lower_ok("fn f(a, b) { let c = a + b; return c }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(fn->parameter_count == 2);
+    assert(fn->parameter_ids != NULL);
+    assert(fn->parameter_ids[0] == 0 && fn->parameter_ids[1] == 1);
+    char *text = printed(module);
+    assert(strstr(text, "declare c#2") != NULL);
+    assert(strstr(text, "load a#0") != NULL);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1108,6 +1121,7 @@ int main(void){
     test_variable_ids_deterministic();
     test_shadow_load_ids();
     test_assignment_resolves_nearest_id();
+    test_parameter_variable_ids();
     puts("ir tests passed");
     return 0;
 }
