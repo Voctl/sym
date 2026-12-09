@@ -11,26 +11,30 @@ static int precedence(const Expr *expr){
     case EXPR_NUMBER:
     case EXPR_SYMBOL:
     case EXPR_CALL:
-        return 5;
+        return 6;
     case EXPR_UNARY:
-        return 3;
+        return 5;
     case EXPR_BINARY:
         switch (expr->as.binary.op){
+        case BINARY_OR:
+            return 0;
+        case BINARY_AND:
+            return 1;
         case BINARY_EQ:
         case BINARY_NE:
         case BINARY_LT:
         case BINARY_LE:
         case BINARY_GT:
         case BINARY_GE:
-            return 0;
+            return 2;
         case BINARY_ADD:
         case BINARY_SUB:
-            return 1;
+            return 3;
         case BINARY_MUL:
         case BINARY_DIV:
-            return 2;
-        case BINARY_POW:
             return 4;
+        case BINARY_POW:
+            return 6;
         }
     }
     return 0;
