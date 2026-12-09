@@ -587,6 +587,14 @@ static void test_if_without_else_final_in_function(void){
     assert(zero->constant_value == 0.0);
     ir_module_free(module);
 }
+static void test_if_else_final_result(void){
+    IrModule *module = lower_ok("fn f() { if (true) { 10 } else { 20 } }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_MOV) == 2);
+    assert(last_return_source(fn) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -630,6 +638,7 @@ int main(void){
     test_print_null_safe();
     test_power_forms();
     test_if_without_else_final_in_function();
+    test_if_else_final_result();
     puts("ir tests passed");
     return 0;
 }
