@@ -396,6 +396,12 @@ static void test_block_with_null_child(void){
     environment_free(&env);
     stmt_free(block);
 }
+static void test_repeated_parse_and_free(void){
+    for (int i = 0; i < 100; i++){
+        Stmt *stmt = parse_stmt("{ let x = 1; { let y = 2; x + y } }");
+        stmt_free(stmt);
+    }
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -440,6 +446,7 @@ int main(void){
     test_newline_separated_statements();
     test_environment_scope_api();
     test_block_with_null_child();
+    test_repeated_parse_and_free();
     puts("block tests passed");
     return 0;
 }
