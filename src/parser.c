@@ -354,6 +354,7 @@ static Stmt *parse_block(Parser *parser){
     Stmt *stmt = stmt_block(statements, count);
     if (!stmt)
         goto fail;
+    match(parser, TOKEN_SEMICOLON);
     return stmt;
 fail:
     for (size_t i = 0; i < count; i++)

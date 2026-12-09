@@ -251,6 +251,11 @@ static void test_block_ending_with_function(void){
     check("{ fn five() = 5; five() }", 5);
     check("{ 7; fn five() = 5 }", 7);
 }
+static void test_empty_nested_blocks(void){
+    check("{ {} }", 0);
+    check("{ {}; 5 }", 5);
+    check("{ 5; {} }", 0);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -276,6 +281,7 @@ int main(void){
     test_brace_tokens();
     test_nested_error_cleanup();
     test_block_ending_with_function();
+    test_empty_nested_blocks();
     puts("block tests passed");
     return 0;
 }
