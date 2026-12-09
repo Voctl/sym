@@ -271,6 +271,27 @@ static void test_malformed_robustness(Rng *rng){
         }
     }
 }
+static void test_fixed_closure_programs(unsigned int seed){
+    const char *sources[] = {
+        "{ let c = 0; fn inc() { c = c + 1; return c } inc(); inc(); c }",
+        "{ fn make() { let c = 0; fn inc() { c = c + 1; return c } inc(); inc(); return inc() } make() }",
+        "{ fn outer(x) { fn inner() { return x } return inner() } outer(42) }"
+    };
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++){
+        double ast_value = 0.0;
+        double ir_value = 0.0;
+        double opt_value = 0.0;
+        OutcomeKind ast_kind = run_ast(sources[i], &ast_value);
+        OutcomeKind ir_kind = run_ir(sources[i], 0, &ir_value);
+        OutcomeKind opt_kind = run_ir(sources[i], 1, &opt_value);
+        if (ast_kind != ir_kind || ir_kind != opt_kind || ast_value != ir_value || ast_value != opt_value){
+            report_failure(seed, -(int)i - 1, sources[i], "ast", ast_kind, ast_value);
+            report_failure(seed, -(int)i - 1, sources[i], "ir", ir_kind, ir_value);
+            report_failure(seed, -(int)i - 1, sources[i], "optimized", opt_kind, opt_value);
+            assert(0);
+        }
+    }
+}
 int main(void){
     unsigned int seed = 12345u;
     const char *seed_env = getenv("SYM_DIFF_SEED");
@@ -308,6 +329,7 @@ int main(void){
         }
         free(program.text);
     }
+    test_fixed_closure_programs(seed);
     test_malformed_robustness(&rng);
     printf("differential tests passed (seed=%u count=%d malformed=1000)\n", seed, count);
     return 0;
