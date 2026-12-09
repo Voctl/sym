@@ -760,6 +760,11 @@ static void test_load_parameter_id_valid(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_lowered_relet_validates(void){
+    IrModule *module = lower_ok("{ let x = 1; let x = 2; x }");
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -819,6 +824,7 @@ int main(void){
     test_same_declare_id_both_branches_rejected();
     test_null_parameter_ids();
     test_load_parameter_id_valid();
+    test_lowered_relet_validates();
     puts("ir validation tests passed");
     return 0;
 }
