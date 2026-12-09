@@ -422,6 +422,19 @@ static void test_null_symbol_name(void){
     expr->as.symbol.name = saved;
     stmt_free(stmt);
 }
+static void test_shadowing_stores(void){
+    IrModule *module = lower_ok("{ let x = 1; { let x = 2; x } }");
+    char *text = printed(module);
+    size_t stores = 0;
+    const char *p = text;
+    while ((p = strstr(p, "store x")) != NULL){
+        stores++;
+        p += 7;
+    }
+    assert(stores == 2);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -452,6 +465,7 @@ int main(void){
     test_call_lowering_names();
     test_unknown_expression_kind();
     test_null_symbol_name();
+    test_shadowing_stores();
     puts("ir tests passed");
     return 0;
 }
