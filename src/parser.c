@@ -115,7 +115,9 @@ static Expr *parse_power(Parser *parser){
 
 static Expr *parse_unary(Parser *parser){
     UnaryOp op;
-    if (match(parser, TOKEN_PLUS))
+    if (match(parser, TOKEN_NOT))
+        op = UNARY_NOT;
+    else if (match(parser, TOKEN_PLUS))
         op = UNARY_POSITIVE;
     else if (match(parser, TOKEN_MINUS))
         op = UNARY_NEGATIVE;
