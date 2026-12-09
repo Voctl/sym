@@ -219,6 +219,11 @@ static void test_user_function_from_environment(void){
     stmt_free(stmt);
     environment_free(&env);
 }
+static void test_return_nesting_validation(void){
+    check_semantic("while (true) { return 1 }", SEMANTIC_INVALID_RETURN);
+    check_semantic("fn f() { while (true) { if (true) { return 1 } } }", SEMANTIC_OK);
+    check_semantic("fn f() { return }", SEMANTIC_OK);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -240,6 +245,7 @@ int main(void){
     test_short_circuit_still_checked_statically();
     test_builtin_arity_left_to_evaluator();
     test_user_function_from_environment();
+    test_return_nesting_validation();
     puts("semantic tests passed");
     return 0;
 }
