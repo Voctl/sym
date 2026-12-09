@@ -119,6 +119,14 @@ static void test_closures(void){
 static void test_mutual_recursion(void){
     check_semantic("{ fn even(n) { if (n == 0) { return true } return odd(n - 1) } fn odd(n) { if (n == 0) { return false } return even(n - 1) } even(10) }", SEMANTIC_OK);
 }
+static void test_if_and_while_analysis(void){
+    check_semantic("{ let x = 1; if (x > 0) { x } else { x } }", SEMANTIC_OK);
+    check_semantic("if (missing) { 1 }", SEMANTIC_UNDEFINED_VARIABLE);
+    check_semantic("if (true) { missing }", SEMANTIC_UNDEFINED_VARIABLE);
+    check_semantic("{ let i = 0; while (i < 3) { i = i + 1 } }", SEMANTIC_OK);
+    check_semantic("while (missing) { 1 }", SEMANTIC_UNDEFINED_VARIABLE);
+    check_semantic("{ let i = 0; while (i < 3) { let t = i; i = i + 1 } }", SEMANTIC_OK);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -131,6 +139,7 @@ int main(void){
     test_recursive_and_nested_functions();
     test_closures();
     test_mutual_recursion();
+    test_if_and_while_analysis();
     puts("semantic tests passed");
     return 0;
 }
