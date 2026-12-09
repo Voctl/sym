@@ -71,11 +71,19 @@ static void test_unary_expressions(void){
     check_derivative("-5", "x", 3, 4, 0);
     check_derivative("--x", "x", 3, 4, 1);
 }
+static void test_addition_and_subtraction(void){
+    check_derivative("x + 5", "x", 3, 4, 1);
+    check_derivative("x - y", "x", 3, 4, 1);
+    check_derivative("x - y", "y", 3, 4, -1);
+    check_derivative("5 - x", "x", 3, 4, -1);
+    check_derivative("x + y - 5", "x", 3, 4, 1);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
     test_variables();
     test_unary_expressions();
+    test_addition_and_subtraction();
     puts("differentiation passed");
     return 0;
 }
