@@ -256,6 +256,11 @@ static void test_if_semicolons(void){
     check("{ if (true) { 1 }; 2 }", 2);
     check("{ if (false) { 1 } else { 2 }; 3 }", 3);
 }
+static void test_parenthesized_conditions(void){
+    check("if ((true)) { 1 } else { 0 }", 1);
+    check("if ((1 + 2) == 3) { 1 } else { 0 }", 1);
+    check_status("if (true)) { 1 }", EVAL_INVALID_EXPRESSION);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -282,6 +287,7 @@ int main(void){
     test_condition_precedence();
     test_if_tokens();
     test_if_semicolons();
+    test_parenthesized_conditions();
     puts("if tests passed");
     return 0;
 }
