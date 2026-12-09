@@ -61,9 +61,27 @@ static void test_if_else_cfg(void){
     ir_cfg_free(cfg);
     ir_module_free(module);
 }
+static void test_while_cfg_and_loop(void){
+    IrModule *module = lower_ok("{ let i = 0; while (i < 3) { i = i + 1 } }");
+    IrCfg *cfg = build_ok(module);
+    const IrCfgFunction *fn = cfg_fn(cfg, 0);
+    assert(fn->loop_count == 1);
+    assert(fn->loop_count == 1 && fn->loops[0].block_count >= 2);
+    int has_back_edge_header = 0;
+    for (size_t i = 0; i < fn->block_count; i++){
+        for (size_t s = 0; s < fn->blocks[i].successor_count; s++){
+            if (fn->blocks[i].successor_ids[s] == fn->loops[0].header_block)
+                has_back_edge_header = 1;
+        }
+    }
+    assert(has_back_edge_header);
+    ir_cfg_free(cfg);
+    ir_module_free(module);
+}
 int main(void){
     test_straight_line();
     test_if_else_cfg();
+    test_while_cfg_and_loop();
     puts("ir cfg tests passed");
     return 0;
 }
