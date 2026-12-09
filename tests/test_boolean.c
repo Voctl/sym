@@ -333,6 +333,13 @@ static void test_more_invalid_expressions(void){
     for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
         check_status(sources[i], EVAL_INVALID_EXPRESSION);
 }
+static void test_without_spaces(void){
+    check("true&&false", 0);
+    check("true ||false", 1);
+    check("!true", 0);
+    check("1<2&&2<3", 1);
+    check("!(1==2)", 1);
+}
 int main(void){
     test_literals();
     test_not();
@@ -360,6 +367,7 @@ int main(void){
     test_boolean_arithmetic();
     test_simplify_nested();
     test_more_invalid_expressions();
+    test_without_spaces();
     puts("boolean tests passed");
     return 0;
 }
