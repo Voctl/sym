@@ -1162,6 +1162,15 @@ static void test_builtin_call_id_minus_one(void){
     assert(found);
     ir_module_free(module);
 }
+static void test_function_id_allocation_order(void){
+    IrModule *module = lower_ok("{ fn a() { fn inner() { return 1 } return inner() } fn b() { return 2 } }");
+    assert(module->function_count == 4);
+    assert(strcmp(module->functions[0].name, "main") == 0 && module->functions[0].id == 0);
+    assert(strcmp(module->functions[1].name, "a") == 0 && module->functions[1].id == 1);
+    assert(strcmp(module->functions[2].name, "b") == 0 && module->functions[2].id == 2);
+    assert(strcmp(module->functions[3].name, "inner") == 0 && module->functions[3].id == 3);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1261,6 +1270,7 @@ int main(void){
     test_recursive_call_id_matches_self();
     test_mutual_call_ids();
     test_builtin_call_id_minus_one();
+    test_function_id_allocation_order();
     puts("ir tests passed");
     return 0;
 }
