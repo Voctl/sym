@@ -366,6 +366,12 @@ static void test_de_morgan(void){
     }
     environment_free(&env);
 }
+static void test_not_precedence_over_and(void){
+    check("!false && false", 0);
+    check("!false && true", 1);
+    check("!true || true", 1);
+    check("!(false && false)", 1);
+}
 int main(void){
     test_literals();
     test_not();
@@ -396,6 +402,7 @@ int main(void){
     test_without_spaces();
     test_short_circuit_function_calls();
     test_de_morgan();
+    test_not_precedence_over_and();
     puts("boolean tests passed");
     return 0;
 }
