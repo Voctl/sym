@@ -335,6 +335,9 @@ static void test_more_syntax_errors(void){
     check_status("{ let x = ; }", EVAL_INVALID_EXPRESSION);
     check_status("{ fn f(x) = }", EVAL_INVALID_EXPRESSION);
 }
+static void test_recursive_function_in_block(void){
+    check("{ fn ping(n) = n <= 0 || ping(n - 1); ping(10) }", 1);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -372,6 +375,7 @@ int main(void){
     test_comments_and_whitespace();
     test_nested_block_in_middle();
     test_more_syntax_errors();
+    test_recursive_function_in_block();
     puts("block tests passed");
     return 0;
 }
