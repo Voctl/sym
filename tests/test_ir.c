@@ -409,6 +409,19 @@ static void test_unknown_expression_kind(void){
     expr->kind = EXPR_NUMBER;
     stmt_free(stmt);
 }
+static void test_null_symbol_name(void){
+    Expr *expr = expr_symbol("x", 1);
+    assert(expr != NULL);
+    Stmt *stmt = stmt_expression(expr);
+    assert(stmt != NULL);
+    char *saved = expr->as.symbol.name;
+    expr->as.symbol.name = NULL;
+    IrModule *module = (IrModule *)1;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_INVALID_AST);
+    assert(module == NULL);
+    expr->as.symbol.name = saved;
+    stmt_free(stmt);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -438,6 +451,7 @@ int main(void){
     test_label_ids_sequential();
     test_call_lowering_names();
     test_unknown_expression_kind();
+    test_null_symbol_name();
     puts("ir tests passed");
     return 0;
 }
