@@ -54,12 +54,25 @@ typedef struct {
     int *arguments;
     size_t argument_count;
 } IrInstruction;
+/*
+ * A capture binds a local variable id in the capturing function to a
+ * variable id owned by an enclosing function (lexical parent chain).
+ * The referenced slot is shared, never copied.
+ */
+typedef struct {
+    int local_id;
+    int function_id;
+    int variable_id;
+} IrCapture;
 typedef struct {
     int id;
+    int lexical_parent_id;
     char *name;
     char **parameters;
     size_t parameter_count;
     int *parameter_ids;
+    IrCapture *captures;
+    size_t capture_count;
     IrInstruction *instructions;
     size_t instruction_count;
 } IrFunction;
