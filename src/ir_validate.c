@@ -2,8 +2,29 @@
  * Copyright (c) 2026, Voctl
  * SPDX-License-Identifier: BSD-2-Clause
  */
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include "ir_validate.h"
+typedef struct {
+    int label;
+    size_t index;
+} LabelEntry;
+static int compare_labels(const void *a, const void *b){
+    const LabelEntry *left = a;
+    const LabelEntry *right = b;
+    if (left->label < right->label)
+        return -1;
+    if (left->label > right->label)
+        return 1;
+    return 0;
+}
+static const LabelEntry *find_label(const LabelEntry *labels, size_t count, int label){
+    LabelEntry key;
+    key.label = label;
+    key.index = 0;
+    return bsearch(&key, labels, count, sizeof(*labels), compare_labels);
+}
 static IrValidateStatus validate_function_metadata(const IrModule *module, const IrFunction *function){
     if (!function->name || !function->name[0])
         return IR_VALID_INVALID_FUNCTION;
@@ -101,6 +122,45 @@ static IrValidateStatus validate_instructions(const IrFunction *function){
     }
     return IR_VALID_OK;
 }
+static IrValidateStatus validate_labels(const IrFunction *function){
+    size_t label_count = 0;
+    for (size_t i = 0; i < function->instruction_count; i++){
+        if (function->instructions[i].op == IR_LABEL)
+            label_count++;
+    }
+    LabelEntry *labels = NULL;
+    if (label_count){
+        if (label_count > SIZE_MAX / sizeof(*labels))
+            return IR_VALID_OUT_OF_MEMORY;
+        labels = malloc(label_count * sizeof(*labels));
+        if (!labels)
+            return IR_VALID_OUT_OF_MEMORY;
+    }
+    size_t next = 0;
+    for (size_t i = 0; i < function->instruction_count; i++){
+        if (function->instructions[i].op == IR_LABEL){
+            labels[next].label = function->instructions[i].label;
+            labels[next].index = i;
+            next++;
+        }
+    }
+    if (label_count > 1)
+        qsort(labels, label_count, sizeof(*labels), compare_labels);
+    IrValidateStatus status = IR_VALID_OK;
+    for (size_t i = 1; i < label_count; i++){
+        if (labels[i].label == labels[i - 1].label){
+            status = IR_VALID_DUPLICATE_LABEL;
+            break;
+        }
+    }
+    for (size_t i = 0; status == IR_VALID_OK && i < function->instruction_count; i++){
+        const IrInstruction *instruction = &function->instructions[i];
+        if ((instruction->op == IR_JUMP || instruction->op == IR_BRANCH) && !find_label(labels, label_count, instruction->label))
+            status = IR_VALID_UNDEFINED_LABEL;
+    }
+    free(labels);
+    return status;
+}
 IrValidateStatus ir_validate(const IrModule *module){
     if (!module)
         return IR_VALID_INVALID_MODULE;
@@ -111,6 +171,9 @@ IrValidateStatus ir_validate(const IrModule *module){
         if (status != IR_VALID_OK)
             return status;
         status = validate_instructions(&module->functions[i]);
+        if (status != IR_VALID_OK)
+            return status;
+        status = validate_labels(&module->functions[i]);
         if (status != IR_VALID_OK)
             return status;
     }
