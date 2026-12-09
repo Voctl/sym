@@ -442,6 +442,18 @@ static void test_while_if_combined(void){
     assert(count_op(main_fn, IR_LABEL) == 5);
     ir_module_free(module);
 }
+static void test_closure_variable_loads_by_name(void){
+    IrModule *module = lower_ok("{ let base = 100; fn addbase(x) { return x + base } addbase(1) }");
+    const IrFunction *fn = find_function(module, "addbase");
+    assert(fn != NULL);
+    bool found = false;
+    for (size_t i = 0; i < fn->instruction_count; i++){
+        if (fn->instructions[i].op == IR_LOAD && strcmp(fn->instructions[i].name, "base") == 0)
+            found = true;
+    }
+    assert(found);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -474,6 +486,7 @@ int main(void){
     test_null_symbol_name();
     test_shadowing_stores();
     test_while_if_combined();
+    test_closure_variable_loads_by_name();
     puts("ir tests passed");
     return 0;
 }
