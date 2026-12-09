@@ -428,9 +428,28 @@ static Stmt *parse_while(Parser *parser){
     return stmt;
 }
 
+/* Return statement: return [expression]; TOKEN_RETURN already consumed */
+static Stmt *parse_return(Parser *parser){
+    Expr *value = NULL;
+    if (!check(parser, TOKEN_RBRACE) && !check(parser, TOKEN_SEMICOLON) && !check(parser, TOKEN_EOF)){
+        value = parser_parse_expression(parser);
+        if (!value)
+            return NULL;
+    }
+    Stmt *stmt = stmt_return(value);
+    if (!stmt){
+        expr_free(value);
+        return NULL;
+    }
+    match(parser, TOKEN_SEMICOLON);
+    return stmt;
+}
+
 Stmt *parser_parse_statement(Parser *parser){
     if (check(parser, TOKEN_LBRACE))
         return parse_block(parser);
+    if (match(parser, TOKEN_RETURN))
+        return parse_return(parser);
     if (match(parser, TOKEN_WHILE))
         return parse_while(parser);
     if (match(parser, TOKEN_IF))
