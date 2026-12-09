@@ -294,6 +294,32 @@ static void test_invalid_operator_kinds(void){
     assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
     ir_module_free(module);
 }
+static void test_missing_operands(void){
+    IrModule *module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_CONST;
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 0;
+    assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
+    ir_module_free(module);
+    module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_LOAD; at(module, 1)->destination = 1;
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
+    ir_module_free(module);
+    module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_STORE; at(module, 1)->name = dup_text("x");
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 0;
+    assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
+    ir_module_free(module);
+    module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_MOV; at(module, 1)->destination = 1;
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -313,6 +339,7 @@ int main(void){
     test_invalid_call_arguments();
     test_unknown_opcode();
     test_invalid_operator_kinds();
+    test_missing_operands();
     puts("ir validation tests passed");
     return 0;
 }
