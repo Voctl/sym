@@ -823,6 +823,18 @@ static void test_control_program_ast_unchanged(void){
     ir_module_free(module);
     stmt_free(stmt);
 }
+static void test_partial_failure_in_while_body(void){
+    Stmt **body_stmts = calloc(1, sizeof(*body_stmts));
+    assert(body_stmts != NULL);
+    body_stmts[0] = stmt_expression(expr_number("bad", 3));
+    assert(body_stmts[0] != NULL);
+    Stmt *stmt = stmt_while(expr_number("1", 1), stmt_block(body_stmts, 1));
+    assert(stmt != NULL);
+    IrModule *module = (IrModule *)1;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_INVALID_AST);
+    assert(module == NULL);
+    stmt_free(stmt);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -890,6 +902,7 @@ int main(void){
     test_all_mov_target_result_slot();
     test_deterministic_control_flow_lowering();
     test_control_program_ast_unchanged();
+    test_partial_failure_in_while_body();
     puts("ir tests passed");
     return 0;
 }
