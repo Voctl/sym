@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-// will write ast
+/* ast node constructors and cleanup */
 
 #include <stdio.h>
 #include <stdlib.h>

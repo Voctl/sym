@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+/* ast node types */
+
 #ifndef AST_H
 #define AST_H
 
