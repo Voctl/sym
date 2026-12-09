@@ -196,6 +196,24 @@ static void test_let_initializers(void){
     check("{ let x = 10; { let x = x + 1; x } }", 11);
     check_status("{ let x = x }", EVAL_UNDEFINED_SYMBOL);
 }
+static void test_deep_nesting(void){
+    char ok[512];
+    strcpy(ok, "");
+    for (int i = 0; i < 100; i++)
+        strcat(ok, "{ ");
+    strcat(ok, "42");
+    for (int i = 0; i < 100; i++)
+        strcat(ok, " }");
+    check(ok, 42);
+    char deep[2048];
+    strcpy(deep, "");
+    for (int i = 0; i < 300; i++)
+        strcat(deep, "{ ");
+    strcat(deep, "42");
+    for (int i = 0; i < 300; i++)
+        strcat(deep, " }");
+    check_status(deep, EVAL_RECURSION_LIMIT);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -215,6 +233,7 @@ int main(void){
     test_boolean_inside_blocks();
     test_shadow_chains();
     test_let_initializers();
+    test_deep_nesting();
     puts("block tests passed");
     return 0;
 }
