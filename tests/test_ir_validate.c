@@ -86,10 +86,32 @@ static void test_null_module_and_status_strings(void){
     assert(strcmp(ir_validate_status_string(IR_VALID_DUPLICATE_LABEL), "duplicate label") == 0);
     assert(ir_validate_status_string((IrValidateStatus)999) != NULL);
 }
+static void test_invalid_function_metadata(void){
+    IrModule *module = manual_module(2);
+    init_result_slot(module);
+    at(module, 1)->op = IR_RETURN;
+    at(module, 1)->source1 = 0;
+    free(module->functions[0].name);
+    module->functions[0].name = NULL;
+    assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
+    ir_module_free(module);
+    module = manual_module(2);
+    init_result_slot(module);
+    at(module, 1)->op = IR_RETURN;
+    at(module, 1)->source1 = 0;
+    module->functions[0].parameters = calloc(2, sizeof(char *));
+    assert(module->functions[0].parameters != NULL);
+    module->functions[0].parameters[0] = dup_text("x");
+    module->functions[0].parameters[1] = dup_text("x");
+    module->functions[0].parameter_count = 2;
+    assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
     test_null_module_and_status_strings();
+    test_invalid_function_metadata();
     puts("ir validation tests passed");
     return 0;
 }
