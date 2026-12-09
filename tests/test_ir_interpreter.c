@@ -79,11 +79,17 @@ static void test_if_else_execution(void){
     check_both("{ let x = 5; if (x > 10) { x + 1 } else { x - 1 } }", 4);
     check_both("if (false) { 42 }", 0);
 }
+static void test_while_execution(void){
+    check_both("{ let i = 0; while (i < 5) { i = i + 1 } i }", 5);
+    check_both("{ let i = 10; while (i < 5) { i = i + 1 } i }", 10);
+    check_both("{ let i = 0; let s = 0; while (i < 4) { s = s + i; i = i + 1 } s }", 6);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
     test_load_store_assignment();
     test_if_else_execution();
+    test_while_execution();
     puts("ir interpreter tests passed");
     return 0;
 }
