@@ -477,6 +477,15 @@ static void test_constant_values(void){
     free(text);
     ir_module_free(module);
 }
+static void test_repeated_lower_and_free(void){
+    Stmt *stmt = parse_stmt("fn fact(n) { if (n <= 1) { return 1 } return n * fact(n - 1) }");
+    for (int i = 0; i < 100; i++){
+        IrModule *module = NULL;
+        assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+        ir_module_free(module);
+    }
+    stmt_free(stmt);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -512,6 +521,7 @@ int main(void){
     test_closure_variable_loads_by_name();
     test_argument_evaluation_order();
     test_constant_values();
+    test_repeated_lower_and_free();
     puts("ir tests passed");
     return 0;
 }
