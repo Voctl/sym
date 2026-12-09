@@ -292,7 +292,8 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
     case EXPR_CALL: {
         int is_sin = strcmp(expr->as.call.name, "sin") == 0;
         int is_cos = strcmp(expr->as.call.name, "cos") == 0;
-        if (expr->as.call.argument_count != 1 || (!is_sin && !is_cos)){
+        int is_tan = strcmp(expr->as.call.name, "tan") == 0;
+        if (expr->as.call.argument_count != 1 || (!is_sin && !is_cos && !is_tan)){
             *status = DIFF_UNSUPPORTED_EXPRESSION;
             return NULL;
         }
@@ -306,6 +307,19 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
                 return NULL;
             }
             return make_binary(BINARY_MUL, cosine, argument_diff, status);
+        }
+        if (is_tan){
+            Expr *cosine = make_call1("cos", clone_expr(expr->as.call.arguments[0], status), status);
+            if (!cosine){
+                expr_free(argument_diff);
+                return NULL;
+            }
+            Expr *denominator = make_binary(BINARY_POW, cosine, make_number(2.0), status);
+            if (!denominator){
+                expr_free(argument_diff);
+                return NULL;
+            }
+            return make_binary(BINARY_DIV, argument_diff, denominator, status);
         }
         Expr *sine = make_call1("sin", clone_expr(expr->as.call.arguments[0], status), status);
         if (!sine){
