@@ -40,6 +40,13 @@ static void check(const char *source, double expected){
     assert(result == expected);
     environment_free(&env);
 }
+static void check_status(const char *source, EvalStatus expected){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, source, &result) == expected);
+    environment_free(&env);
+}
 static void test_true_false_conditions(void){
     check("if (true) { 42 }", 42);
     check("if (false) { 42 }", 0);
@@ -86,6 +93,12 @@ static void test_unselected_branch_not_evaluated(void){
     check("if (false) { 1 / 0 } else { 2 }", 2);
     check("if (false) { sqrt(-1) }", 0);
 }
+static void test_error_propagation(void){
+    check_status("if (undefined_symbol) { 1 }", EVAL_UNDEFINED_SYMBOL);
+    check_status("if (1 / 0) { 1 }", EVAL_DIVISION_BY_ZERO);
+    check_status("if (true) { 1 / 0 }", EVAL_DIVISION_BY_ZERO);
+    check_status("if (false) { 1 } else { undefined_symbol }", EVAL_UNDEFINED_SYMBOL);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -94,6 +107,7 @@ int main(void){
     test_nonzero_conditions();
     test_short_circuit_conditions();
     test_unselected_branch_not_evaluated();
+    test_error_propagation();
     puts("if tests passed");
     return 0;
 }
