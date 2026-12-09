@@ -576,6 +576,16 @@ static void test_user_call_id_overrides_debug_name(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 21.0);
     ir_module_free(module);
 }
+static void test_manual_missing_call_target(void){
+    IrModule *module = manual_module(3);
+    IrInstruction *ins = module->functions[0].instructions;
+    ins[1].op = IR_CALL; ins[1].destination = 1; ins[1].function_id = 99;
+    ins[1].name = malloc(8); assert(ins[1].name != NULL); memcpy(ins[1].name, "missing", 8);
+    ins[2].op = IR_RETURN; ins[2].source1 = 1;
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_INVALID_IR);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -630,6 +640,7 @@ int main(void){
     test_debug_names_do_not_affect_calls();
     test_manual_builtin_execution();
     test_user_call_id_overrides_debug_name();
+    test_manual_missing_call_target();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
