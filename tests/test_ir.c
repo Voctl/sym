@@ -640,6 +640,15 @@ static void test_function_final_while(void){
     assert(last_return_source(fn) == 0);
     ir_module_free(module);
 }
+static void test_explicit_return_source(void){
+    IrModule *module = lower_ok("fn f() { return 42 }");
+    const IrFunction *fn = find_function(module, "f");
+    int first_return = find_op_from(fn, IR_RETURN, 0);
+    assert(first_return >= 0);
+    assert(fn->instructions[first_return].source1 != 0);
+    assert(last_return_source(fn) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -689,6 +698,7 @@ int main(void){
     test_while_multiple_result();
     test_empty_blocks_result();
     test_function_final_while();
+    test_explicit_return_source();
     puts("ir tests passed");
     return 0;
 }
