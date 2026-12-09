@@ -114,10 +114,30 @@ static void test_copy_propagation_execution(void){
     ir_module_free(module);
     ir_module_free(optimized);
 }
+static void test_algebraic_identities(void){
+    check_equiv("{ let x = 7; (x * 1) + (x / 1) }", 14);
+    IrModule *module = lower_ok("{ let x = 7; (x * 1) + (x / 1) }");
+    IrModule *optimized = NULL;
+    IrOptOptions options;
+    memset(&options, 0, sizeof(options));
+    options.algebraic = 1;
+    assert(ir_optimize_module(module, &options, &optimized) == IR_OPT_OK);
+    const IrFunction *main_fn = find_function(optimized, "main");
+    assert(count_op(main_fn, IR_BINARY) == 1);
+    int movs = 0;
+    for (size_t i = 0; i < main_fn->instruction_count; i++){
+        if (main_fn->instructions[i].op == IR_MOV)
+            movs++;
+    }
+    assert(movs >= 2);
+    ir_module_free(module);
+    ir_module_free(optimized);
+}
 int main(void){
     test_constant_folding_execution();
     test_constant_propagation_execution();
     test_copy_propagation_execution();
+    test_algebraic_identities();
     puts("ir optimizer tests passed");
     return 0;
 }
