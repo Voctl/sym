@@ -5,6 +5,8 @@
 
 /* parser implementation */
 
+#include <string.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include "parser.h"
 
@@ -27,3 +29,26 @@ void parser_init(Parser *parser, Lexer *lexer){
     parser->lexer = lexer;
     advance(parser);
 }
+
+
+static Expr *parse_primary(Parser *parser){
+    Token token = parser->current;
+    if (match(parser, TOKEN_NUMBER))
+        return expr_number(token.start, token.length);
+    if (match(parser, TOKEN_IDENT))
+        return expr_symbol(token.start, token.length);
+    if (match(parser, TOKEN_LPAREN)) {
+        Expr *expr = parser_parse_expression(parser);
+        if (!expr || !match(parser, TOKEN_RPAREN)) {
+            expr_free(expr);
+            return NULL;
+        }
+        return expr;
+    }
+    return NULL;
+}
+
+
+
+Expr *parser_parse_expression(Parser *parser){
+    return parse_primary(parser);}

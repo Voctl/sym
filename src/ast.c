@@ -5,35 +5,52 @@
 
 /* ast node constructors and cleanup */
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ast.h"
 
-Expr *expr_number(double value){
-    Expr *expr = malloc(sizeof(*expr));
-    if (!expr)
+static char *copy_string(const char *src, size_t length){
+    char *str = malloc(length + 1);
+    if (!str)
         return NULL;
-
-    expr->kind = EXPR_NUMBER;
-    expr->as.number = value;
-
-    return expr;
+    memcpy(str, src, length);
+    str[length] = '\0';
+    return str;
 }
 
-Expr *expr_symbol(const char *name){
+Expr *expr_number(const char *lexeme, size_t length){
     Expr *expr = malloc(sizeof(*expr));
     if (!expr)
         return NULL;
-
-    expr->as.symbol = malloc(strlen(name) + 1);
-    if (!expr->as.symbol) {
+    expr->as.number.lexeme = copy_string(lexeme, length);
+    if (!expr->as.number.lexeme) {
         free(expr);
         return NULL;
     }
+    expr->kind = EXPR_NUMBER;
+    return expr;
+}
 
-    strcpy(expr->as.symbol, name);
+Expr *expr_symbol(const char *name, size_t length){
+    Expr *expr = malloc(sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->as.symbol.name = copy_string(name, length);
+    if (!expr->as.symbol.name) {
+        free(expr);
+        return NULL;
+    }
     expr->kind = EXPR_SYMBOL;
+    return expr;
+}
+
+Expr *expr_unary(UnaryOp op, Expr *operand){
+    Expr *expr = malloc(sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->kind = EXPR_UNARY;
+    expr->as.unary.op = op;
+    expr->as.unary.operand = operand;
 
     return expr;
 }
@@ -42,7 +59,6 @@ Expr *expr_binary(BinaryOp op, Expr *left, Expr *right){
     Expr *expr = malloc(sizeof(*expr));
     if (!expr)
         return NULL;
-
     expr->kind = EXPR_BINARY;
     expr->as.binary.op = op;
     expr->as.binary.left = left;
@@ -56,17 +72,22 @@ void expr_free(Expr *expr){
         return;
 
     switch (expr->kind) {
+    case EXPR_NUMBER:
+        free(expr->as.number.lexeme);
+        break;
+
     case EXPR_SYMBOL:
-        free(expr->as.symbol);
+        free(expr->as.symbol.name);
+        break;
+
+    case EXPR_UNARY:
+        expr_free(expr->as.unary.operand);
         break;
 
     case EXPR_BINARY:
         expr_free(expr->as.binary.left);
         expr_free(expr->as.binary.right);
         break;
-    case EXPR_NUMBER:
-        break;
     }
-
     free(expr);
 }

@@ -8,7 +8,8 @@
 #ifndef PARSER_H
 #define PARSER_H
 
-#include "lexer.h"
+#include <string.h>
+#include "tokenizer.h"
 #include "ast.h"
 
 typedef struct {
