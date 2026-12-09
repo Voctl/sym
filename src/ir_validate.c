@@ -278,6 +278,203 @@ static IrValidateStatus validate_control_flow(const IrFunction *function){
     free(labels);
     return has_return ? IR_VALID_OK : IR_VALID_INVALID_RETURN;
 }
+static int compare_ints(const void *a, const void *b){
+    int left = *(const int *)a;
+    int right = *(const int *)b;
+    return (left > right) - (left < right);
+}
+static int temp_column(const int *ids, size_t count, int id){
+    if (!count)
+        return -1;
+    const int *found = bsearch(&id, ids, count, sizeof(*ids), compare_ints);
+    return found ? (int)(found - ids) : -1;
+}
+static IrValidateStatus push_temp(int **ids, size_t *count, size_t *capacity, int id){
+    if (*count == *capacity){
+        size_t next_capacity = *capacity ? *capacity * 2 : 16;
+        if (next_capacity < *capacity || next_capacity > SIZE_MAX / sizeof(**ids))
+            return IR_VALID_OUT_OF_MEMORY;
+        int *next = realloc(*ids, next_capacity * sizeof(**ids));
+        if (!next)
+            return IR_VALID_OUT_OF_MEMORY;
+        *ids = next;
+        *capacity = next_capacity;
+    }
+    (*ids)[(*count)++] = id;
+    return IR_VALID_OK;
+}
+static int instruction_definition(const IrInstruction *instruction){
+    switch (instruction->op){
+    case IR_CONST:
+    case IR_MOV:
+    case IR_LOAD:
+    case IR_UNARY:
+    case IR_BINARY:
+    case IR_CALL:
+        return instruction->destination;
+    default:
+        return -1;
+    }
+}
+static IrValidateStatus collect_temps(const IrFunction *function, int **ids_out, size_t *count_out){
+    int *ids = NULL;
+    size_t count = 0;
+    size_t capacity = 0;
+    IrValidateStatus status = IR_VALID_OK;
+    for (size_t i = 0; i < function->instruction_count && status == IR_VALID_OK; i++){
+        const IrInstruction *instruction = &function->instructions[i];
+        int definition = instruction_definition(instruction);
+        if (definition >= 0)
+            status = push_temp(&ids, &count, &capacity, definition);
+        switch (instruction->op){
+        case IR_MOV:
+        case IR_STORE:
+        case IR_UNARY:
+        case IR_BRANCH:
+        case IR_RETURN:
+            if (status == IR_VALID_OK)
+                status = push_temp(&ids, &count, &capacity, instruction->source1);
+            break;
+        case IR_BINARY:
+            if (status == IR_VALID_OK)
+                status = push_temp(&ids, &count, &capacity, instruction->source1);
+            if (status == IR_VALID_OK)
+                status = push_temp(&ids, &count, &capacity, instruction->source2);
+            break;
+        case IR_CALL:
+            for (size_t a = 0; a < instruction->argument_count && status == IR_VALID_OK; a++)
+                status = push_temp(&ids, &count, &capacity, instruction->arguments[a]);
+            break;
+        default:
+            break;
+        }
+    }
+    if (status != IR_VALID_OK){
+        free(ids);
+        return status;
+    }
+    if (count > 1)
+        qsort(ids, count, sizeof(*ids), compare_ints);
+    size_t unique = 0;
+    for (size_t i = 0; i < count; i++){
+        if (i == 0 || ids[i] != ids[i - 1])
+            ids[unique++] = ids[i];
+    }
+    *ids_out = ids;
+    *count_out = unique;
+    return IR_VALID_OK;
+}
+static int has_successor(const IrFunction *function, const LabelEntry *labels, size_t label_count, size_t from, size_t to){
+    size_t successors[2];
+    size_t count = instruction_successors(function, labels, label_count, from, successors);
+    for (size_t i = 0; i < count; i++){
+        if (successors[i] == to)
+            return 1;
+    }
+    return 0;
+}
+static int use_is_defined(const unsigned long long *in_bits, int column){
+    return (in_bits[column / 64] >> (column % 64)) & 1ULL;
+}
+static int use_is_defined_in(const int *ids, size_t id_count, const unsigned long long *in_bits, int id){
+    int column = temp_column(ids, id_count, id);
+    return column >= 0 && use_is_defined(in_bits, column);
+}
+static int all_uses_defined(const IrInstruction *instruction, const int *ids, size_t id_count, const unsigned long long *in_bits){
+    switch (instruction->op){
+    case IR_MOV:
+    case IR_STORE:
+    case IR_UNARY:
+    case IR_BRANCH:
+    case IR_RETURN:
+        return use_is_defined_in(ids, id_count, in_bits, instruction->source1);
+    case IR_BINARY:
+        return use_is_defined_in(ids, id_count, in_bits, instruction->source1) &&
+               use_is_defined_in(ids, id_count, in_bits, instruction->source2);
+    case IR_CALL:
+        for (size_t i = 0; i < instruction->argument_count; i++){
+            if (!use_is_defined_in(ids, id_count, in_bits, instruction->arguments[i]))
+                return 0;
+        }
+        return 1;
+    default:
+        return 1;
+    }
+}
+static IrValidateStatus validate_temporary_uses(const IrFunction *function){
+    size_t count = function->instruction_count;
+    size_t label_count = 0;
+    IrValidateStatus status = IR_VALID_OK;
+    LabelEntry *labels = build_label_map(function, &label_count, &status);
+    if (status != IR_VALID_OK)
+        return status;
+    unsigned char *reachable = NULL;
+    int *ids = NULL;
+    size_t id_count = 0;
+    unsigned long long *in_bits = NULL;
+    unsigned long long *scratch = NULL;
+    size_t words = 0;
+    status = compute_reachable(function, labels, label_count, &reachable);
+    if (status == IR_VALID_OK)
+        status = collect_temps(function, &ids, &id_count);
+    if (status == IR_VALID_OK && id_count){
+        words = (id_count + 63) / 64;
+        if (count && words > SIZE_MAX / (count * sizeof(*in_bits))){
+            status = IR_VALID_OUT_OF_MEMORY;
+        } else {
+            in_bits = malloc(count * words * sizeof(*in_bits));
+            scratch = malloc(words * sizeof(*scratch));
+            if (!in_bits || !scratch)
+                status = IR_VALID_OUT_OF_MEMORY;
+        }
+    }
+    if (status == IR_VALID_OK && id_count){
+        memset(in_bits, 0xFF, count * words * sizeof(*in_bits));
+        memset(in_bits, 0, words * sizeof(*in_bits));
+        int changed = 1;
+        while (changed){
+            changed = 0;
+            for (size_t i = 1; i < count; i++){
+                if (!reachable[i])
+                    continue;
+                memset(scratch, 0xFF, words * sizeof(*scratch));
+                int first = 1;
+                for (size_t p = 0; p < count; p++){
+                    if (!reachable[p] || !has_successor(function, labels, label_count, p, i))
+                        continue;
+                    int definition = instruction_definition(&function->instructions[p]);
+                    int def_column = definition >= 0 ? temp_column(ids, id_count, definition) : -1;
+                    for (size_t w = 0; w < words; w++){
+                        unsigned long long pred_out = in_bits[p * words + w];
+                        if (def_column >= 0 && w == (size_t)def_column / 64)
+                            pred_out |= 1ULL << (def_column % 64);
+                        if (first)
+                            scratch[w] = pred_out;
+                        else
+                            scratch[w] &= pred_out;
+                    }
+                    first = 0;
+                }
+                if (first)
+                    memset(scratch, 0, words * sizeof(*scratch));
+                if (memcmp(scratch, &in_bits[i * words], words * sizeof(*scratch)) != 0){
+                    memcpy(&in_bits[i * words], scratch, words * sizeof(*scratch));
+                    changed = 1;
+                }
+            }
+        }
+        for (size_t i = 0; i < count && status == IR_VALID_OK; i++){
+            if (reachable[i] && !all_uses_defined(&function->instructions[i], ids, id_count, &in_bits[i * words]))
+                status = IR_VALID_UNDEFINED_TEMPORARY;
+        }
+    }
+    free(scratch);
+    free(in_bits);
+    free(ids);
+    free(reachable);
+    free(labels);
+    return status;
+}
 IrValidateStatus ir_validate(const IrModule *module){
     if (!module)
         return IR_VALID_INVALID_MODULE;
@@ -294,6 +491,9 @@ IrValidateStatus ir_validate(const IrModule *module){
         if (status != IR_VALID_OK)
             return status;
         status = validate_control_flow(&module->functions[i]);
+        if (status != IR_VALID_OK)
+            return status;
+        status = validate_temporary_uses(&module->functions[i]);
         if (status != IR_VALID_OK)
             return status;
     }
