@@ -10,7 +10,9 @@
 /*
  * Operand fields by opcode:
  *  CONST: destination, constant_value
- *  LOAD: destination, name        STORE: name, source1
+ *  LOAD: destination, variable_id, name
+ *  STORE: variable_id, source1, name
+ *  DECLARE: variable_id, source1, name (creates the binding)
  *  UNARY: destination, source1, unary_op
  *  BINARY: destination, source1, source2, binary_op
  *  CALL: destination, name, arguments[]
@@ -33,7 +35,8 @@ typedef enum {
     IR_JUMP,
     IR_BRANCH,
     IR_RETURN,
-    IR_MOV
+    IR_MOV,
+    IR_DECLARE
 } IrOp;
 typedef struct {
     IrOp op;
@@ -41,6 +44,7 @@ typedef struct {
     int source1;
     int source2;
     int label;
+    int variable_id;
     double constant_value;
     char *name;
     UnaryOp unary_op;
@@ -52,6 +56,7 @@ typedef struct {
     char *name;
     char **parameters;
     size_t parameter_count;
+    int *parameter_ids;
     IrInstruction *instructions;
     size_t instruction_count;
 } IrFunction;
