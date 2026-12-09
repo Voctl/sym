@@ -147,6 +147,20 @@ static void test_incremental_environment(void){
     stmt_free(stmt);
     environment_free(&env);
 }
+static void test_null_and_invalid_nodes(void){
+    assert(semantic_analyze(NULL) == SEMANTIC_INVALID_EXPRESSION);
+    assert(semantic_analyze_in(NULL, NULL) == SEMANTIC_INVALID_EXPRESSION);
+    Stmt *bad = stmt_block(NULL, 0);
+    assert(bad != NULL);
+    bad->as.block.statement_count = 1;
+    assert(semantic_analyze(bad) == SEMANTIC_INVALID_EXPRESSION);
+    bad->as.block.statement_count = 0;
+    stmt_free(bad);
+    Stmt *ret = stmt_return(NULL);
+    assert(ret != NULL);
+    assert(semantic_analyze(ret) == SEMANTIC_INVALID_RETURN);
+    stmt_free(ret);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -161,6 +175,7 @@ int main(void){
     test_mutual_recursion();
     test_if_and_while_analysis();
     test_incremental_environment();
+    test_null_and_invalid_nodes();
     puts("semantic tests passed");
     return 0;
 }
