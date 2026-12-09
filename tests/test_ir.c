@@ -170,6 +170,18 @@ static void test_if_lowering(void){
     assert(count_op(main_fn, IR_JUMP) == 1);
     ir_module_free(module);
 }
+static void test_while_lowering(void){
+    IrModule *module = lower_ok("{ let i = 0; while (i < 3) { i = i + 1 } i }");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(main_fn != NULL);
+    assert(count_op(main_fn, IR_LABEL) == 3);
+    assert(count_op(main_fn, IR_BRANCH) == 1);
+    assert(count_op(main_fn, IR_JUMP) == 2);
+    char *text = printed(module);
+    assert(strstr(text, "L0:") != NULL);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -180,6 +192,7 @@ int main(void){
     test_logical_short_circuit_lowering();
     test_load_store_assign();
     test_if_lowering();
+    test_while_lowering();
     puts("ir tests passed");
     return 0;
 }
