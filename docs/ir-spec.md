@@ -412,7 +412,7 @@ Guarantees and limits:
 ## 12. Examples
 
 All examples are verbatim printer output of the current lowerer.
-Temps `\u00250`, `\u00251`, \u2026 are per-function; `%0` is the result slot.
+Temps `%0`, `%1`, … are per-function; `%0` is the result slot.
 
 ### 12.1 Arithmetic and declarations
 
@@ -576,4 +576,52 @@ function inc#1():
 In `inc`, `c#0` is a **capture local id**: `inc`'s capture descriptor
 maps local `0` to `(function_id = 0, variable_id = 0)` — `main`'s `c`.
 The identical printed ids in `main` are a different namespace.
+
+## 13. Ambiguities and known inconsistencies
+
+The following are properties of the current implementation that a
+reader might otherwise misread as guarantees:
+
+- **Hoisting:** function declarations are resolved for the whole
+  block (predeclared), including calls before the declaration and,
+  for repeated declarations in one scope, calls between them (which
+  resolve to the later declaration). This is the unified semantic /
+  lowering / evaluator behavior; it is not sequential declaration
+  visibility.
+- **Debug names are advisory.** `LOAD`/`STORE`/`DECLARE` and user
+  `CALL` require a non-empty `name` for validation, but matching is
+  by numeric id only; mismatched debug names for the same id are
+  accepted and ignored at runtime.
+- **Hand-built IR defaults:** zero-initialized instruction fields
+  (e.g. `variable_id == 0`, `function_id == 0`) are *meaningful*
+  values, not absence markers. Producers must initialize unused
+  fields to `-1` as the lowerer does.
+- **Top-level `main` result:** a single top-level `let` statement
+  returns `0` through the IR implicit return (block rules), whereas
+  the AST evaluator's statement API reports the initializer value.
+  REPL output is unaffected (it does not print `let` results).
+- **Unreachable code** is legal and common in lowered output
+  (implicit return after an explicit one). Its operands and labels
+  are still structurally validated; its temp/variable uses are not
+  definite-assignment checked.
+- **Location fidelity** through lowering is best-effort (§10);
+  `0` locations mean “no source node” for hand-built AST/IR.
+- **Empty modules validate** (`function_count == 0` is structurally
+  OK) but cannot be interpreted (no `main`).
+
+## 14. Conformance checklist
+
+A module conforms to this specification when:
+
+1. Every function id is unique and non-negative; lexical parents
+   resolve to existing functions (or `-1`).
+2. Every function starts with `%0 = const 0` and ends in a
+   `RETURN`/`JUMP`, with at least one reachable `RETURN`.
+3. Every instruction's required operands are present and in range;
+   user `CALL` targets exist; builtin calls name a real builtin.
+4. No duplicate `DECLARE` ids; every `LOAD`/`STORE` variable is
+   defined on all reachable paths (parameters and captures count as
+   defined at entry); every temp use is must-defined.
+5. Label ids are unique per function and every jump/branch target
+   exists.
 
