@@ -122,6 +122,16 @@ static void test_zero_power_zero_is_preserved(void){
     expr_free(result);
 }
 
+static void test_equal_addends(void){
+    Expr *expr = expr_binary(BINARY_ADD, symbol("x"), symbol("x"));
+    Expr *result = expr_simplify(expr);
+    assert(result != NULL && result->kind == EXPR_BINARY);
+    assert(result->as.binary.op == BINARY_MUL);
+    assert(get_number(result->as.binary.left) == 2.0);
+    assert(result->as.binary.right->kind == EXPR_SYMBOL);
+    expr_free(expr);
+    expr_free(result);
+}
 int main(void){
     test_constant_folding();
     test_add_zero();
@@ -134,6 +144,7 @@ int main(void){
     test_function_arguments();
     test_division_by_zero_is_preserved();
     test_zero_power_zero_is_preserved();
+    test_equal_addends();
     puts("symbolic simplification passed");
     return 0;
 }

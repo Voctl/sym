@@ -145,6 +145,10 @@ static void test_exp(void){
     check_derivative("exp(x)", "x", 1, 0, exp(1));
     check_derivative("exp(2 * x)", "x", 0.5, 0, 2 * exp(1));
 }
+static double get_number_value(const Expr *expr){
+    assert(expr != NULL && expr->kind == EXPR_NUMBER);
+    return strtod(expr->as.number.lexeme, NULL);
+}
 static void test_simplified_examples(void){
     Expr *derivative = NULL;
     assert(differentiate("x ^ 2", "x", &derivative) == DIFF_OK);
@@ -158,6 +162,13 @@ static void test_simplified_examples(void){
     assert(differentiate("sin(x)", "x", &derivative) == DIFF_OK);
     assert(derivative->kind == EXPR_CALL);
     assert(strcmp(derivative->as.call.name, "cos") == 0);
+    expr_free(derivative);
+    derivative = NULL;
+    assert(differentiate("x * x + 5 * x", "x", &derivative) == DIFF_OK);
+    assert(derivative->kind == EXPR_BINARY && derivative->as.binary.op == BINARY_ADD);
+    assert(derivative->as.binary.left->kind == EXPR_BINARY);
+    assert(derivative->as.binary.left->as.binary.op == BINARY_MUL);
+    assert(get_number_value(derivative->as.binary.left->as.binary.left) == 2.0);
     expr_free(derivative);
     check_derivative("x ^ 3 + 2 * x", "x", 2, 0, 14);
     check_derivative("x * x + 5 * x", "x", 3, 0, 11);
