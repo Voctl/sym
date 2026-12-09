@@ -558,6 +558,24 @@ static void test_manual_builtin_execution(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 0.0);
     ir_module_free(module);
 }
+static void test_user_call_id_overrides_debug_name(void){
+    Stmt *stmt = parse_stmt("{ fn value() = 1; let r = 0; { fn value() = 2; r = value() }; r * 10 + value() }");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    for (size_t i = 0; i < module->function_count; i++){
+        if (strcmp(module->functions[i].name, "value") == 0){
+            char *renamed = malloc(4);
+            assert(renamed != NULL);
+            memcpy(renamed, "sin", 4);
+            free(module->functions[i].name);
+            module->functions[i].name = renamed;
+        }
+    }
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 21.0);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -611,6 +629,7 @@ int main(void){
     test_mutual_recursion_execution();
     test_debug_names_do_not_affect_calls();
     test_manual_builtin_execution();
+    test_user_call_id_overrides_debug_name();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
