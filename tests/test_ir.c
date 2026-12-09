@@ -124,12 +124,24 @@ static void test_comparison_lowering(void){
     free(text);
     ir_module_free(module);
 }
+static void test_unary_lowering(void){
+    IrModule *module = lower_ok("{ let x = -5; let y = !x; y }");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(main_fn != NULL);
+    assert(count_op(main_fn, IR_UNARY) == 2);
+    char *text = printed(module);
+    assert(strstr(text, "- %") != NULL);
+    assert(strstr(text, "! %") != NULL);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
     test_arithmetic_lowering();
     test_task_example_program();
     test_comparison_lowering();
+    test_unary_lowering();
     puts("ir tests passed");
     return 0;
 }
