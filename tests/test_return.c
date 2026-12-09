@@ -159,6 +159,16 @@ static void test_nested_calls_and_scope(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 100);
     environment_free(&env);
 }
+static void test_return_does_not_escape_function(void){
+    check("{ fn f() { return 5 } let y = f(); y + 1 }", 6);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn f() { return 5 }", &result) == EVAL_OK);
+    assert(run(&env, "f()", &result) == EVAL_OK && result == 5);
+    assert(run(&env, "40 + 2", &result) == EVAL_OK && result == 42);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -172,6 +182,7 @@ int main(void){
     test_bare_return();
     test_recursive_block_function();
     test_nested_calls_and_scope();
+    test_return_does_not_escape_function();
     puts("return tests passed");
     return 0;
 }
