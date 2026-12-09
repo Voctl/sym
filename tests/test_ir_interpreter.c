@@ -245,6 +245,10 @@ static void test_status_strings(void){
     assert(strcmp(ir_interpreter_status_string(IR_INTERPRETER_RECURSION_LIMIT), "recursion limit exceeded") == 0);
     assert(ir_interpreter_status_string((IrInterpreterStatus)999) != NULL);
 }
+static void test_math_overflow_errors(void){
+    check_status("pow(10, 400)", IR_INTERPRETER_RUNTIME_ERROR);
+    check_status("{ let x = 1e308; x * 10 }", IR_INTERPRETER_RUNTIME_ERROR);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -271,6 +275,7 @@ int main(void){
     test_repeated_interpretation_deterministic();
     test_error_cleanup_and_reuse();
     test_status_strings();
+    test_math_overflow_errors();
     puts("ir interpreter tests passed");
     return 0;
 }
