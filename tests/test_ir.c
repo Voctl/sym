@@ -231,7 +231,7 @@ static void test_unique_temporaries(void){
     bool seen[64] = {0};
     for (size_t i = 0; i < main_fn->instruction_count; i++){
         int d = main_fn->instructions[i].destination;
-        if (d >= 0){
+        if (d > 0){
             assert(d < 64 && !seen[d]);
             seen[d] = true;
         }
@@ -330,7 +330,7 @@ static void test_expression_bodied_function(void){
 static void test_printer_format(void){
     IrModule *module = lower_ok("42");
     char *text = printed(module);
-    assert(strcmp(text, "function main():\n    %0 = const 0\n    %1 = const 42\n    return %0\n") == 0);
+    assert(strcmp(text, "function main():\n    %0 = const 0\n    %1 = const 42\n    %0 = mov %1\n    return %0\n") == 0);
     free(text);
     ir_module_free(module);
 }
@@ -507,7 +507,7 @@ static void test_temporary_ids_increase(void){
     int previous = -1;
     for (size_t i = 0; i < main_fn->instruction_count; i++){
         int d = main_fn->instructions[i].destination;
-        if (d >= 0){
+        if (d > 0){
             assert(d > previous);
             previous = d;
         }

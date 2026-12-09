@@ -455,6 +455,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         int value = -1;
         lower_expr(ctx, stmt->as.expression, &value);
         if (ctx->status == IR_LOWER_OK){
+            emit_mov(ctx, ctx->result_temp, value);
             ctx->last_temp = value;
             ctx->has_last = 1;
         }
@@ -481,6 +482,8 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         if (ctx->status != IR_LOWER_OK)
             return;
         emit_store(ctx, stmt->as.assign.name, value);
+        if (ctx->status == IR_LOWER_OK)
+            emit_mov(ctx, ctx->result_temp, value);
         if (ctx->status == IR_LOWER_OK){
             ctx->last_temp = value;
             ctx->has_last = 1;
