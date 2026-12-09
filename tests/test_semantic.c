@@ -257,6 +257,17 @@ static void test_eval_is_builtin_function(void){
     assert(!eval_is_builtin_function(""));
     assert(!eval_is_builtin_function(NULL));
 }
+static void test_deep_nesting_analysis(void){
+    char source[1024];
+    strcpy(source, "{ let x = 1; ");
+    for (int i = 0; i < 50; i++)
+        strcat(source, "{ ");
+    strcat(source, "x");
+    for (int i = 0; i < 50; i++)
+        strcat(source, " }");
+    strcat(source, " }");
+    check_semantic(source, SEMANTIC_OK);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -283,6 +294,7 @@ int main(void){
     test_call_arguments_checked();
     test_invalid_function_headers();
     test_eval_is_builtin_function();
+    test_deep_nesting_analysis();
     puts("semantic tests passed");
     return 0;
 }
