@@ -454,6 +454,19 @@ static void test_closure_variable_loads_by_name(void){
     assert(found);
     ir_module_free(module);
 }
+static void test_argument_evaluation_order(void){
+    IrModule *module = lower_ok("{ let a = 1; let b = 2; pow(a + b, a * b) }");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(count_op(main_fn, IR_CALL) == 1);
+    const IrInstruction *call = NULL;
+    for (size_t i = 0; i < main_fn->instruction_count; i++){
+        if (main_fn->instructions[i].op == IR_CALL)
+            call = &main_fn->instructions[i];
+    }
+    assert(call != NULL && call->argument_count == 2);
+    assert(call->arguments[0] < call->arguments[1]);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -487,6 +500,7 @@ int main(void){
     test_shadowing_stores();
     test_while_if_combined();
     test_closure_variable_loads_by_name();
+    test_argument_evaluation_order();
     puts("ir tests passed");
     return 0;
 }
