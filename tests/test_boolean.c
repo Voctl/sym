@@ -1,0 +1,53 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "parser.h"
+#include "eval.h"
+#include "environment.h"
+#include "simplify.h"
+#include "differentiate.h"
+#include "ast_print.h"
+static EvalStatus run(Environment *env, const char *source, double *result){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    if (!stmt)
+        return EVAL_INVALID_EXPRESSION;
+    if (parser.current.kind != TOKEN_EOF){
+        stmt_free(stmt);
+        return EVAL_INVALID_EXPRESSION;
+    }
+    EvalStatus status = eval_statement(stmt, env, result);
+    stmt_free(stmt);
+    return status;
+}
+static Expr *parse_expr(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Expr *expr = parser_parse_expression(&parser);
+    assert(expr != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    return expr;
+}
+static void check(const char *source, double expected){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, source, &result) == EVAL_OK);
+    assert(result == expected);
+    environment_free(&env);
+}
+static void test_literals(void){
+    check("true", 1);
+    check("false", 0);
+}
+int main(void){
+    test_literals();
+    puts("boolean tests passed");
+    return 0;
+}
