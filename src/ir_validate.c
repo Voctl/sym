@@ -340,6 +340,7 @@ static IrValidateStatus collect_temps(const IrFunction *function, int **ids_out,
         switch (instruction->op){
         case IR_MOV:
         case IR_STORE:
+        case IR_DECLARE:
         case IR_UNARY:
         case IR_BRANCH:
         case IR_RETURN:
@@ -395,6 +396,7 @@ static int all_uses_defined(const IrInstruction *instruction, const int *ids, si
     switch (instruction->op){
     case IR_MOV:
     case IR_STORE:
+    case IR_DECLARE:
     case IR_UNARY:
     case IR_BRANCH:
     case IR_RETURN:
