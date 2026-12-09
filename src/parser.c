@@ -363,7 +363,7 @@ fail:
     return NULL;
 }
 
-/* If statement: if (expression) block [else block]; TOKEN_IF already consumed */
+/* If statement: if (expression) block [else (block | if)]; TOKEN_IF already consumed */
 static Stmt *parse_if(Parser *parser){
     if (!match(parser, TOKEN_LPAREN))
         return NULL;
@@ -381,12 +381,10 @@ static Stmt *parse_if(Parser *parser){
     }
     Stmt *else_branch = NULL;
     if (match(parser, TOKEN_ELSE)){
-        if (!check(parser, TOKEN_LBRACE)){
-            expr_free(condition);
-            stmt_free(then_branch);
-            return NULL;
-        }
-        else_branch = parse_block(parser);
+        if (match(parser, TOKEN_IF))
+            else_branch = parse_if(parser);
+        else if (check(parser, TOKEN_LBRACE))
+            else_branch = parse_block(parser);
         if (!else_branch){
             expr_free(condition);
             stmt_free(then_branch);
