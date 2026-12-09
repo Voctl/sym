@@ -477,6 +477,9 @@ static void test_deep_shadowing_execution(void){
 static void test_recursive_locals_independent(void){
     check_both("{ fn fact(n) { let r = 1; if (n > 1) { r = n * fact(n - 1) } return r } fact(6) }", 720);
 }
+static void test_shadow_assign_preserves_parameter(void){
+    check_both("{ fn f(x) { { let x = 99; x = 100 }; return x } f(7) }", 7);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -539,6 +542,7 @@ int main(void){
     test_full_pipeline_shadowing();
     test_deep_shadowing_execution();
     test_recursive_locals_independent();
+    test_shadow_assign_preserves_parameter();
     puts("ir interpreter tests passed");
     return 0;
 }
