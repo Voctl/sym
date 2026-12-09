@@ -1,5 +1,7 @@
 # Build artifacts
 /sym
 /nob
-/build/
+/nob.exe
+/nob.exe.old
+/build
 /tests/.build/
