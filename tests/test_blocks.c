@@ -326,6 +326,10 @@ static void test_comments_and_whitespace(void){
     check("{ // set x\n let x = 4; x }", 4);
     check("   {   6   }   ", 6);
 }
+static void test_nested_block_in_middle(void){
+    check("{ let x = 1; { let y = 2; x + y }; x }", 1);
+    check("{ let x = 1; { let y = 2; x + y } x }", 1);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -361,6 +365,7 @@ int main(void){
     test_variable_and_function_same_name();
     test_error_at_first_statement();
     test_comments_and_whitespace();
+    test_nested_block_in_middle();
     puts("block tests passed");
     return 0;
 }
