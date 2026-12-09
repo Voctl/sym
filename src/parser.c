@@ -33,6 +33,8 @@ static Expr *parse_unary(Parser *parser);
 static Expr *parse_factor(Parser *parser);
 static Expr *parse_additive(Parser *parser);
 static Expr *parse_comparison(Parser *parser);
+static Expr *parse_and(Parser *parser);
+static Expr *parse_or(Parser *parser);
 
 static Expr *parse_call(Parser *parser, Token name){
     Expr **arguments = NULL;
@@ -216,8 +218,52 @@ static Expr *parse_comparison(Parser *parser){
     return left;
 }
 
+/* Logical AND: binds tighter than OR, looser than comparisons */
+static Expr *parse_and(Parser *parser){
+    Expr *left = parse_comparison(parser);
+    if (!left)
+        return NULL;
+    while (match(parser, TOKEN_AND)){
+        Expr *right = parse_comparison(parser);
+        if (!right){
+            expr_free(left);
+            return NULL;
+        }
+        Expr *expr = expr_binary(BINARY_AND, left, right);
+        if (!expr){
+            expr_free(left);
+            expr_free(right);
+            return NULL;
+        }
+        left = expr;
+    }
+    return left;
+}
+
+/* Logical OR: lowest precedence */
+static Expr *parse_or(Parser *parser){
+    Expr *left = parse_and(parser);
+    if (!left)
+        return NULL;
+    while (match(parser, TOKEN_OR)){
+        Expr *right = parse_and(parser);
+        if (!right){
+            expr_free(left);
+            return NULL;
+        }
+        Expr *expr = expr_binary(BINARY_OR, left, right);
+        if (!expr){
+            expr_free(left);
+            expr_free(right);
+            return NULL;
+        }
+        left = expr;
+    }
+    return left;
+}
+
 Expr *parser_parse_expression(Parser *parser){
-    return parse_comparison(parser);
+    return parse_or(parser);
 }
 
 static void free_parameters(char **parameters, size_t count){
