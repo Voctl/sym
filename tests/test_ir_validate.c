@@ -365,6 +365,12 @@ static void test_valid_lowered_programs(void){
         ir_module_free(module);
     }
 }
+static void test_multiple_function_namespaces(void){
+    IrModule *module = lower_ok("{ fn f(x) { if (x) { return 1 } return 0 } fn g(x) { if (x) { return 2 } return 0 } f(1) }");
+    assert(module->function_count == 3);
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -390,6 +396,7 @@ int main(void){
     test_branch_as_last_instruction();
     test_unreachable_return_only();
     test_valid_lowered_programs();
+    test_multiple_function_namespaces();
     puts("ir validation tests passed");
     return 0;
 }
