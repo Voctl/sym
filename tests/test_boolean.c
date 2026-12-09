@@ -314,6 +314,18 @@ static void test_boolean_arithmetic(void){
     check("false - 1", -1);
     check("true + false", 1);
 }
+static void test_simplify_nested(void){
+    const char *sources[] = {"!!true", "!(true && false)", "(true || false) && true"};
+    const double expected[] = {1, 1, 1};
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++){
+        Expr *expr = parse_expr(sources[i]);
+        Expr *result = expr_simplify(expr);
+        assert(result != NULL && result->kind == EXPR_NUMBER);
+        assert(strtod(result->as.number.lexeme, NULL) == expected[i]);
+        expr_free(expr);
+        expr_free(result);
+    }
+}
 int main(void){
     test_literals();
     test_not();
@@ -339,6 +351,7 @@ int main(void){
     test_arithmetic_operands();
     test_boolean_arguments();
     test_boolean_arithmetic();
+    test_simplify_nested();
     puts("boolean tests passed");
     return 0;
 }
