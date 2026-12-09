@@ -405,6 +405,9 @@ static void test_top_level_return_in_loop(void){
     assert(run(&env, "i", &result) == EVAL_OK && result == 1);
     environment_free(&env);
 }
+static void test_return_not_in_expression_body(void){
+    check_status("fn f() = return 1", EVAL_INVALID_EXPRESSION);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -444,6 +447,7 @@ int main(void){
     test_return_in_deep_blocks();
     test_function_without_return_uses_last_value();
     test_top_level_return_in_loop();
+    test_return_not_in_expression_body();
     puts("return tests passed");
     return 0;
 }
