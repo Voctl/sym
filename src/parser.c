@@ -402,9 +402,37 @@ static Stmt *parse_if(Parser *parser){
     return stmt;
 }
 
+/* While statement: while (expression) block; TOKEN_WHILE already consumed */
+static Stmt *parse_while(Parser *parser){
+    if (!match(parser, TOKEN_LPAREN))
+        return NULL;
+    Expr *condition = parser_parse_expression(parser);
+    if (!condition)
+        return NULL;
+    if (!match(parser, TOKEN_RPAREN) || !check(parser, TOKEN_LBRACE)){
+        expr_free(condition);
+        return NULL;
+    }
+    Stmt *body = parse_block(parser);
+    if (!body){
+        expr_free(condition);
+        return NULL;
+    }
+    Stmt *stmt = stmt_while(condition, body);
+    if (!stmt){
+        expr_free(condition);
+        stmt_free(body);
+        return NULL;
+    }
+    match(parser, TOKEN_SEMICOLON);
+    return stmt;
+}
+
 Stmt *parser_parse_statement(Parser *parser){
     if (check(parser, TOKEN_LBRACE))
         return parse_block(parser);
+    if (match(parser, TOKEN_WHILE))
+        return parse_while(parser);
     if (match(parser, TOKEN_IF))
         return parse_if(parser);
     if (match(parser, TOKEN_FN))
