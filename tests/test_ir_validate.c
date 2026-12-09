@@ -797,6 +797,12 @@ static void test_duplicate_function_ids(void){
     assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
     ir_module_free(module);
 }
+static void test_same_name_distinct_ids_valid(void){
+    IrModule *module = lower_ok("{ fn value() = 1; { fn value() = 2; value() } }");
+    assert(module->function_count == 3);
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -858,6 +864,7 @@ int main(void){
     test_load_parameter_id_valid();
     test_lowered_relet_validates();
     test_duplicate_function_ids();
+    test_same_name_distinct_ids_valid();
     puts("ir validation tests passed");
     return 0;
 }
