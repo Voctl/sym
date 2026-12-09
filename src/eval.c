@@ -258,7 +258,9 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         *result = 0.0;
         return EVAL_OK;
     case STMT_BLOCK: {
-        /* Child scope: let bindings stay in this scope and shadow outer names. */
+        /* Child scope: let bindings stay in this scope and shadow outer names.
+         * Direct function declarations are hoisted for the whole block:
+         * they are registered, in order, before any statement executes. */
         Environment local;
         environment_init_scope(&local, env);
         double block_result = 0.0;
@@ -266,6 +268,17 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         EvalStatus status = EVAL_OK;
         for (size_t i = 0; i < stmt->as.block.statement_count; i++){
             const Stmt *child = stmt->as.block.statements[i];
+            if (child && child->kind == STMT_FUNCTION){
+                if (!environment_set_function(&local, child->as.function.name, child->as.function.parameters, child->as.function.parameter_count, child->as.function.body)){
+                    status = EVAL_OUT_OF_MEMORY;
+                    break;
+                }
+            }
+        }
+        for (size_t i = 0; status == EVAL_OK && i < stmt->as.block.statement_count; i++){
+            const Stmt *child = stmt->as.block.statements[i];
+            if (child && child->kind == STMT_FUNCTION)
+                continue;
             child_result = 0.0;
             status = eval_statement_node(child, &local, &child_result, depth + 1);
             if (status != EVAL_OK)

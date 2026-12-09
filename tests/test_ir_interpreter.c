@@ -637,18 +637,8 @@ static void test_sparse_function_id_execution(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 7.0);
     ir_module_free(module);
 }
-static void test_forward_call_hoisting_divergence(void){
-    Stmt *stmt = parse_stmt("{ let r = f(); fn f() { return 7 } r }");
-    Environment env;
-    double result = 0.0;
-    environment_init(&env);
-    assert(eval_statement(stmt, &env, &result) == EVAL_UNKNOWN_FUNCTION);
-    environment_free(&env);
-    IrModule *module = NULL;
-    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
-    assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 7.0);
-    ir_module_free(module);
-    stmt_free(stmt);
+static void test_forward_call_matches_evaluator(void){
+    check_both("{ let r = f(); fn f() { return 7 } r }", 7);
 }
 static void test_function_shadow_in_else(void){
     check_both("{ fn value() = 1; let r = 0; if (false) { r = 9 } else { fn value() = 2; r = value() } r * 10 + value() }", 21);
@@ -728,7 +718,7 @@ int main(void){
     test_function_redefinition_execution();
     test_function_after_branch_lower_fails();
     test_sparse_function_id_execution();
-    test_forward_call_hoisting_divergence();
+    test_forward_call_matches_evaluator();
     test_function_shadow_in_else();
     test_triple_function_shadowing();
     test_function_shadow_in_loop();
