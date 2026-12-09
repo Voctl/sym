@@ -307,6 +307,14 @@ static void test_empty_block_and_function(void){
     assert(count_op(fn, IR_RETURN) == 1);
     ir_module_free(module);
 }
+static void test_nested_function_lowering(void){
+    IrModule *module = lower_ok("fn outer() { fn inner(x) { return x + 1 } return inner(41) }");
+    assert(module->function_count == 3);
+    assert(find_function(module, "main") != NULL);
+    assert(find_function(module, "outer") != NULL);
+    assert(find_function(module, "inner") != NULL);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -327,6 +335,7 @@ int main(void){
     test_partial_lowering_failure();
     test_ast_not_modified_by_lowering();
     test_empty_block_and_function();
+    test_nested_function_lowering();
     puts("ir tests passed");
     return 0;
 }
