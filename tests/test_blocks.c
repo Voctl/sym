@@ -322,6 +322,10 @@ static void test_error_at_first_statement(void){
     assert(run(&env, "{ 40 + 2 }", &result) == EVAL_OK && result == 42);
     environment_free(&env);
 }
+static void test_comments_and_whitespace(void){
+    check("{ // set x\n let x = 4; x }", 4);
+    check("   {   6   }   ", 6);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -356,6 +360,7 @@ int main(void){
     test_function_shadowing();
     test_variable_and_function_same_name();
     test_error_at_first_statement();
+    test_comments_and_whitespace();
     puts("block tests passed");
     return 0;
 }
