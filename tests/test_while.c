@@ -117,6 +117,17 @@ static void test_while_zero_iterations(void){
     assert(run(&env, "i", &result) == EVAL_OK && result == 10);
     environment_free(&env);
 }
+static void test_while_iterations(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let i = 0", &result) == EVAL_OK);
+    assert(run(&env, "while (i < 1) { i = i + 1 }", &result) == EVAL_OK && result == 1);
+    assert(run(&env, "i", &result) == EVAL_OK && result == 1);
+    assert(run(&env, "while (i < 5) { i = i + 1 }", &result) == EVAL_OK && result == 5);
+    assert(run(&env, "i", &result) == EVAL_OK && result == 5);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -124,6 +135,7 @@ int main(void){
     test_undefined_assignment();
     test_let_behavior_unchanged();
     test_while_zero_iterations();
+    test_while_iterations();
     puts("while tests passed");
     return 0;
 }
