@@ -177,6 +177,11 @@ static void test_syntax_errors(void){
     for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
         check_status(sources[i], EVAL_INVALID_EXPRESSION);
 }
+static void test_empty_branches(void){
+    check("if (true) {} else { 2 }", 0);
+    check("if (false) { 1 } else {}", 0);
+    check("if (true) {}", 0);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -194,6 +199,7 @@ int main(void){
     test_branch_shadowing();
     test_if_inside_block();
     test_syntax_errors();
+    test_empty_branches();
     puts("if tests passed");
     return 0;
 }
