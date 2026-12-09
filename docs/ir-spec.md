@@ -272,3 +272,43 @@ There is no function-value type in the IR: functions cannot be passed,
 returned, or stored. `CALL` targets are statically resolved ids (or
 builtin names), never computed values.
 
+## 7. Closures, captures, and frame lifetime
+
+A nested function may reference variables owned by enclosing
+functions. The lowerer records each such reference as a **capture
+descriptor** on the nested function:
+
+```c
+{ int local_id;        // variable id used inside the nested function
+  int function_id;     // owning (ancestor) function
+  int variable_id; }   // variable id in the owning function
+```
+
+Rules:
+
+- The owner in a descriptor is the *outermost* function that declares
+  the binding (captures are flattened at lowering time), so a
+  three-level nest captures directly from the grandparent.
+- Capture local ids share the capturing function's variable-id counter
+  with parameters and locals, so they never collide.
+- `lexical_parent_id` records the immediately enclosing function
+  (`-1` only for `main`). It is descriptive metadata: the interpreter
+  does not use it to find captured slots.
+
+Execution model: frames form a dynamic stack. Loading/storing a
+capture local id searches the stack from the current frame upward for
+the nearest frame whose function id equals the descriptor's
+`function_id`, then resolves there recursively (the slot may itself be
+a capture in that frame). The binding is therefore **shared, not
+copied**: assignments through any capturing function are visible to
+all others and to the owner while its frame is active; two closures
+created by one outer invocation share one slot, while separate outer
+invocations get separate slots.
+
+Lifetime limit (a consequence of functions not being values): a
+closure can only be invoked while its defining frame is on the stack.
+A hand-written module that calls a nested function after the defining
+call has returned fails at runtime with `UNDEFINED_VARIABLE` when the
+capture is resolved. The lowerer rejects free variables that have no
+lexical owner at all (`IR_LOWER_INVALID_AST`).
+
