@@ -228,6 +228,12 @@ static void test_status_strings(void){
     assert(strcmp(diff_status_string(DIFF_OUT_OF_MEMORY), "out of memory") == 0);
     assert(diff_status_string((DiffStatus)999) != NULL);
 }
+static void test_multiple_variables(void){
+    check_derivative("x * y + y", "x", 3, 4, 4);
+    check_derivative("x * y + y", "y", 3, 4, 4);
+    check_derivative("x ^ 2 * y ^ 2", "x", 3, 2, 24);
+    check_derivative("x ^ 2 * y ^ 2", "y", 3, 2, 36);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -252,6 +258,7 @@ int main(void){
     test_invalid_built_expressions();
     test_depth_limit();
     test_status_strings();
+    test_multiple_variables();
     puts("differentiation passed");
     return 0;
 }
