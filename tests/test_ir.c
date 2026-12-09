@@ -85,27 +85,27 @@ static void test_constant_lowering(void){
     assert(main_fn->instructions[1].op == IR_CONST);
     assert(main_fn->instructions[1].destination == 1);
     assert(main_fn->instructions[1].constant_value == 10.0);
-    assert(main_fn->instructions[2].op == IR_STORE);
+    assert(main_fn->instructions[2].op == IR_DECLARE);
     char *text = printed(module);
     assert(strstr(text, "%1 = const 10") != NULL);
-    assert(strstr(text, "store x#0, %1") != NULL);
+    assert(strstr(text, "declare x#0, %1") != NULL);
     free(text);
     ir_module_free(module);
 }
 static void test_arithmetic_lowering(void){
-    IrModule *module = lower_ok("let z = x + y * 2");
+    IrModule *module = lower_ok("{ let x = 1; let y = 2; let z = x + y * 2 }");
     const IrFunction *main_fn = find_function(module, "main");
     assert(main_fn != NULL);
-    assert(count_op(main_fn, IR_CONST) == 2);
+    assert(count_op(main_fn, IR_CONST) == 5);
     assert(count_op(main_fn, IR_BINARY) == 2);
-    assert(main_fn->instructions[1].op == IR_LOAD);
-    assert(strcmp(main_fn->instructions[1].name, "x") == 0);
-    assert(main_fn->instructions[4].op == IR_BINARY);
-    assert(main_fn->instructions[4].binary_op == BINARY_MUL);
-    assert(main_fn->instructions[5].op == IR_BINARY);
-    assert(main_fn->instructions[5].binary_op == BINARY_ADD);
+    assert(main_fn->instructions[6].op == IR_LOAD);
+    assert(strcmp(main_fn->instructions[6].name, "x") == 0);
+    assert(main_fn->instructions[9].op == IR_BINARY);
+    assert(main_fn->instructions[9].binary_op == BINARY_MUL);
+    assert(main_fn->instructions[10].op == IR_BINARY);
+    assert(main_fn->instructions[10].binary_op == BINARY_ADD);
     char *text = printed(module);
-    assert(strstr(text, "%4 = * %2, %3") != NULL);
+    assert(strstr(text, "%6 = * %4, %5") != NULL);
     free(text);
     ir_module_free(module);
 }
@@ -115,7 +115,7 @@ static void test_task_example_program(void){
     assert(strstr(text, "function main():") != NULL);
     assert(strstr(text, "%1 = const 10") != NULL);
     assert(strstr(text, "%2 = const 20") != NULL);
-    assert(strstr(text, "store z#") != NULL);
+    assert(strstr(text, "declare z#") != NULL);
     assert(strstr(text, "return %") != NULL);
     free(text);
     ir_module_free(module);
@@ -161,7 +161,8 @@ static void test_load_store_assign(void){
     const IrFunction *main_fn = find_function(module, "main");
     assert(main_fn != NULL);
     assert(count_op(main_fn, IR_LOAD) == 2);
-    assert(count_op(main_fn, IR_STORE) == 2);
+    assert(count_op(main_fn, IR_DECLARE) == 1);
+    assert(count_op(main_fn, IR_STORE) == 1);
     ir_module_free(module);
 }
 static void test_if_lowering(void){
@@ -432,9 +433,9 @@ static void test_shadowing_stores(void){
     char *text = printed(module);
     size_t stores = 0;
     const char *p = text;
-    while ((p = strstr(p, "store x")) != NULL){
+    while ((p = strstr(p, "declare x")) != NULL){
         stores++;
-        p += 7;
+        p += 9;
     }
     assert(stores == 2);
     free(text);
@@ -447,17 +448,12 @@ static void test_while_if_combined(void){
     assert(count_op(main_fn, IR_LABEL) == 6);
     ir_module_free(module);
 }
-static void test_closure_variable_loads_by_name(void){
-    IrModule *module = lower_ok("{ let base = 100; fn addbase(x) { return x + base } addbase(1) }");
-    const IrFunction *fn = find_function(module, "addbase");
-    assert(fn != NULL);
-    bool found = false;
-    for (size_t i = 0; i < fn->instruction_count; i++){
-        if (fn->instructions[i].op == IR_LOAD && strcmp(fn->instructions[i].name, "base") == 0)
-            found = true;
-    }
-    assert(found);
-    ir_module_free(module);
+static void test_closure_capture_rejected_by_lowering(void){
+    Stmt *stmt = parse_stmt("{ let base = 100; fn addbase(x) { return x + base } addbase(1) }");
+    IrModule *module = (IrModule *)1;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_INVALID_AST);
+    assert(module == NULL);
+    stmt_free(stmt);
 }
 static void test_argument_evaluation_order(void){
     IrModule *module = lower_ok("{ let a = 1; let b = 2; pow(a + b, a * b) }");
@@ -695,7 +691,8 @@ static void test_let_final_no_result_update(void){
     const IrFunction *fn = find_function(module, "f");
     assert(fn != NULL);
     assert(count_op(fn, IR_MOV) == 0);
-    assert(count_op(fn, IR_STORE) == 1);
+    assert(count_op(fn, IR_DECLARE) == 1);
+    assert(count_op(fn, IR_STORE) == 0);
     assert(last_return_source(fn) == 0);
     ir_module_free(module);
 }
@@ -864,7 +861,8 @@ static void test_assign_in_loop_writes_result(void){
     IrModule *module = lower_ok("fn f() { let i = 0; while (i < 2) { i = i + 1 } }");
     const IrFunction *fn = find_function(module, "f");
     assert(fn != NULL);
-    assert(count_op(fn, IR_STORE) == 2);
+    assert(count_op(fn, IR_STORE) == 1);
+    assert(count_op(fn, IR_DECLARE) == 1);
     assert(count_op(fn, IR_MOV) >= 1);
     ir_module_free(module);
 }
@@ -887,7 +885,8 @@ static void test_if_else_assign_branches(void){
     IrModule *module = lower_ok("fn f(c) { let x = 0; if (c) { x = 1 } else { x = 2 } }");
     const IrFunction *fn = find_function(module, "f");
     assert(fn != NULL);
-    assert(count_op(fn, IR_STORE) == 3);
+    assert(count_op(fn, IR_STORE) == 2);
+    assert(count_op(fn, IR_DECLARE) == 1);
     assert(count_op(fn, IR_MOV) == 2);
     ir_module_free(module);
 }
@@ -919,7 +918,7 @@ static void test_main_single_let_result(void){
     IrModule *module = lower_ok("let x = 42");
     const IrFunction *main_fn = find_function(module, "main");
     assert(count_op(main_fn, IR_MOV) == 0);
-    assert(count_op(main_fn, IR_STORE) == 1);
+    assert(count_op(main_fn, IR_DECLARE) == 1);
     assert(last_return_source(main_fn) == 0);
     ir_module_free(module);
 }
@@ -1021,7 +1020,7 @@ int main(void){
     test_null_symbol_name();
     test_shadowing_stores();
     test_while_if_combined();
-    test_closure_variable_loads_by_name();
+    test_closure_capture_rejected_by_lowering();
     test_argument_evaluation_order();
     test_constant_values();
     test_repeated_lower_and_free();

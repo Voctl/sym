@@ -39,6 +39,16 @@ static IrValidateStatus validate_function_metadata(const IrModule *module, const
                 return IR_VALID_INVALID_FUNCTION;
         }
     }
+    if (function->parameter_count && !function->parameter_ids)
+        return IR_VALID_INVALID_FUNCTION;
+    for (size_t i = 0; i < function->parameter_count; i++){
+        if (function->parameter_ids[i] < 0)
+            return IR_VALID_INVALID_FUNCTION;
+        for (size_t j = 0; j < i; j++){
+            if (function->parameter_ids[j] == function->parameter_ids[i])
+                return IR_VALID_INVALID_FUNCTION;
+        }
+    }
     for (size_t i = 0; i < module->function_count; i++){
         if (&module->functions[i] == function)
             continue;
@@ -73,11 +83,12 @@ static IrValidateStatus validate_instructions(const IrFunction *function){
                 return IR_VALID_INVALID_INSTRUCTION;
             break;
         case IR_LOAD:
-            if (instruction->destination < 0 || !instruction->name || !instruction->name[0])
+            if (instruction->destination < 0 || instruction->variable_id < 0 || !instruction->name || !instruction->name[0])
                 return IR_VALID_INVALID_INSTRUCTION;
             break;
         case IR_STORE:
-            if (instruction->source1 < 0 || !instruction->name || !instruction->name[0])
+        case IR_DECLARE:
+            if (instruction->source1 < 0 || instruction->variable_id < 0 || !instruction->name || !instruction->name[0])
                 return IR_VALID_INVALID_INSTRUCTION;
             break;
         case IR_UNARY:
@@ -475,6 +486,119 @@ static IrValidateStatus validate_temporary_uses(const IrFunction *function){
     free(labels);
     return status;
 }
+static IrValidateStatus validate_variable_bindings(const IrFunction *function){
+    size_t count = function->instruction_count;
+    size_t label_count = 0;
+    IrValidateStatus status = IR_VALID_OK;
+    LabelEntry *labels = build_label_map(function, &label_count, &status);
+    if (status != IR_VALID_OK)
+        return status;
+    unsigned char *reachable = NULL;
+    int *ids = NULL;
+    size_t id_count = 0;
+    size_t id_capacity = 0;
+    unsigned long long *in_bits = NULL;
+    unsigned long long *scratch = NULL;
+    status = compute_reachable(function, labels, label_count, &reachable);
+    for (size_t i = 0; i < function->parameter_count && status == IR_VALID_OK; i++)
+        status = push_temp(&ids, &id_count, &id_capacity, function->parameter_ids[i]);
+    for (size_t i = 0; i < count && status == IR_VALID_OK; i++){
+        const IrInstruction *instruction = &function->instructions[i];
+        if (instruction->op != IR_LOAD && instruction->op != IR_STORE && instruction->op != IR_DECLARE)
+            continue;
+        if (instruction->op == IR_DECLARE){
+            for (size_t p = 0; p < function->parameter_count; p++){
+                if (function->parameter_ids[p] == instruction->variable_id)
+                    status = IR_VALID_INVALID_INSTRUCTION;
+            }
+            for (size_t j = 0; j < i && status == IR_VALID_OK; j++){
+                const IrInstruction *previous = &function->instructions[j];
+                if (previous->op == IR_DECLARE && previous->variable_id == instruction->variable_id)
+                    status = IR_VALID_INVALID_INSTRUCTION;
+            }
+        }
+        if (status == IR_VALID_OK)
+            status = push_temp(&ids, &id_count, &id_capacity, instruction->variable_id);
+    }
+    if (status == IR_VALID_OK && id_count > 1)
+        qsort(ids, id_count, sizeof(*ids), compare_ints);
+    size_t unique = 0;
+    for (size_t i = 0; i < id_count; i++){
+        if (i == 0 || ids[i] != ids[i - 1])
+            ids[unique++] = ids[i];
+    }
+    id_count = unique;
+    size_t words = id_count ? (id_count + 63) / 64 : 0;
+    if (status == IR_VALID_OK && id_count){
+        if (count && words > SIZE_MAX / (count * sizeof(*in_bits)))
+            status = IR_VALID_OUT_OF_MEMORY;
+        else {
+            in_bits = malloc(count * words * sizeof(*in_bits));
+            scratch = malloc(words * sizeof(*scratch));
+            if (!in_bits || !scratch)
+                status = IR_VALID_OUT_OF_MEMORY;
+        }
+    }
+    if (status == IR_VALID_OK && id_count){
+        memset(in_bits, 0xFF, count * words * sizeof(*in_bits));
+        memset(in_bits, 0, words * sizeof(*in_bits));
+        for (size_t p = 0; p < function->parameter_count; p++){
+            int column = temp_column(ids, id_count, function->parameter_ids[p]);
+            if (column >= 0)
+                in_bits[column / 64] |= 1ULL << (column % 64);
+        }
+        int changed = 1;
+        while (changed){
+            changed = 0;
+            for (size_t i = 1; i < count; i++){
+                if (!reachable[i])
+                    continue;
+                memset(scratch, 0xFF, words * sizeof(*scratch));
+                int first = 1;
+                for (size_t p = 0; p < count; p++){
+                    if (!reachable[p] || !has_successor(function, labels, label_count, p, i))
+                        continue;
+                    const IrInstruction *pred = &function->instructions[p];
+                    int def_column = -1;
+                    if (pred->op == IR_DECLARE)
+                        def_column = temp_column(ids, id_count, pred->variable_id);
+                    for (size_t w = 0; w < words; w++){
+                        unsigned long long pred_out = in_bits[p * words + w];
+                        if (def_column >= 0 && w == (size_t)def_column / 64)
+                            pred_out |= 1ULL << (def_column % 64);
+                        if (first)
+                            scratch[w] = pred_out;
+                        else
+                            scratch[w] &= pred_out;
+                    }
+                    first = 0;
+                }
+                if (first)
+                    memset(scratch, 0, words * sizeof(*scratch));
+                if (memcmp(scratch, &in_bits[i * words], words * sizeof(*scratch)) != 0){
+                    memcpy(&in_bits[i * words], scratch, words * sizeof(*scratch));
+                    changed = 1;
+                }
+            }
+        }
+        for (size_t i = 0; i < count && status == IR_VALID_OK; i++){
+            const IrInstruction *instruction = &function->instructions[i];
+            if (!reachable[i])
+                continue;
+            if (instruction->op == IR_LOAD || instruction->op == IR_STORE){
+                int column = temp_column(ids, id_count, instruction->variable_id);
+                if (column < 0 || !use_is_defined(&in_bits[i * words], column))
+                    status = IR_VALID_UNDEFINED_VARIABLE;
+            }
+        }
+    }
+    free(scratch);
+    free(in_bits);
+    free(ids);
+    free(reachable);
+    free(labels);
+    return status;
+}
 IrValidateStatus ir_validate(const IrModule *module){
     if (!module)
         return IR_VALID_INVALID_MODULE;
@@ -496,6 +620,9 @@ IrValidateStatus ir_validate(const IrModule *module){
         status = validate_temporary_uses(&module->functions[i]);
         if (status != IR_VALID_OK)
             return status;
+        status = validate_variable_bindings(&module->functions[i]);
+        if (status != IR_VALID_OK)
+            return status;
     }
     return IR_VALID_OK;
 }
@@ -512,6 +639,7 @@ const char *ir_validate_status_string(IrValidateStatus status){
     case IR_VALID_INVALID_RESULT_SLOT: return "invalid result slot";
     case IR_VALID_INVALID_RETURN: return "invalid return";
     case IR_VALID_OUT_OF_MEMORY: return "out of memory";
+    case IR_VALID_UNDEFINED_VARIABLE: return "undefined variable";
     }
     return "invalid module";
 }

@@ -57,6 +57,13 @@ static void check_status(const char *source, IrInterpreterStatus expected){
     assert(ir_interpret(module, &result) == expected);
     ir_module_free(module);
 }
+static void check_lower_invalid(const char *source){
+    Stmt *stmt = parse_stmt(source);
+    IrModule *module = (IrModule *)1;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_INVALID_AST);
+    assert(module == NULL);
+    stmt_free(stmt);
+}
 static void test_constants_and_arithmetic(void){
     check_both("{ let x = 10; let y = 20; x + y * 2 }", 50);
     check_both("42", 42);
@@ -87,7 +94,7 @@ static void test_while_execution(void){
 static void test_short_circuit_execution(void){
     check_ir("{ false && (1 / 0) }", 0);
     check_ir("{ true || (1 / 0) }", 1);
-    check_ir("{ false && missing_variable }", 0);
+    check_ir("{ let x = 0; false && x }", 0);
     check_both("{ let x = 0; x != 0 && 10 / x > 1 }", 0);
 }
 static void test_function_execution(void){
@@ -108,7 +115,7 @@ static void test_builtin_execution(void){
 }
 static void test_runtime_errors(void){
     check_status("1 / 0", IR_INTERPRETER_RUNTIME_ERROR);
-    check_status("missing_variable", IR_INTERPRETER_UNDEFINED_VARIABLE);
+    check_lower_invalid("missing_variable");
     check_status("missing_function(1)", IR_INTERPRETER_UNDEFINED_FUNCTION);
     check_status("{ fn f(x) { return x } f(1, 2) }", IR_INTERPRETER_INVALID_ARGUMENT_COUNT);
     check_status("sin(1, 2)", IR_INTERPRETER_INVALID_ARGUMENT_COUNT);
@@ -211,10 +218,10 @@ static void test_shadowing_limitation(void){
 static void test_closure_limitation(void){
     const char *source = "{ let base = 100; fn addbase(x) { return x + base } addbase(1) }";
     assert(eval_ok(source) == 101);
-    check_status(source, IR_INTERPRETER_UNDEFINED_VARIABLE);
+    check_lower_invalid(source);
 }
 static void test_store_creates_variable(void){
-    assert(interpret_ok("y = 10") == 10);
+    check_lower_invalid("y = 10");
 }
 static void test_repeated_interpretation_deterministic(void){
     Stmt *stmt = parse_stmt("{ let i = 0; let s = 0; while (i < 4) { s = s + i; i = i + 1 } s }");
@@ -262,7 +269,7 @@ static void test_manual_loop_execution(void){
     IrModule *module = manual_module(17);
     IrInstruction *ins = module->functions[0].instructions;
     ins[1].op = IR_CONST; ins[1].destination = 1; ins[1].constant_value = 0.0;
-    ins[2].op = IR_STORE; ins[2].name = malloc(2); assert(ins[2].name != NULL); memcpy(ins[2].name, "i", 2); ins[2].source1 = 1;
+    ins[2].op = IR_DECLARE; ins[2].name = malloc(2); assert(ins[2].name != NULL); memcpy(ins[2].name, "i", 2); ins[2].source1 = 1; ins[2].variable_id = 0;
     ins[3].op = IR_LABEL; ins[3].label = 0;
     ins[4].op = IR_LOAD; ins[4].destination = 2; ins[4].name = malloc(2); assert(ins[4].name != NULL); memcpy(ins[4].name, "i", 2);
     ins[5].op = IR_CONST; ins[5].destination = 3; ins[5].constant_value = 1.0;
@@ -384,7 +391,7 @@ static void test_null_result_pointer(void){
     ir_module_free(module);
 }
 static void test_undefined_variable_in_function(void){
-    check_status("{ fn f() { return missing } f() }", IR_INTERPRETER_UNDEFINED_VARIABLE);
+    check_lower_invalid("{ fn f() { return missing } f() }");
 }
 int main(void){
     test_constants_and_arithmetic();

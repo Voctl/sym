@@ -97,6 +97,7 @@ static IrInterpreterStatus collect_temps(const IrFunction *function, int **ids_o
         switch (instruction->op){
         case IR_MOV:
         case IR_STORE:
+        case IR_DECLARE:
         case IR_UNARY:
         case IR_BRANCH:
         case IR_RETURN:
@@ -382,6 +383,7 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
             break;
         }
         case IR_STORE:
+        case IR_DECLARE:
             status = variable_set(&frame, instruction->name, temp_get(&frame, instruction->source1));
             pc++;
             break;
