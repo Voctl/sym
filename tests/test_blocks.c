@@ -311,6 +311,9 @@ static void test_function_shadowing(void){
     assert(run(&env, "f()", &result) == EVAL_OK && result == 1);
     environment_free(&env);
 }
+static void test_variable_and_function_same_name(void){
+    check("{ let f = 10; fn f() = 20; f + f() }", 30);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -343,6 +346,7 @@ int main(void){
     test_blocks_are_statements();
     test_multiline_examples();
     test_function_shadowing();
+    test_variable_and_function_same_name();
     puts("block tests passed");
     return 0;
 }
