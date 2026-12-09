@@ -298,6 +298,10 @@ static void test_blocks_are_statements(void){
     check_status("let x = { 1 }", EVAL_INVALID_EXPRESSION);
     check_status("1 + { 1 }", EVAL_INVALID_EXPRESSION);
 }
+static void test_multiline_examples(void){
+    check("{\n    let x = 10\n    let y = 20\n    x + y\n}", 30);
+    check("{\nlet x = 20\n{\nlet y = 5\nx + y\n}\n}", 25);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -328,6 +332,7 @@ int main(void){
     test_symbolic_features_unaffected();
     test_unknown_function_in_block();
     test_blocks_are_statements();
+    test_multiline_examples();
     puts("block tests passed");
     return 0;
 }
