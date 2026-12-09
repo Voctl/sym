@@ -502,6 +502,9 @@ static void test_parameter_ids_independent_per_function(void){
 static void test_nested_function_execution(void){
     check_both("{ fn outer(a) { let b = a; fn inner(c) { return c } return inner(b) } outer(42) }", 42);
 }
+static void test_loop_local_assignment_execution(void){
+    check_both("{ let i = 0; while (i < 1) { let t = 5; t = t + 1; i = t } i }", 6);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -568,6 +571,7 @@ int main(void){
     test_manual_shadow_slots();
     test_parameter_ids_independent_per_function();
     test_nested_function_execution();
+    test_loop_local_assignment_execution();
     puts("ir interpreter tests passed");
     return 0;
 }
