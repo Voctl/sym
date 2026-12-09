@@ -372,6 +372,21 @@ static void test_temps_restart_per_function(void){
     assert(g->instructions[0].destination == 0);
     ir_module_free(module);
 }
+static void test_label_ids_sequential(void){
+    IrModule *module = lower_ok("if (true) { 1 } else { 2 }");
+    const IrFunction *main_fn = find_function(module, "main");
+    int labels[8];
+    size_t count = 0;
+    for (size_t i = 0; i < main_fn->instruction_count; i++){
+        if (main_fn->instructions[i].op == IR_LABEL){
+            assert(count < 8);
+            labels[count++] = main_fn->instructions[i].label;
+        }
+    }
+    assert(count == 3);
+    assert(labels[0] == 0 && labels[1] == 1 && labels[2] == 2);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -398,6 +413,7 @@ int main(void){
     test_status_strings();
     test_manual_ir_construction();
     test_temps_restart_per_function();
+    test_label_ids_sequential();
     puts("ir tests passed");
     return 0;
 }
