@@ -676,6 +676,20 @@ static void test_main_final_while_zero(void){
     assert(main_fn->instructions[cond_label - 1].destination == 0);
     ir_module_free(module);
 }
+static void test_assignment_final_result(void){
+    IrModule *module = lower_ok("fn f() { let x = 1; x = 42 }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    int last_mov = -1;
+    for (size_t i = 0; i < fn->instruction_count; i++){
+        if (fn->instructions[i].op == IR_MOV)
+            last_mov = (int)i;
+    }
+    assert(last_mov > 0);
+    assert(fn->instructions[last_mov].destination == 0);
+    assert(last_return_source(fn) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -729,6 +743,7 @@ int main(void){
     test_nested_block_result_propagation();
     test_main_final_if_without_else();
     test_main_final_while_zero();
+    test_assignment_final_result();
     puts("ir tests passed");
     return 0;
 }
