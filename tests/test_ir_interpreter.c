@@ -188,6 +188,11 @@ static void test_sparse_temporary_execution(void){
 static void test_independent_call_frames(void){
     check_both("{ fn fact(n) { if (n <= 1) { return 1 } return n * fact(n - 1) } fact(3) + fact(3) + fact(2) }", 14);
 }
+static void test_result_slot_if_regressions(void){
+    check_both("{ fn f() { if (false) { 42 } } f() }", 0);
+    check_both("{ fn f() { 7; if (false) { 9 } } f() }", 0);
+    check_both("{ fn f() { if (true) { 42 } } f() }", 42);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -205,6 +210,7 @@ int main(void){
     test_manual_invalid_ir();
     test_sparse_temporary_execution();
     test_independent_call_frames();
+    test_result_slot_if_regressions();
     puts("ir interpreter tests passed");
     return 0;
 }
