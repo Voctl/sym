@@ -150,3 +150,30 @@ Expr *parser_parse_expression(Parser *parser){
     }
     return left;
 }
+
+
+Stmt *parser_parse_statement(Parser *parser){
+    if (match(parser, TOKEN_LET)){
+        Token name = parser->current;
+        if (!match(parser, TOKEN_IDENT))
+            return NULL;
+        if (!match(parser, TOKEN_ASSIGN))
+            return NULL;
+        Expr *initializer = parser_parse_expression(parser);
+        if (!initializer)
+            return NULL;
+        Stmt *stmt = stmt_let(name.start, name.length, initializer);
+        if (!stmt)
+            expr_free(initializer);
+        match(parser, TOKEN_SEMICOLON);
+        return stmt;
+    }
+    Expr *expr = parser_parse_expression(parser);
+    if (!expr)
+        return NULL;
+    Stmt *stmt = stmt_expression(expr);
+    if (!stmt)
+        expr_free(expr);
+    match(parser, TOKEN_SEMICOLON);
+    return stmt;
+}

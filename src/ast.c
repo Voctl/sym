@@ -91,3 +91,39 @@ void expr_free(Expr *expr){
     }
     free(expr);
 }
+Stmt *stmt_expression(Expr *expression){
+    Stmt *stmt = malloc(sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->kind = STMT_EXPRESSION;
+    stmt->as.expression = expression;
+    return stmt;
+}
+
+Stmt *stmt_let(const char *name, size_t length, Expr *initializer){
+    Stmt *stmt = malloc(sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->as.let.name = copy_string(name, length);
+    if (!stmt->as.let.name){
+        free(stmt);
+        return NULL;
+    }
+    stmt->kind = STMT_LET;
+    stmt->as.let.initializer = initializer;
+    return stmt;
+}
+void stmt_free(Stmt *stmt){
+    if (!stmt)
+        return;
+    switch (stmt->kind){
+    case STMT_EXPRESSION:
+        expr_free(stmt->as.expression);
+        break;
+    case STMT_LET:
+        free(stmt->as.let.name);
+        expr_free(stmt->as.let.initializer);
+        break;
+    }
+    free(stmt);
+}

@@ -19,5 +19,6 @@ typedef struct {
 
 void parser_init(Parser *parser, Lexer *lexer);
 Expr *parser_parse_expression(Parser *parser);
+Stmt *parser_parse_statement(Parser *parser);
 
 #endif
