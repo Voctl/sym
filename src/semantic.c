@@ -23,35 +23,69 @@ static SemanticStatus declare_name(Environment *scope, const char *name){
         return SEMANTIC_OUT_OF_MEMORY;
     return SEMANTIC_OK;
 }
-static SemanticStatus analyze_expr(const Expr *expr, const Environment *scope);
-static SemanticStatus analyze_stmt(const Stmt *stmt, Environment *scope, int in_function);
-static SemanticStatus analyze_expr(const Expr *expr, const Environment *scope){
-    if (!expr)
+static void diag_set_expr(SemanticDiagnostic *diag, SemanticStatus status, const Expr *expr, const char *function_name){
+    if (!diag || diag->status != SEMANTIC_OK)
+        return;
+    diag->status = status;
+    diag->statement = NULL;
+    diag->expression = expr;
+    diag->function_name = function_name;
+    diag->line = expr ? expr->line : 0;
+    diag->column = expr ? expr->column : 0;
+}
+static void diag_set_stmt(SemanticDiagnostic *diag, SemanticStatus status, const Stmt *stmt, const char *function_name){
+    if (!diag || diag->status != SEMANTIC_OK)
+        return;
+    diag->status = status;
+    diag->statement = stmt;
+    diag->expression = NULL;
+    diag->function_name = function_name;
+    diag->line = stmt ? stmt->line : 0;
+    diag->column = stmt ? stmt->column : 0;
+}
+static SemanticStatus analyze_expr(const Expr *expr, const Environment *scope, SemanticDiagnostic *diag, const char *function_name);
+static SemanticStatus analyze_stmt(const Stmt *stmt, Environment *scope, int in_function, SemanticDiagnostic *diag, const char *function_name);
+static SemanticStatus analyze_expr(const Expr *expr, const Environment *scope, SemanticDiagnostic *diag, const char *function_name){
+    if (!expr){
+        diag_set_expr(diag, SEMANTIC_INVALID_EXPRESSION, expr, function_name);
         return SEMANTIC_INVALID_EXPRESSION;
+    }
     switch (expr->kind){
     case EXPR_NUMBER:
         return SEMANTIC_OK;
     case EXPR_SYMBOL:
-        if (!expr->as.symbol.name || !expr->as.symbol.name[0])
+        if (!expr->as.symbol.name || !expr->as.symbol.name[0]){
+            diag_set_expr(diag, SEMANTIC_INVALID_EXPRESSION, expr, function_name);
             return SEMANTIC_INVALID_EXPRESSION;
-        return scope_has_variable(scope, expr->as.symbol.name) ? SEMANTIC_OK : SEMANTIC_UNDEFINED_VARIABLE;
+        }
+        if (!scope_has_variable(scope, expr->as.symbol.name)){
+            diag_set_expr(diag, SEMANTIC_UNDEFINED_VARIABLE, expr, function_name);
+            return SEMANTIC_UNDEFINED_VARIABLE;
+        }
+        return SEMANTIC_OK;
     case EXPR_UNARY:
-        return analyze_expr(expr->as.unary.operand, scope);
+        return analyze_expr(expr->as.unary.operand, scope, diag, function_name);
     case EXPR_BINARY: {
-        SemanticStatus status = analyze_expr(expr->as.binary.left, scope);
+        SemanticStatus status = analyze_expr(expr->as.binary.left, scope, diag, function_name);
         if (status != SEMANTIC_OK)
             return status;
-        return analyze_expr(expr->as.binary.right, scope);
+        return analyze_expr(expr->as.binary.right, scope, diag, function_name);
     }
     case EXPR_CALL: {
-        if (!expr->as.call.name || !expr->as.call.name[0])
+        if (!expr->as.call.name || !expr->as.call.name[0]){
+            diag_set_expr(diag, SEMANTIC_INVALID_EXPRESSION, expr, function_name);
             return SEMANTIC_INVALID_EXPRESSION;
-        if (expr->as.call.argument_count && !expr->as.call.arguments)
+        }
+        if (expr->as.call.argument_count && !expr->as.call.arguments){
+            diag_set_expr(diag, SEMANTIC_INVALID_EXPRESSION, expr, function_name);
             return SEMANTIC_INVALID_EXPRESSION;
-        if (!scope_has_function(scope, expr->as.call.name))
+        }
+        if (!scope_has_function(scope, expr->as.call.name)){
+            diag_set_expr(diag, SEMANTIC_UNDEFINED_FUNCTION, expr, function_name);
             return SEMANTIC_UNDEFINED_FUNCTION;
+        }
         for (size_t i = 0; i < expr->as.call.argument_count; i++){
-            SemanticStatus status = analyze_expr(expr->as.call.arguments[i], scope);
+            SemanticStatus status = analyze_expr(expr->as.call.arguments[i], scope, diag, function_name);
             if (status != SEMANTIC_OK)
                 return status;
         }
@@ -75,7 +109,7 @@ static SemanticStatus analyze_function_params(const Stmt *stmt){
     }
     return SEMANTIC_OK;
 }
-static SemanticStatus analyze_block(const Stmt *stmt, Environment *scope, int in_function){
+static SemanticStatus analyze_block(const Stmt *stmt, Environment *scope, int in_function, SemanticDiagnostic *diag, const char *function_name){
     if (stmt->as.block.statement_count && !stmt->as.block.statements)
         return SEMANTIC_INVALID_EXPRESSION;
     Environment local;
@@ -88,30 +122,38 @@ static SemanticStatus analyze_block(const Stmt *stmt, Environment *scope, int in
             status = declare_name(&local, child->as.function.name);
     }
     for (size_t i = 0; i < stmt->as.block.statement_count && status == SEMANTIC_OK; i++)
-        status = analyze_stmt(stmt->as.block.statements[i], &local, in_function);
+        status = analyze_stmt(stmt->as.block.statements[i], &local, in_function, diag, function_name);
     environment_free(&local);
     return status;
 }
-static SemanticStatus analyze_stmt(const Stmt *stmt, Environment *scope, int in_function){
-    if (!stmt)
+static SemanticStatus analyze_stmt(const Stmt *stmt, Environment *scope, int in_function, SemanticDiagnostic *diag, const char *function_name){
+    if (!stmt){
+        diag_set_stmt(diag, SEMANTIC_INVALID_EXPRESSION, stmt, function_name);
         return SEMANTIC_INVALID_EXPRESSION;
+    }
     switch (stmt->kind){
     case STMT_EXPRESSION:
-        return analyze_expr(stmt->as.expression, scope);
+        return analyze_expr(stmt->as.expression, scope, diag, function_name);
     case STMT_LET: {
-        if (!stmt->as.let.name || !stmt->as.let.name[0])
+        if (!stmt->as.let.name || !stmt->as.let.name[0]){
+            diag_set_stmt(diag, SEMANTIC_INVALID_EXPRESSION, stmt, function_name);
             return SEMANTIC_INVALID_EXPRESSION;
-        SemanticStatus status = analyze_expr(stmt->as.let.initializer, scope);
+        }
+        SemanticStatus status = analyze_expr(stmt->as.let.initializer, scope, diag, function_name);
         if (status != SEMANTIC_OK)
             return status;
         return declare_name(scope, stmt->as.let.name);
     }
     case STMT_FUNCTION: {
-        if (!stmt->as.function.name || !stmt->as.function.name[0])
+        if (!stmt->as.function.name || !stmt->as.function.name[0]){
+            diag_set_stmt(diag, SEMANTIC_INVALID_EXPRESSION, stmt, function_name);
             return SEMANTIC_INVALID_EXPRESSION;
+        }
         SemanticStatus status = analyze_function_params(stmt);
-        if (status != SEMANTIC_OK)
+        if (status != SEMANTIC_OK){
+            diag_set_stmt(diag, status, stmt, function_name);
             return status;
+        }
         /* Declared before the body is analyzed so recursion resolves. */
         status = declare_name(scope, stmt->as.function.name);
         if (status != SEMANTIC_OK)
@@ -121,55 +163,73 @@ static SemanticStatus analyze_stmt(const Stmt *stmt, Environment *scope, int in_
         for (size_t i = 0; i < stmt->as.function.parameter_count && status == SEMANTIC_OK; i++)
             status = declare_name(&local, stmt->as.function.parameters[i]);
         if (status == SEMANTIC_OK)
-            status = analyze_stmt(stmt->as.function.body, &local, 1);
+            status = analyze_stmt(stmt->as.function.body, &local, 1, diag, stmt->as.function.name);
         environment_free(&local);
         return status;
     }
     case STMT_BLOCK:
-        return analyze_block(stmt, scope, in_function);
+        return analyze_block(stmt, scope, in_function, diag, function_name);
     case STMT_IF: {
-        SemanticStatus status = analyze_expr(stmt->as.if_statement.condition, scope);
+        SemanticStatus status = analyze_expr(stmt->as.if_statement.condition, scope, diag, function_name);
         if (status != SEMANTIC_OK)
             return status;
-        status = analyze_stmt(stmt->as.if_statement.then_branch, scope, in_function);
+        status = analyze_stmt(stmt->as.if_statement.then_branch, scope, in_function, diag, function_name);
         if (status != SEMANTIC_OK)
             return status;
         if (stmt->as.if_statement.else_branch)
-            return analyze_stmt(stmt->as.if_statement.else_branch, scope, in_function);
+            return analyze_stmt(stmt->as.if_statement.else_branch, scope, in_function, diag, function_name);
         return SEMANTIC_OK;
     }
     case STMT_ASSIGN: {
-        if (!stmt->as.assign.name || !stmt->as.assign.name[0])
+        if (!stmt->as.assign.name || !stmt->as.assign.name[0]){
+            diag_set_stmt(diag, SEMANTIC_INVALID_EXPRESSION, stmt, function_name);
             return SEMANTIC_INVALID_EXPRESSION;
-        SemanticStatus status = analyze_expr(stmt->as.assign.value, scope);
+        }
+        SemanticStatus status = analyze_expr(stmt->as.assign.value, scope, diag, function_name);
         if (status != SEMANTIC_OK)
             return status;
-        return scope_has_variable(scope, stmt->as.assign.name) ? SEMANTIC_OK : SEMANTIC_INVALID_ASSIGNMENT;
+        if (!scope_has_variable(scope, stmt->as.assign.name)){
+            diag_set_stmt(diag, SEMANTIC_INVALID_ASSIGNMENT, stmt, function_name);
+            return SEMANTIC_INVALID_ASSIGNMENT;
+        }
+        return SEMANTIC_OK;
     }
     case STMT_WHILE: {
-        SemanticStatus status = analyze_expr(stmt->as.while_statement.condition, scope);
+        SemanticStatus status = analyze_expr(stmt->as.while_statement.condition, scope, diag, function_name);
         if (status != SEMANTIC_OK)
             return status;
-        return analyze_stmt(stmt->as.while_statement.body, scope, in_function);
+        return analyze_stmt(stmt->as.while_statement.body, scope, in_function, diag, function_name);
     }
     case STMT_RETURN: {
-        if (!in_function)
+        if (!in_function){
+            diag_set_stmt(diag, SEMANTIC_INVALID_RETURN, stmt, function_name);
             return SEMANTIC_INVALID_RETURN;
+        }
         if (stmt->as.return_statement.value)
-            return analyze_expr(stmt->as.return_statement.value, scope);
+            return analyze_expr(stmt->as.return_statement.value, scope, diag, function_name);
         return SEMANTIC_OK;
     }
     }
     return SEMANTIC_INVALID_EXPRESSION;
 }
-SemanticStatus semantic_analyze_in(const Stmt *statement, const Environment *environment){
-    if (!statement)
+SemanticStatus semantic_analyze_in_diag(const Stmt *statement, const Environment *environment, SemanticDiagnostic *diagnostic){
+    if (diagnostic)
+        memset(diagnostic, 0, sizeof(*diagnostic));
+    if (!statement){
+        if (diagnostic)
+            diagnostic->status = SEMANTIC_INVALID_EXPRESSION;
         return SEMANTIC_INVALID_EXPRESSION;
+    }
     Environment root;
     environment_init_scope(&root, environment);
-    SemanticStatus status = analyze_stmt(statement, &root, 0);
+    SemanticStatus status = analyze_stmt(statement, &root, 0, diagnostic, NULL);
     environment_free(&root);
+    if (diagnostic && diagnostic->status == SEMANTIC_OK)
+        diagnostic->status = status;
     return status;
+}
+SemanticStatus semantic_analyze_in(const Stmt *statement, const Environment *environment){
+    return semantic_analyze_in_diag(statement, environment, NULL);
 }
 SemanticStatus semantic_analyze(const Stmt *statement){
     return semantic_analyze_in(statement, NULL);
