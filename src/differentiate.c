@@ -114,17 +114,24 @@ static Expr *make_binary(BinaryOp op, Expr *left, Expr *right, DiffStatus *statu
     }
     return result;
 }
-static int constant_value(const Expr *expr, double *value){
+static int depends_on(const Expr *expr, const char *variable){
     if (!expr)
         return 0;
-    if (expr->kind == EXPR_NUMBER)
-        return number_value(expr, value);
-    if (expr->kind == EXPR_UNARY){
-        double operand;
-        if (!constant_value(expr->as.unary.operand, &operand))
-            return 0;
-        *value = expr->as.unary.op == UNARY_NEGATIVE ? -operand : operand;
-        return expr->as.unary.op == UNARY_POSITIVE || expr->as.unary.op == UNARY_NEGATIVE;
+    switch (expr->kind){
+    case EXPR_NUMBER:
+        return 0;
+    case EXPR_SYMBOL:
+        return strcmp(expr->as.symbol.name, variable) == 0;
+    case EXPR_UNARY:
+        return depends_on(expr->as.unary.operand, variable);
+    case EXPR_BINARY:
+        return depends_on(expr->as.binary.left, variable) || depends_on(expr->as.binary.right, variable);
+    case EXPR_CALL:
+        for (size_t i = 0; i < expr->as.call.argument_count; i++){
+            if (depends_on(expr->as.call.arguments[i], variable))
+                return 1;
+        }
+        return 0;
     }
     return 0;
 }
@@ -178,18 +185,17 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
             return NULL;
         }
         if (op == BINARY_POW){
-            double exponent;
-            if (!constant_value(expr->as.binary.right, &exponent)){
+            if (depends_on(expr->as.binary.right, variable)){
                 *status = DIFF_UNSUPPORTED_EXPRESSION;
                 return NULL;
             }
             Expr *base_diff = diff_node(expr->as.binary.left, variable, depth + 1, status);
             if (!base_diff)
                 return NULL;
-            Expr *reduced = make_number(exponent - 1.0);
+            Expr *one = make_number(1.0);
+            Expr *reduced = make_binary(BINARY_SUB, clone_expr(expr->as.binary.right, status), one, status);
             if (!reduced){
                 expr_free(base_diff);
-                *status = DIFF_OUT_OF_MEMORY;
                 return NULL;
             }
             Expr *power = make_binary(BINARY_POW, clone_expr(expr->as.binary.left, status), reduced, status);
@@ -197,11 +203,10 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
                 expr_free(base_diff);
                 return NULL;
             }
-            Expr *coefficient = make_number(exponent);
+            Expr *coefficient = clone_expr(expr->as.binary.right, status);
             if (!coefficient){
                 expr_free(power);
                 expr_free(base_diff);
-                *status = DIFF_OUT_OF_MEMORY;
                 return NULL;
             }
             Expr *term = make_binary(BINARY_MUL, coefficient, power, status);
