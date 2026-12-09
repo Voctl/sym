@@ -261,6 +261,16 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         *result = block_result;
         return EVAL_OK;
     }
+    case STMT_ASSIGN: {
+        double value;
+        EvalStatus status = eval_node(stmt->as.assign.value, env, &value, 0);
+        if (status != EVAL_OK)
+            return status;
+        if (!environment_assign(env, stmt->as.assign.name, value))
+            return EVAL_UNDEFINED_SYMBOL;
+        *result = value;
+        return EVAL_OK;
+    }
     case STMT_IF: {
         double condition = 0.0;
         EvalStatus status = eval_node(stmt->as.if_statement.condition, env, &condition, 0);
