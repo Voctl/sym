@@ -980,6 +980,15 @@ static void test_comparison_expression_result(void){
     assert(count_op(fn, IR_UNARY) == 1);
     ir_module_free(module);
 }
+static void test_nested_control_flow_structure(void){
+    IrModule *module = lower_ok("fn f(n) { let i = 0; while (i < n) { if (i == 3) { return i } i = i + 1 } return 0 }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_BRANCH) == 2);
+    assert(count_op(fn, IR_LABEL) == 6);
+    assert(last_return_source(fn) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1063,6 +1072,7 @@ int main(void){
     test_null_while_body();
     test_null_then_branch();
     test_comparison_expression_result();
+    test_nested_control_flow_structure();
     puts("ir tests passed");
     return 0;
 }
