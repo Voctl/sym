@@ -1171,6 +1171,21 @@ static void test_function_id_allocation_order(void){
     assert(strcmp(module->functions[3].name, "inner") == 0 && module->functions[3].id == 3);
     ir_module_free(module);
 }
+static void test_redefinition_predeclared_ids(void){
+    IrModule *module = lower_ok("{ fn f() = 1; let a = f(); fn f() = 2; f() }");
+    const IrFunction *main_fn = find_function(module, "main");
+    int ids[4];
+    size_t count = 0;
+    for (size_t i = 0; i < main_fn->instruction_count; i++){
+        if (main_fn->instructions[i].op == IR_CALL){
+            assert(count < 4);
+            ids[count++] = main_fn->instructions[i].function_id;
+        }
+    }
+    assert(count == 2);
+    assert(ids[0] == 2 && ids[1] == 2);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1271,6 +1286,7 @@ int main(void){
     test_mutual_call_ids();
     test_builtin_call_id_minus_one();
     test_function_id_allocation_order();
+    test_redefinition_predeclared_ids();
     puts("ir tests passed");
     return 0;
 }
