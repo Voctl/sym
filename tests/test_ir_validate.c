@@ -548,6 +548,13 @@ static void test_null_instructions_array(void){
     module->functions[0].instruction_count = 0;
     ir_module_free(module);
 }
+static void test_negative_jump_label(void){
+    IrModule *module = manual_module(2);
+    init_result_slot(module);
+    at(module, 1)->op = IR_JUMP;
+    assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -589,6 +596,7 @@ int main(void){
     test_loop_carried_temporary_valid();
     test_repeated_validation();
     test_null_instructions_array();
+    test_negative_jump_label();
     puts("ir validation tests passed");
     return 0;
 }
