@@ -49,8 +49,21 @@ static void test_straight_line(void){
     ir_cfg_free(cfg);
     ir_module_free(module);
 }
+static void test_if_else_cfg(void){
+    IrModule *module = lower_ok("if (true) { 1 } else { 2 }");
+    IrCfg *cfg = build_ok(module);
+    const IrCfgFunction *fn = cfg_fn(cfg, 0);
+    assert(fn->block_count == 5);
+    assert(fn->blocks[0].successor_count == 2);
+    assert(fn->blocks[4].predecessor_count == 2);
+    assert(fn->blocks[4].has_return == 1);
+    assert(ir_cfg_is_reachable(cfg, 0, 4) == 1);
+    ir_cfg_free(cfg);
+    ir_module_free(module);
+}
 int main(void){
     test_straight_line();
+    test_if_else_cfg();
     puts("ir cfg tests passed");
     return 0;
 }
