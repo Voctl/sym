@@ -174,6 +174,13 @@ static void test_unsupported_expressions(void){
         assert(result == NULL);
     }
 }
+static void test_chain_rule(void){
+    check_derivative("sin(x ^ 2)", "x", 1, 0, 2 * cos(1));
+    check_derivative("cos(x ^ 2)", "x", 1, 0, -2 * sin(1));
+    check_derivative("exp(x ^ 2)", "x", 1, 0, 2 * exp(1));
+    check_derivative("log(x ^ 2)", "x", 2, 0, 1);
+    check_derivative("sqrt(x + 5)", "x", 4, 0, 1.0 / 6);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -193,6 +200,7 @@ int main(void){
     test_exp();
     test_simplified_examples();
     test_unsupported_expressions();
+    test_chain_rule();
     puts("differentiation passed");
     return 0;
 }
