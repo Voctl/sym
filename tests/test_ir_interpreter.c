@@ -451,6 +451,16 @@ static void test_store_undeclared_manual_invalid(void){
 static void test_shadow_initializer_uses_outer(void){
     check_both("{ let x = 10; { let x = x + 1; x } }", 11);
 }
+static void test_full_pipeline_shadowing(void){
+    Stmt *stmt = parse_stmt("{ let x = 1; { let x = 2; x = 3 }; x }");
+    assert(semantic_analyze(stmt) == SEMANTIC_OK);
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 1.0);
+    ir_module_free(module);
+    stmt_free(stmt);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -510,6 +520,7 @@ int main(void){
     test_sparse_variable_execution();
     test_store_undeclared_manual_invalid();
     test_shadow_initializer_uses_outer();
+    test_full_pipeline_shadowing();
     puts("ir interpreter tests passed");
     return 0;
 }
