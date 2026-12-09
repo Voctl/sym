@@ -602,6 +602,18 @@ static void test_full_pipeline_function_shadowing(void){
     ir_module_free(module);
     stmt_free(stmt);
 }
+static void test_function_order_does_not_matter(void){
+    Stmt *stmt = parse_stmt("{ fn f() { return 42 } f() }");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    IrFunction tmp = module->functions[0];
+    module->functions[0] = module->functions[1];
+    module->functions[1] = tmp;
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 42.0);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -660,6 +672,7 @@ int main(void){
     test_function_defined_in_loop();
     test_function_in_if_branch();
     test_full_pipeline_function_shadowing();
+    test_function_order_does_not_matter();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
