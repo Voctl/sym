@@ -214,6 +214,14 @@ static void test_deep_nesting(void){
         strcat(deep, " }");
     check_status(deep, EVAL_RECURSION_LIMIT);
 }
+static void test_many_statements(void){
+    char source[2048];
+    strcpy(source, "{ let x = 0;");
+    for (int i = 0; i < 50; i++)
+        strcat(source, " let x = x + 1;");
+    strcat(source, " x }");
+    check(source, 50);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -234,6 +242,7 @@ int main(void){
     test_shadow_chains();
     test_let_initializers();
     test_deep_nesting();
+    test_many_statements();
     puts("block tests passed");
     return 0;
 }
