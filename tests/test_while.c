@@ -164,6 +164,17 @@ static void test_loop_body_scope(void){
     assert(run(&env, "i", &result) == EVAL_OK && result == 3);
     environment_free(&env);
 }
+static void test_loop_error_propagation(void){
+    check_status("while (undefined_symbol) { 1 }", EVAL_UNDEFINED_SYMBOL);
+    check_status("while (1 / 0) { 1 }", EVAL_DIVISION_BY_ZERO);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let i = 0", &result) == EVAL_OK);
+    assert(run(&env, "while (i < 5) { i = i + 1; 1 / (2 - i) }", &result) == EVAL_DIVISION_BY_ZERO);
+    assert(run(&env, "i", &result) == EVAL_OK && result == 2);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -178,6 +189,7 @@ int main(void){
     test_if_inside_while();
     test_while_inside_if();
     test_loop_body_scope();
+    test_loop_error_propagation();
     puts("while tests passed");
     return 0;
 }
