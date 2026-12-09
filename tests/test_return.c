@@ -366,6 +366,12 @@ static void test_symbolic_features_unaffected(void){
     expr_free(derivative);
     expr_free(simplified);
 }
+static void test_repeated_parse_and_free(void){
+    for (int i = 0; i < 100; i++){
+        Stmt *stmt = parse_stmt("fn f(x) { if (x) { return 1 } return 0 }");
+        stmt_free(stmt);
+    }
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -400,6 +406,7 @@ int main(void){
     test_parameter_assignment_and_shadowing();
     test_return_through_loop_and_if();
     test_symbolic_features_unaffected();
+    test_repeated_parse_and_free();
     puts("return tests passed");
     return 0;
 }
