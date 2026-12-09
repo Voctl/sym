@@ -272,6 +272,22 @@ static void test_boolean_expressions(void){
     check_semantic("{ let x = 1; x > 0 && x < 10 || false }", SEMANTIC_OK);
     check_semantic("{ let x = 1; !x && missing }", SEMANTIC_UNDEFINED_VARIABLE);
 }
+static void test_analyze_in_parent_chain(void){
+    Environment parent;
+    Environment child;
+    environment_init(&parent);
+    assert(environment_set(&parent, "outer", 1));
+    environment_init_scope(&child, &parent);
+    assert(environment_set(&child, "inner", 2));
+    Stmt *stmt = parse_stmt("outer + inner");
+    assert(semantic_analyze_in(stmt, &child) == SEMANTIC_OK);
+    stmt_free(stmt);
+    stmt = parse_stmt("outer + missing");
+    assert(semantic_analyze_in(stmt, &child) == SEMANTIC_UNDEFINED_VARIABLE);
+    stmt_free(stmt);
+    environment_free(&child);
+    environment_free(&parent);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -300,6 +316,7 @@ int main(void){
     test_eval_is_builtin_function();
     test_deep_nesting_analysis();
     test_boolean_expressions();
+    test_analyze_in_parent_chain();
     puts("semantic tests passed");
     return 0;
 }
