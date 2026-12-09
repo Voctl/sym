@@ -1,4 +1,5 @@
-# sym
+***sym***
+
 sym is a math-oriented programming language written in c. i'm working on it with the idea of having a small language where mathematical expressions and symbolic computation are the main focus. i want sym to stay simple, readable and reasonably lightweight. i'm not interested in adding features just for the sake of making the language bigger.
 the main focus of sym is symbolic and numerical mathematics. things like expression evaluation, simplification, differentiation and mathematical functions are what i want to work on. i'd also like to have a simple syntax for writing mathematical expressions without making the language feel like a completely different tool from a normal programming language.
 i want to keep the implementation in c, avoid a large runtime and unnecessary dependencies. the language should have its own lexer, parser and expression representation, with the mathematical operations built around that. for now, i'm focusing on getting the core parts right before adding more language features.
