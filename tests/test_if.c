@@ -205,6 +205,16 @@ static void test_manual_if_ownership(void){
     environment_free(&env);
     stmt_free(no_else);
 }
+static void test_deep_nested_ifs(void){
+    char ok[2048];
+    strcpy(ok, "");
+    for (int i = 0; i < 100; i++)
+        strcat(ok, "if (true) { ");
+    strcat(ok, "42");
+    for (int i = 0; i < 100; i++)
+        strcat(ok, " }");
+    check(ok, 42);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -224,6 +234,7 @@ int main(void){
     test_syntax_errors();
     test_empty_branches();
     test_manual_if_ownership();
+    test_deep_nested_ifs();
     puts("if tests passed");
     return 0;
 }
