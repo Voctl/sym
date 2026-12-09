@@ -279,6 +279,12 @@ static void test_power_edge_cases(void){
     assert(get_number_value(derivative) == 0);
     expr_free(derivative);
 }
+static void test_builtin_combinations(void){
+    check_derivative("sin(x) + cos(x)", "x", 0, 0, 1);
+    check_derivative("exp(x) * x", "x", 0, 0, 1);
+    check_derivative("log(x) * x", "x", 1, 0, 1);
+    check_derivative("sqrt(x) + x ^ 2", "x", 4, 0, 8.25);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -307,6 +313,7 @@ int main(void){
     test_combined_rules();
     test_diff_call_shape();
     test_power_edge_cases();
+    test_builtin_combinations();
     puts("differentiation passed");
     return 0;
 }
