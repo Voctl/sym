@@ -948,6 +948,14 @@ static void test_logical_expression_result(void){
     assert(count_op(fn, IR_MOV) == 1);
     ir_module_free(module);
 }
+static void test_call_expression_result(void){
+    IrModule *module = lower_ok("fn f() { sqrt(9) }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_CALL) == 1);
+    assert(count_op(fn, IR_MOV) == 1);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1027,6 +1035,7 @@ int main(void){
     test_expression_bodied_result_slot();
     test_bare_return_source();
     test_logical_expression_result();
+    test_call_expression_result();
     puts("ir tests passed");
     return 0;
 }
