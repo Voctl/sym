@@ -264,7 +264,9 @@ static void test_printing(void){
         {"x && y", "x && y"},
         {"x || y && z", "x || y && z"},
         {"(x || y) && z", "(x || y) && z"},
-        {"!(x && y)", "!(x && y)"}
+        {"!(x && y)", "!(x && y)"},
+        {"(1 < 2) && (3 < 4)", "1 < 2 && 3 < 4"},
+        {"!(x == y)", "!(x == y)"}
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++){
         Expr *expr = parse_expr(cases[i].source);
