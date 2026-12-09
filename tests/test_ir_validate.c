@@ -612,6 +612,20 @@ static void test_declare_load_store_valid(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_declare_collides_with_parameter(void){
+    IrModule *module = manual_module(3);
+    init_result_slot(module);
+    module->functions[0].parameters = calloc(1, sizeof(char *));
+    module->functions[0].parameter_ids = calloc(1, sizeof(int));
+    assert(module->functions[0].parameters != NULL && module->functions[0].parameter_ids != NULL);
+    module->functions[0].parameters[0] = dup_text("x");
+    module->functions[0].parameter_ids[0] = 7;
+    module->functions[0].parameter_count = 1;
+    at(module, 1)->op = IR_DECLARE; at(module, 1)->variable_id = 7; at(module, 1)->name = dup_text("x"); at(module, 1)->source1 = 0;
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 0;
+    assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -661,6 +675,7 @@ int main(void){
     test_undeclared_load();
     test_undeclared_store();
     test_declare_load_store_valid();
+    test_declare_collides_with_parameter();
     puts("ir validation tests passed");
     return 0;
 }
