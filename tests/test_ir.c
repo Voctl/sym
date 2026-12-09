@@ -956,6 +956,14 @@ static void test_call_expression_result(void){
     assert(count_op(fn, IR_MOV) == 1);
     ir_module_free(module);
 }
+static void test_null_while_body(void){
+    Stmt *stmt = stmt_while(expr_number("1", 1), NULL);
+    assert(stmt != NULL);
+    IrModule *module = (IrModule *)1;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_INVALID_AST);
+    assert(module == NULL);
+    stmt_free(stmt);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1036,6 +1044,7 @@ int main(void){
     test_bare_return_source();
     test_logical_expression_result();
     test_call_expression_result();
+    test_null_while_body();
     puts("ir tests passed");
     return 0;
 }
