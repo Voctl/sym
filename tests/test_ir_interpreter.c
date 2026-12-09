@@ -400,6 +400,9 @@ static void test_assignment_to_outer_execution(void){
 static void test_independent_declarations_execution(void){
     check_both("{ let x = 1; { let x = 2; x = 3 }; x }", 1);
 }
+static void test_function_locals_isolated(void){
+    check_both("{ let x = 1; fn f() { let x = 99; return x } f(); x }", 1);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -449,6 +452,7 @@ int main(void){
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
+    test_function_locals_isolated();
     puts("ir interpreter tests passed");
     return 0;
 }
