@@ -931,6 +931,15 @@ static void test_expression_bodied_result_slot(void){
     assert(last_return_source(fn) == 0);
     ir_module_free(module);
 }
+static void test_bare_return_source(void){
+    IrModule *module = lower_ok("fn f() { return }");
+    const IrFunction *fn = find_function(module, "f");
+    int first_return = find_op_from(fn, IR_RETURN, 0);
+    assert(first_return > 0);
+    assert(fn->instructions[first_return].source1 != 0);
+    assert(last_return_source(fn) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1008,6 +1017,7 @@ int main(void){
     test_main_single_expression_result();
     test_main_single_let_result();
     test_expression_bodied_result_slot();
+    test_bare_return_source();
     puts("ir tests passed");
     return 0;
 }
