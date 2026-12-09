@@ -247,6 +247,24 @@ static void test_deterministic_repeated_lowering(void){
     ir_module_free(b);
     stmt_free(stmt);
 }
+static void test_invalid_ast_lowering(void){
+    IrModule *module = (IrModule *)1;
+    assert(ir_lower_statement(NULL, &module) == IR_LOWER_INVALID_AST);
+    assert(module == NULL);
+    assert(ir_lower_statement(NULL, NULL) == IR_LOWER_INVALID_AST);
+    Stmt *bad = stmt_expression(expr_number("12x", 3));
+    assert(bad != NULL);
+    assert(ir_lower_statement(bad, &module) == IR_LOWER_INVALID_AST);
+    assert(module == NULL);
+    stmt_free(bad);
+    Stmt *unknown = stmt_expression(expr_number("1", 1));
+    assert(unknown != NULL);
+    unknown->kind = (StmtKind)99;
+    assert(ir_lower_statement(unknown, &module) == IR_LOWER_UNSUPPORTED);
+    assert(module == NULL);
+    unknown->kind = STMT_EXPRESSION;
+    stmt_free(unknown);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -263,6 +281,7 @@ int main(void){
     test_recursive_function_lowering();
     test_unique_temporaries();
     test_deterministic_repeated_lowering();
+    test_invalid_ast_lowering();
     puts("ir tests passed");
     return 0;
 }
