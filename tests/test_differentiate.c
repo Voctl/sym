@@ -131,6 +131,11 @@ static void test_sqrt(void){
     check_derivative("sqrt(x)", "x", 1, 0, 0.5);
     check_derivative("sqrt(4 * x)", "x", 1, 0, 1);
 }
+static void test_log(void){
+    check_derivative("log(x)", "x", 2, 0, 0.5);
+    check_derivative("log(x)", "x", 1, 0, 1);
+    check_derivative("log(2 * x)", "x", 1, 0, 1);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -145,6 +150,7 @@ int main(void){
     test_cos();
     test_tan();
     test_sqrt();
+    test_log();
     puts("differentiation passed");
     return 0;
 }
