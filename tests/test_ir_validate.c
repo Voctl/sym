@@ -326,6 +326,14 @@ static void test_function_without_return(void){
     assert(ir_validate(module) == IR_VALID_INVALID_RETURN);
     ir_module_free(module);
 }
+static void test_jump_to_self_without_return(void){
+    IrModule *module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_LABEL; at(module, 1)->label = 0;
+    at(module, 2)->op = IR_JUMP; at(module, 2)->label = 0;
+    assert(ir_validate(module) == IR_VALID_INVALID_RETURN);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -347,6 +355,7 @@ int main(void){
     test_invalid_operator_kinds();
     test_missing_operands();
     test_function_without_return();
+    test_jump_to_self_without_return();
     puts("ir validation tests passed");
     return 0;
 }
