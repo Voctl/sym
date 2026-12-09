@@ -1072,6 +1072,19 @@ static void test_loop_assignment_ids(void){
     free(text);
     ir_module_free(module);
 }
+static void test_function_ids_deterministic(void){
+    IrModule *a = lower_ok("{ fn value() = 1; { fn value() = 2; value() } }");
+    IrModule *b = lower_ok("{ fn value() = 1; { fn value() = 2; value() } }");
+    char *ta = printed(a);
+    char *tb = printed(b);
+    assert(strcmp(ta, tb) == 0);
+    assert(strstr(ta, "function value#1") != NULL);
+    assert(strstr(ta, "function value#2") != NULL);
+    free(ta);
+    free(tb);
+    ir_module_free(a);
+    ir_module_free(b);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1164,6 +1177,7 @@ int main(void){
     test_loop_body_variable_id();
     test_nested_function_variable_ids_restart();
     test_loop_assignment_ids();
+    test_function_ids_deterministic();
     puts("ir tests passed");
     return 0;
 }
