@@ -366,6 +366,22 @@ static void test_newline_separated_statements(void){
     check("{\nlet x = 3\nlet y = 4\nx * y\n}", 12);
     check("{ let x = 3\nx < 5 && x > 1 }", 1);
 }
+static void test_environment_scope_api(void){
+    Environment parent;
+    Environment child;
+    double value = 0;
+    environment_init(&parent);
+    assert(environment_set(&parent, "x", 10));
+    environment_init_scope(&child, &parent);
+    assert(environment_get(&child, "x", &value) && value == 10);
+    assert(environment_set(&child, "x", 20));
+    assert(environment_get(&child, "x", &value) && value == 20);
+    assert(environment_get(&parent, "x", &value) && value == 10);
+    assert(environment_set(&child, "y", 5));
+    environment_free(&child);
+    assert(!environment_get(&parent, "y", &value));
+    environment_free(&parent);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -408,6 +424,7 @@ int main(void){
     test_task_scope_example();
     test_let_initializer_error_cleanup();
     test_newline_separated_statements();
+    test_environment_scope_api();
     puts("block tests passed");
     return 0;
 }
