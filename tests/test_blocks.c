@@ -284,6 +284,15 @@ static void test_symbolic_features_unaffected(void){
     expr_free(derivative);
     expr_free(simplified);
 }
+static void test_unknown_function_in_block(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn one() = 1", &result) == EVAL_OK);
+    assert(run(&env, "{ unknown_function(1) }", &result) == EVAL_UNKNOWN_FUNCTION);
+    assert(run(&env, "one()", &result) == EVAL_OK && result == 1);
+    environment_free(&env);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -312,6 +321,7 @@ int main(void){
     test_empty_nested_blocks();
     test_block_trailing_semicolon();
     test_symbolic_features_unaffected();
+    test_unknown_function_in_block();
     puts("block tests passed");
     return 0;
 }
