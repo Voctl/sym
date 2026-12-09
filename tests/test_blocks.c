@@ -235,6 +235,17 @@ static void test_brace_tokens(void){
     assert(lexer_next_token(&lexer).kind == TOKEN_LBRACE);
     assert(lexer_next_token(&lexer).kind == TOKEN_RBRACE);
 }
+static void test_nested_error_cleanup(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let top = 1", &result) == EVAL_OK);
+    assert(run(&env, "{ let middle = 2; { let inner = 3; undefined_symbol } }", &result) == EVAL_UNDEFINED_SYMBOL);
+    assert(run(&env, "top", &result) == EVAL_OK && result == 1);
+    assert(run(&env, "middle", &result) == EVAL_UNDEFINED_SYMBOL);
+    assert(run(&env, "inner", &result) == EVAL_UNDEFINED_SYMBOL);
+    environment_free(&env);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -258,6 +269,7 @@ int main(void){
     test_many_statements();
     test_arithmetic_precedence();
     test_brace_tokens();
+    test_nested_error_cleanup();
     puts("block tests passed");
     return 0;
 }
