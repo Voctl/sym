@@ -394,6 +394,15 @@ static void test_manual_else_if(void){
     environment_free(&env);
     stmt_free(outer);
 }
+static void test_if_prefixed_identifiers(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let ifx = 3", &result) == EVAL_OK);
+    assert(run(&env, "let elsey = 4", &result) == EVAL_OK);
+    assert(run(&env, "if (ifx + elsey == 7) { ifx * elsey }", &result) == EVAL_OK && result == 12);
+    environment_free(&env);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -437,6 +446,7 @@ int main(void){
     test_sequential_ifs_share_outer_env();
     test_if_in_deep_scopes();
     test_manual_else_if();
+    test_if_prefixed_identifiers();
     puts("if tests passed");
     return 0;
 }
