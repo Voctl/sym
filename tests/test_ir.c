@@ -174,7 +174,8 @@ static void test_if_lowering(void){
     ir_module_free(module);
     module = lower_ok("if (true) { 1 }");
     main_fn = find_function(module, "main");
-    assert(count_op(main_fn, IR_JUMP) == 1);
+    assert(count_op(main_fn, IR_JUMP) == 2);
+    assert(count_op(main_fn, IR_LABEL) == 3);
     ir_module_free(module);
 }
 static void test_while_lowering(void){
@@ -443,7 +444,7 @@ static void test_while_if_combined(void){
     IrModule *module = lower_ok("{ let i = 0; while (i < 3) { if (i == 1) { i = 9 } i = i + 1 } }");
     const IrFunction *main_fn = find_function(module, "main");
     assert(count_op(main_fn, IR_BRANCH) == 2);
-    assert(count_op(main_fn, IR_LABEL) == 5);
+    assert(count_op(main_fn, IR_LABEL) == 6);
     ir_module_free(module);
 }
 static void test_closure_variable_loads_by_name(void){

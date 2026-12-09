@@ -549,18 +549,19 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         if (label_then < 0 || label_else < 0 || label_end < 0)
             return;
         emit_branch(ctx, condition, label_then);
-        emit_jump(ctx, stmt->as.if_statement.else_branch ? label_else : label_end);
+        emit_jump(ctx, label_else);
         emit_label(ctx, label_then);
         lower_stmt(ctx, stmt->as.if_statement.then_branch);
         if (ctx->status != IR_LOWER_OK)
             return;
-        if (stmt->as.if_statement.else_branch){
-            emit_jump(ctx, label_end);
-            emit_label(ctx, label_else);
+        emit_jump(ctx, label_end);
+        emit_label(ctx, label_else);
+        if (stmt->as.if_statement.else_branch)
             lower_stmt(ctx, stmt->as.if_statement.else_branch);
-            if (ctx->status != IR_LOWER_OK)
-                return;
-        }
+        else
+            emit_const(ctx, ctx->result_temp, 0.0);
+        if (ctx->status != IR_LOWER_OK)
+            return;
         emit_label(ctx, label_end);
         return;
     }
