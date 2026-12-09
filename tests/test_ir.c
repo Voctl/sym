@@ -604,6 +604,17 @@ static void test_nested_if_final_result(void){
     assert(last_return_source(fn) == 0);
     ir_module_free(module);
 }
+static void test_while_zero_result(void){
+    IrModule *module = lower_ok("fn f() { while (false) { 42 } }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(last_return_source(fn) == 0);
+    int cond_label = find_op_from(fn, IR_LABEL, 0);
+    assert(cond_label > 0);
+    const IrInstruction *before = &fn->instructions[cond_label - 1];
+    assert(before->op == IR_CONST && before->destination == 0 && before->constant_value == 0.0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -649,6 +660,7 @@ int main(void){
     test_if_without_else_final_in_function();
     test_if_else_final_result();
     test_nested_if_final_result();
+    test_while_zero_result();
     puts("ir tests passed");
     return 0;
 }
