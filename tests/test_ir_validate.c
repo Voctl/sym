@@ -334,6 +334,15 @@ static void test_jump_to_self_without_return(void){
     assert(ir_validate(module) == IR_VALID_INVALID_RETURN);
     ir_module_free(module);
 }
+static void test_branch_as_last_instruction(void){
+    IrModule *module = manual_module(4);
+    init_result_slot(module);
+    at(module, 1)->op = IR_CONST; at(module, 1)->destination = 1; at(module, 1)->constant_value = 1.0;
+    at(module, 2)->op = IR_LABEL; at(module, 2)->label = 0;
+    at(module, 3)->op = IR_BRANCH; at(module, 3)->source1 = 1; at(module, 3)->label = 0;
+    assert(ir_validate(module) == IR_VALID_INVALID_RETURN);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -356,6 +365,7 @@ int main(void){
     test_missing_operands();
     test_function_without_return();
     test_jump_to_self_without_return();
+    test_branch_as_last_instruction();
     puts("ir validation tests passed");
     return 0;
 }
