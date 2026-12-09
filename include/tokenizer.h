@@ -31,6 +31,13 @@ typedef enum {
     TOKEN_ASSIGN,     /* = */
     TOKEN_ARROW,      /* -> */
 
+    TOKEN_EQ,         /* == */
+    TOKEN_NEQ,        /* != */
+    TOKEN_LT,         /* < */
+    TOKEN_LE,         /* <= */
+    TOKEN_GT,         /* > */
+    TOKEN_GE,         /* >= */
+
     TOKEN_LPAREN,     /* ( */
     TOKEN_RPAREN,     /* ) */
     TOKEN_LBRACE,     /* { */

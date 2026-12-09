@@ -123,8 +123,8 @@ static Expr *parse_factor(Parser *parser){
     return left;
 }
 
-/* sddition and subtraction */
-Expr *parser_parse_expression(Parser *parser){
+/* addition and subtraction */
+static Expr *parse_additive(Parser *parser){
     Expr *left = parse_factor(parser);
     if (!left)
         return NULL;
@@ -149,4 +149,47 @@ Expr *parser_parse_expression(Parser *parser){
         left = expr;
     }
     return left;
+}
+
+/* comparison operators: == != < <= > >= */
+static Expr *parse_comparison(Parser *parser){
+    Expr *left = parse_additive(parser);
+    if (!left)
+        return NULL;
+
+    while (check(parser, TOKEN_EQ) || check(parser, TOKEN_NEQ) ||
+           check(parser, TOKEN_LT) || check(parser, TOKEN_LE) ||
+           check(parser, TOKEN_GT) || check(parser, TOKEN_GE)) {
+        TokenKind op = parser->current.kind;
+        advance(parser);
+
+        Expr *right = parse_additive(parser);
+        if (!right) {
+            expr_free(left);
+            return NULL;
+        }
+
+        BinaryOp binary_op;
+        switch (op) {
+        case TOKEN_EQ:  binary_op = BINARY_EQ; break;
+        case TOKEN_NEQ: binary_op = BINARY_NE; break;
+        case TOKEN_LT:  binary_op = BINARY_LT; break;
+        case TOKEN_LE:  binary_op = BINARY_LE; break;
+        case TOKEN_GT:  binary_op = BINARY_GT; break;
+        default:        binary_op = BINARY_GE; break;
+        }
+
+        Expr *expr = expr_binary(binary_op, left, right);
+        if (!expr) {
+            expr_free(left);
+            expr_free(right);
+            return NULL;
+        }
+        left = expr;
+    }
+    return left;
+}
+
+Expr *parser_parse_expression(Parser *parser){
+    return parse_comparison(parser);
 }
