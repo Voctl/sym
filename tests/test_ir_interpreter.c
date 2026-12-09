@@ -349,6 +349,20 @@ static void test_interpret_without_ast(void){
 static void test_gcd_both_engines(void){
     check_both("{ fn gcd(a, b) { while (a != b) { if (a > b) { a = a - b } else { b = b - a } } return a } gcd(12, 18) }", 6);
 }
+static void test_manual_branch_execution(void){
+    IrModule *module = manual_module(8);
+    IrInstruction *ins = module->functions[0].instructions;
+    ins[1].op = IR_CONST; ins[1].destination = 1; ins[1].constant_value = 1.0;
+    ins[2].op = IR_BRANCH; ins[2].source1 = 1; ins[2].label = 0;
+    ins[3].op = IR_CONST; ins[3].destination = 2; ins[3].constant_value = 0.0;
+    ins[4].op = IR_RETURN; ins[4].source1 = 2;
+    ins[5].op = IR_LABEL; ins[5].label = 0;
+    ins[6].op = IR_CONST; ins[6].destination = 2; ins[6].constant_value = 42.0;
+    ins[7].op = IR_RETURN; ins[7].source1 = 2;
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 42.0);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -388,6 +402,7 @@ int main(void){
     test_loop_limit_repeated();
     test_interpret_without_ast();
     test_gcd_both_engines();
+    test_manual_branch_execution();
     puts("ir interpreter tests passed");
     return 0;
 }
