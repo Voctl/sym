@@ -819,6 +819,19 @@ static void test_invalid_builtin_identifier(void){
     assert(ir_validate(module) == IR_VALID_INVALID_CALL);
     ir_module_free(module);
 }
+static void test_manual_builtin_call_valid(void){
+    IrModule *module = manual_module(4);
+    init_result_slot(module);
+    at(module, 1)->op = IR_CONST; at(module, 1)->destination = 1; at(module, 1)->constant_value = 0.0;
+    at(module, 2)->op = IR_CALL; at(module, 2)->destination = 2; at(module, 2)->function_id = -1; at(module, 2)->name = dup_text("sin");
+    at(module, 2)->arguments = calloc(1, sizeof(int));
+    assert(at(module, 2)->arguments != NULL);
+    at(module, 2)->arguments[0] = 1;
+    at(module, 2)->argument_count = 1;
+    at(module, 3)->op = IR_RETURN; at(module, 3)->source1 = 2;
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -883,6 +896,7 @@ int main(void){
     test_same_name_distinct_ids_valid();
     test_missing_call_target();
     test_invalid_builtin_identifier();
+    test_manual_builtin_call_valid();
     puts("ir validation tests passed");
     return 0;
 }
