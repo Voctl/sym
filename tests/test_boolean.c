@@ -46,8 +46,22 @@ static void test_literals(void){
     check("true", 1);
     check("false", 0);
 }
+static void test_not(void){
+    check("!true", 0);
+    check("!false", 1);
+    check("!0", 1);
+    check("!1", 0);
+    check("!5", 0);
+    check("!!true", 1);
+    check("!!0", 0);
+    Expr *expr = parse_expr("!x");
+    assert(expr->kind == EXPR_UNARY);
+    assert(expr->as.unary.op == UNARY_NOT);
+    expr_free(expr);
+}
 int main(void){
     test_literals();
+    test_not();
     puts("boolean tests passed");
     return 0;
 }
