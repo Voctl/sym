@@ -330,6 +330,11 @@ static void test_nested_block_in_middle(void){
     check("{ let x = 1; { let y = 2; x + y }; x }", 1);
     check("{ let x = 1; { let y = 2; x + y } x }", 1);
 }
+static void test_more_syntax_errors(void){
+    check_status("{ { 1 }", EVAL_INVALID_EXPRESSION);
+    check_status("{ let x = ; }", EVAL_INVALID_EXPRESSION);
+    check_status("{ fn f(x) = }", EVAL_INVALID_EXPRESSION);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -366,6 +371,7 @@ int main(void){
     test_error_at_first_statement();
     test_comments_and_whitespace();
     test_nested_block_in_middle();
+    test_more_syntax_errors();
     puts("block tests passed");
     return 0;
 }
