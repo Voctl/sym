@@ -342,6 +342,16 @@ static void test_nested_block_result(void){
     check("{ let x = 2; { x * 10 } }", 20);
     check("{ let x = 2; { let x = 3; x } }", 3);
 }
+static void test_task_scope_example(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 10", &result) == EVAL_OK);
+    assert(run(&env, "{ let y = 20; x + y }", &result) == EVAL_OK && result == 30);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 10);
+    assert(run(&env, "{ let x = 20; { let y = 5; x + y } }", &result) == EVAL_OK && result == 25);
+    environment_free(&env);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -381,6 +391,7 @@ int main(void){
     test_more_syntax_errors();
     test_recursive_function_in_block();
     test_nested_block_result();
+    test_task_scope_example();
     puts("block tests passed");
     return 0;
 }
