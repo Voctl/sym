@@ -182,6 +182,17 @@ static void test_valid_program_analyzes_and_evaluates(void){
     environment_free(&env);
     stmt_free(stmt);
 }
+static void test_repeated_analysis(void){
+    Stmt *stmt = parse_stmt("{ let x = 2; fn f(v) { return v * x } f(21) }");
+    for (int i = 0; i < 50; i++)
+        assert(semantic_analyze(stmt) == SEMANTIC_OK);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(eval_statement(stmt, &env, &result) == EVAL_OK && result == 42);
+    environment_free(&env);
+    stmt_free(stmt);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -199,6 +210,7 @@ int main(void){
     test_null_and_invalid_nodes();
     test_status_strings();
     test_valid_program_analyzes_and_evaluates();
+    test_repeated_analysis();
     puts("semantic tests passed");
     return 0;
 }
