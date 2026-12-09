@@ -848,6 +848,14 @@ static void test_builtin_name_case_sensitive(void){
     assert(ir_validate(module) == IR_VALID_INVALID_CALL);
     ir_module_free(module);
 }
+static void test_negative_function_id(void){
+    IrModule *module = manual_module(2);
+    init_result_slot(module);
+    at(module, 1)->op = IR_RETURN; at(module, 1)->source1 = 0;
+    module->functions[0].id = -1;
+    assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -915,6 +923,7 @@ int main(void){
     test_manual_builtin_call_valid();
     test_function_id_minus_two();
     test_builtin_name_case_sensitive();
+    test_negative_function_id();
     puts("ir validation tests passed");
     return 0;
 }
