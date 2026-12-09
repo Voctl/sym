@@ -340,6 +340,12 @@ static void test_loop_local_not_visible_after(void){
 static void test_forward_variable_in_function_body(void){
     check_semantic("{ fn f() { return y } let y = 5; f() }", SEMANTIC_UNDEFINED_VARIABLE);
 }
+static void test_invalid_assignment_name(void){
+    Stmt *stmt = stmt_assign("", 0, expr_number("1", 1));
+    assert(stmt != NULL);
+    assert(semantic_analyze(stmt) == SEMANTIC_INVALID_EXPRESSION);
+    stmt_free(stmt);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -377,6 +383,7 @@ int main(void){
     test_symbolic_features_unaffected();
     test_loop_local_not_visible_after();
     test_forward_variable_in_function_body();
+    test_invalid_assignment_name();
     puts("semantic tests passed");
     return 0;
 }
