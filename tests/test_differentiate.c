@@ -145,6 +145,24 @@ static void test_exp(void){
     check_derivative("exp(x)", "x", 1, 0, exp(1));
     check_derivative("exp(2 * x)", "x", 0.5, 0, 2 * exp(1));
 }
+static void test_simplified_examples(void){
+    Expr *derivative = NULL;
+    assert(differentiate("x ^ 2", "x", &derivative) == DIFF_OK);
+    assert(derivative->kind == EXPR_BINARY && derivative->as.binary.op == BINARY_MUL);
+    assert(derivative->as.binary.left->kind == EXPR_NUMBER);
+    assert(strcmp(derivative->as.binary.left->as.number.lexeme, "2") == 0);
+    assert(derivative->as.binary.right->kind == EXPR_SYMBOL);
+    assert(strcmp(derivative->as.binary.right->as.symbol.name, "x") == 0);
+    expr_free(derivative);
+    derivative = NULL;
+    assert(differentiate("sin(x)", "x", &derivative) == DIFF_OK);
+    assert(derivative->kind == EXPR_CALL);
+    assert(strcmp(derivative->as.call.name, "cos") == 0);
+    expr_free(derivative);
+    check_derivative("x ^ 3 + 2 * x", "x", 2, 0, 14);
+    check_derivative("x * x + 5 * x", "x", 3, 0, 11);
+    check_derivative("5 * x", "x", 3, 0, 5);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -162,6 +180,7 @@ int main(void){
     test_log();
     test_log10();
     test_exp();
+    test_simplified_examples();
     puts("differentiation passed");
     return 0;
 }
