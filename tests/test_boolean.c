@@ -351,6 +351,21 @@ static void test_short_circuit_function_calls(void){
     assert(run(&env, "let skipped = false && explode()", &result) == EVAL_OK && result == 0);
     environment_free(&env);
 }
+static void test_de_morgan(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    const double values[] = {0, 1, 2, -3};
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++){
+        for (size_t j = 0; j < sizeof(values) / sizeof(values[0]); j++){
+            assert(environment_set(&env, "a", values[i]));
+            assert(environment_set(&env, "b", values[j]));
+            assert(run(&env, "!(a && b) == (!a || !b)", &result) == EVAL_OK && result == 1);
+            assert(run(&env, "!(a || b) == (!a && !b)", &result) == EVAL_OK && result == 1);
+        }
+    }
+    environment_free(&env);
+}
 int main(void){
     test_literals();
     test_not();
@@ -380,6 +395,7 @@ int main(void){
     test_more_invalid_expressions();
     test_without_spaces();
     test_short_circuit_function_calls();
+    test_de_morgan();
     puts("boolean tests passed");
     return 0;
 }
