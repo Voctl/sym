@@ -216,7 +216,25 @@ Token lexer_next_token(Lexer *lexer)
         case '*': return make_token(lexer, TOKEN_STAR, start, line, column);
         case '/': return make_token(lexer, TOKEN_SLASH, start, line, column);
         case '^': return make_token(lexer, TOKEN_CARET, start, line, column);
-        case '=': return make_token(lexer, TOKEN_ASSIGN, start, line, column);
+        case '=':
+            if (match(lexer, '='))
+                return make_token(lexer, TOKEN_EQ, start, line, column);
+            return make_token(lexer, TOKEN_ASSIGN, start, line, column);
+
+        case '!':
+            if (match(lexer, '='))
+                return make_token(lexer, TOKEN_NEQ, start, line, column);
+            return make_token(lexer, TOKEN_INVALID, start, line, column);
+
+        case '<':
+            if (match(lexer, '='))
+                return make_token(lexer, TOKEN_LE, start, line, column);
+            return make_token(lexer, TOKEN_LT, start, line, column);
+
+        case '>':
+            if (match(lexer, '='))
+                return make_token(lexer, TOKEN_GE, start, line, column);
+            return make_token(lexer, TOKEN_GT, start, line, column);
 
         case '(': return make_token(lexer, TOKEN_LPAREN, start, line, column);
         case ')': return make_token(lexer, TOKEN_RPAREN, start, line, column);

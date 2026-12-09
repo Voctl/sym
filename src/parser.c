@@ -6,26 +6,34 @@
 #include <string.h>
 #include <stdint.h>
 #include "parser.h"
+
 static void advance(Parser *parser){
     parser->current = lexer_next_token(parser->lexer);
 }
+
 static int check(Parser *parser, TokenKind kind){
     return parser->current.kind == kind;
 }
+
 static int match(Parser *parser, TokenKind kind){
     if (!check(parser, kind))
         return 0;
     advance(parser);
     return 1;
 }
+
 void parser_init(Parser *parser, Lexer *lexer){
     parser->lexer = lexer;
     advance(parser);
 }
+
 static Expr *parse_primary(Parser *parser);
 static Expr *parse_power(Parser *parser);
 static Expr *parse_unary(Parser *parser);
 static Expr *parse_factor(Parser *parser);
+static Expr *parse_additive(Parser *parser);
+static Expr *parse_comparison(Parser *parser);
+
 static Expr *parse_call(Parser *parser, Token name){
     Expr **arguments = NULL;
     size_t count = 0;
@@ -61,6 +69,7 @@ fail:
     free(arguments);
     return NULL;
 }
+
 static Expr *parse_primary(Parser *parser){
     Token token = parser->current;
     if (match(parser, TOKEN_NUMBER))
@@ -80,6 +89,7 @@ static Expr *parse_primary(Parser *parser){
     }
     return NULL;
 }
+
 static Expr *parse_power(Parser *parser){
     Expr *left = parse_primary(parser);
     if (!left)
@@ -98,6 +108,7 @@ static Expr *parse_power(Parser *parser){
     }
     return expr;
 }
+
 static Expr *parse_unary(Parser *parser){
     UnaryOp op;
     if (match(parser, TOKEN_PLUS))
@@ -114,6 +125,7 @@ static Expr *parse_unary(Parser *parser){
         expr_free(operand);
     return expr;
 }
+
 static Expr *parse_factor(Parser *parser){
     Expr *left = parse_unary(parser);
     if (!left)
@@ -137,7 +149,9 @@ static Expr *parse_factor(Parser *parser){
     }
     return left;
 }
-Expr *parser_parse_expression(Parser *parser){
+
+/* Addition and subtraction */
+static Expr *parse_additive(Parser *parser){
     Expr *left = parse_factor(parser);
     if (!left)
         return NULL;
@@ -160,11 +174,52 @@ Expr *parser_parse_expression(Parser *parser){
     }
     return left;
 }
+
+/* Comparison operators: == != < <= > >= */
+static Expr *parse_comparison(Parser *parser){
+    Expr *left = parse_additive(parser);
+    if (!left)
+        return NULL;
+    while (check(parser, TOKEN_EQ) || check(parser, TOKEN_NEQ) ||
+           check(parser, TOKEN_LT) || check(parser, TOKEN_LE) ||
+           check(parser, TOKEN_GT) || check(parser, TOKEN_GE)){
+        TokenKind op = parser->current.kind;
+        advance(parser);
+        Expr *right = parse_additive(parser);
+        if (!right){
+            expr_free(left);
+            return NULL;
+        }
+        BinaryOp binary_op;
+        switch (op){
+        case TOKEN_EQ:  binary_op = BINARY_EQ; break;
+        case TOKEN_NEQ: binary_op = BINARY_NE; break;
+        case TOKEN_LT:  binary_op = BINARY_LT; break;
+        case TOKEN_LE:  binary_op = BINARY_LE; break;
+        case TOKEN_GT:  binary_op = BINARY_GT; break;
+        default:        binary_op = BINARY_GE; break;
+        }
+        Expr *expr = expr_binary(binary_op, left, right);
+        if (!expr){
+            expr_free(left);
+            expr_free(right);
+            return NULL;
+        }
+        left = expr;
+    }
+    return left;
+}
+
+Expr *parser_parse_expression(Parser *parser){
+    return parse_comparison(parser);
+}
+
 static void free_parameters(char **parameters, size_t count){
     for (size_t i = 0; i < count; i++)
         free(parameters[i]);
     free(parameters);
 }
+
 static Stmt *parse_function(Parser *parser){
     Token name = parser->current;
     if (!match(parser, TOKEN_IDENT) || !match(parser, TOKEN_LPAREN))
@@ -219,6 +274,7 @@ fail:
     free_parameters(parameters, count);
     return NULL;
 }
+
 Stmt *parser_parse_statement(Parser *parser){
     if (match(parser, TOKEN_FN))
         return parse_function(parser);

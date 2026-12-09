@@ -21,7 +21,13 @@ typedef enum {
     BINARY_SUB,
     BINARY_MUL,
     BINARY_DIV,
-    BINARY_POW
+    BINARY_POW,
+    BINARY_EQ,
+    BINARY_NE,
+    BINARY_LT,
+    BINARY_LE,
+    BINARY_GT,
+    BINARY_GE
 } BinaryOp;
 typedef struct Expr Expr;
 struct Expr {

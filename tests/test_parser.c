@@ -85,12 +85,50 @@ static void test_negative_power(void) {
   expr_free(expr);
 }
 
+static void test_comparison_precedence(void) {
+  Expr *expr = parse("1 + 2 < 3 * 4");
+  assert(expr->kind == EXPR_BINARY);
+  assert(expr->as.binary.op == BINARY_LT);
+
+  Expr *left = expr->as.binary.left;
+  assert(left->kind == EXPR_BINARY);
+  assert(left->as.binary.op == BINARY_ADD);
+
+  Expr *right = expr->as.binary.right;
+  assert(right->kind == EXPR_BINARY);
+  assert(right->as.binary.op == BINARY_MUL);
+  expr_free(expr);
+}
+
+static void test_comparison_operators(void) {
+  struct {
+    const char *source;
+    BinaryOp op;
+  } cases[] = {
+      {"a == b", BINARY_EQ},
+      {"a != b", BINARY_NE},
+      {"a < b", BINARY_LT},
+      {"a <= b", BINARY_LE},
+      {"a > b", BINARY_GT},
+      {"a >= b", BINARY_GE},
+  };
+
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    Expr *expr = parse(cases[i].source);
+    assert(expr->kind == EXPR_BINARY);
+    assert(expr->as.binary.op == cases[i].op);
+    expr_free(expr);
+  }
+}
+
 int main(void) {
   test_precedence();
   test_parentheses();
   test_power_associativity();
   test_unary();
   test_negative_power();
+  test_comparison_precedence();
+  test_comparison_operators();
   puts("parser passed");
   return 0;
 }
