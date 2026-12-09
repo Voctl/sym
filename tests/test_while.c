@@ -61,8 +61,22 @@ static void test_basic_assignment(void){
     assert(stmt->kind == STMT_ASSIGN);
     stmt_free(stmt);
 }
+static void test_reassignment_and_parent_scope(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 10", &result) == EVAL_OK);
+    assert(run(&env, "x = 20", &result) == EVAL_OK);
+    assert(run(&env, "x = x + 5", &result) == EVAL_OK && result == 25);
+    assert(run(&env, "{ x = 30 }", &result) == EVAL_OK && result == 30);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 30);
+    assert(run(&env, "{ { x = 40 } }", &result) == EVAL_OK);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 40);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
+    test_reassignment_and_parent_scope();
     puts("while tests passed");
     return 0;
 }
