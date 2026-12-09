@@ -49,6 +49,24 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
         if (!result) *status = DIFF_OUT_OF_MEMORY;
         return result;
     }
+    case EXPR_UNARY: {
+        Expr *operand = diff_node(expr->as.unary.operand, variable, depth + 1, status);
+        if (!operand)
+            return NULL;
+        if (expr->as.unary.op == UNARY_POSITIVE)
+            return operand;
+        if (expr->as.unary.op != UNARY_NEGATIVE){
+            expr_free(operand);
+            *status = DIFF_UNSUPPORTED_EXPRESSION;
+            return NULL;
+        }
+        Expr *result = expr_unary(UNARY_NEGATIVE, operand);
+        if (!result){
+            expr_free(operand);
+            *status = DIFF_OUT_OF_MEMORY;
+        }
+        return result;
+    }
     default:
         *status = DIFF_UNSUPPORTED_EXPRESSION;
         return NULL;
