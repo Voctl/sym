@@ -323,6 +323,10 @@ static void test_return_token(void){
     assert(lexer_next_token(&lexer).kind == TOKEN_RETURN);
     assert(lexer_next_token(&lexer).kind == TOKEN_IDENT);
 }
+static void test_return_builtin_calls(void){
+    check("{ fn f(x) { return sqrt(x) } f(16) }", 4);
+    check("{ fn f() { return sin(0) } f() }", 0);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -352,6 +356,7 @@ int main(void){
     test_multiline_block_function();
     test_top_level_return_keeps_env();
     test_return_token();
+    test_return_builtin_calls();
     puts("return tests passed");
     return 0;
 }
