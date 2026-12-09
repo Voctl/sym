@@ -1063,6 +1063,15 @@ static void test_nested_function_variable_ids_restart(void){
     free(text);
     ir_module_free(module);
 }
+static void test_loop_assignment_ids(void){
+    IrModule *module = lower_ok("{ let i = 0; while (i < 1) { let t = 5; t = t + 1; i = t } }");
+    char *text = printed(module);
+    assert(strstr(text, "declare t#1") != NULL);
+    assert(strstr(text, "store t#1") != NULL);
+    assert(strstr(text, "store i#0") != NULL);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1154,6 +1163,7 @@ int main(void){
     test_relet_same_scope_uses_store();
     test_loop_body_variable_id();
     test_nested_function_variable_ids_restart();
+    test_loop_assignment_ids();
     puts("ir tests passed");
     return 0;
 }
