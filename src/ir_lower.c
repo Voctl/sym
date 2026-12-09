@@ -142,6 +142,105 @@ static int lower_number_value(const Expr *expr, double *value){
     *value = number;
     return 1;
 }
+static void emit_label(Lowerer *ctx, int label){
+    IrInstruction *instruction = make_instruction(IR_LABEL);
+    if (!instruction){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return;
+    }
+    instruction->label = label;
+    emit(ctx, instruction);
+}
+static void emit_jump(Lowerer *ctx, int label){
+    IrInstruction *instruction = make_instruction(IR_JUMP);
+    if (!instruction){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return;
+    }
+    instruction->label = label;
+    emit(ctx, instruction);
+}
+static void emit_branch(Lowerer *ctx, int source, int label){
+    IrInstruction *instruction = make_instruction(IR_BRANCH);
+    if (!instruction){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return;
+    }
+    instruction->source1 = source;
+    instruction->label = label;
+    emit(ctx, instruction);
+}
+static void emit_const(Lowerer *ctx, int destination, double value){
+    IrInstruction *instruction = make_instruction(IR_CONST);
+    if (!instruction){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return;
+    }
+    instruction->destination = destination;
+    instruction->constant_value = value;
+    emit(ctx, instruction);
+}
+static void lower_logical_expr(Lowerer *ctx, const Expr *expr, int *result){
+    BinaryOp op = expr->as.binary.op;
+    int left = -1;
+    lower_expr(ctx, expr->as.binary.left, &left);
+    if (ctx->status != IR_LOWER_OK)
+        return;
+    int destination = new_temp(ctx);
+    if (destination < 0)
+        return;
+    int label_rhs = new_label(ctx);
+    int label_short = new_label(ctx);
+    int label_end = new_label(ctx);
+    if (label_rhs < 0 || label_short < 0 || label_end < 0)
+        return;
+    if (op == BINARY_AND){
+        emit_branch(ctx, left, label_rhs);
+        emit_jump(ctx, label_short);
+        emit_label(ctx, label_rhs);
+        int right = -1;
+        lower_expr(ctx, expr->as.binary.right, &right);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        IrInstruction *instruction = make_instruction(IR_BINARY);
+        if (!instruction){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return;
+        }
+        instruction->destination = destination;
+        instruction->source1 = left;
+        instruction->source2 = right;
+        instruction->binary_op = op;
+        emit(ctx, instruction);
+        emit_jump(ctx, label_end);
+        emit_label(ctx, label_short);
+        emit_const(ctx, destination, 0.0);
+        emit_label(ctx, label_end);
+    } else {
+        emit_branch(ctx, left, label_short);
+        emit_label(ctx, label_rhs);
+        int right = -1;
+        lower_expr(ctx, expr->as.binary.right, &right);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        IrInstruction *instruction = make_instruction(IR_BINARY);
+        if (!instruction){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return;
+        }
+        instruction->destination = destination;
+        instruction->source1 = left;
+        instruction->source2 = right;
+        instruction->binary_op = op;
+        emit(ctx, instruction);
+        emit_jump(ctx, label_end);
+        emit_label(ctx, label_short);
+        emit_const(ctx, destination, 1.0);
+        emit_label(ctx, label_end);
+    }
+    if (ctx->status == IR_LOWER_OK)
+        *result = destination;
+}
 static void lower_binary_expr(Lowerer *ctx, const Expr *expr, int *result){
     int left = -1;
     int right = -1;
@@ -296,11 +395,10 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
         return;
     }
     case EXPR_BINARY:
-        if (expr->as.binary.op == BINARY_AND || expr->as.binary.op == BINARY_OR){
-            ctx->status = IR_LOWER_UNSUPPORTED;
-            return;
-        }
-        lower_binary_expr(ctx, expr, result);
+        if (expr->as.binary.op == BINARY_AND || expr->as.binary.op == BINARY_OR)
+            lower_logical_expr(ctx, expr, result);
+        else
+            lower_binary_expr(ctx, expr, result);
         return;
     case EXPR_CALL:
         lower_call_expr(ctx, expr, result);
