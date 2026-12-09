@@ -54,9 +54,18 @@ static void test_analyze_in_environment(void){
     stmt_free(stmt);
     environment_free(&env);
 }
+static void test_function_references(void){
+    check_semantic("unknown_function(10)", SEMANTIC_UNDEFINED_FUNCTION);
+    check_semantic("sin(0)", SEMANTIC_OK);
+    check_semantic("cos(0) + tan(0) + sqrt(4)", SEMANTIC_OK);
+    check_semantic("log(1) + log10(10) + exp(0)", SEMANTIC_OK);
+    check_semantic("pow(2, 3)", SEMANTIC_OK);
+    check_semantic("asin(0)", SEMANTIC_OK);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
+    test_function_references();
     puts("semantic tests passed");
     return 0;
 }
