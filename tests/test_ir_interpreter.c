@@ -653,6 +653,9 @@ static void test_forward_call_hoisting_divergence(void){
 static void test_function_shadow_in_else(void){
     check_both("{ fn value() = 1; let r = 0; if (false) { r = 9 } else { fn value() = 2; r = value() } r * 10 + value() }", 21);
 }
+static void test_triple_function_shadowing(void){
+    check_both("{ fn value() = 1; let r = 0; { fn value() = 2; { fn value() = 3; r = value() } r = r * 10 + value() }; r * 10 + value() }", 321);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -718,6 +721,7 @@ int main(void){
     test_sparse_function_id_execution();
     test_forward_call_hoisting_divergence();
     test_function_shadow_in_else();
+    test_triple_function_shadowing();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
