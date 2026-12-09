@@ -141,6 +141,16 @@ static void test_if_ast_structure(void){
     assert(else_branch->as.if_statement.else_branch->kind == STMT_BLOCK);
     stmt_free(stmt);
 }
+static void test_branch_scope_isolation(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 10", &result) == EVAL_OK);
+    assert(run(&env, "if (true) { let y = 5; x + y } else { 0 }", &result) == EVAL_OK && result == 15);
+    assert(run(&env, "y", &result) == EVAL_UNDEFINED_SYMBOL);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 10);
+    environment_free(&env);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -154,6 +164,7 @@ int main(void){
     test_else_binds_to_nearest_if();
     test_else_if_chain();
     test_if_ast_structure();
+    test_branch_scope_isolation();
     puts("if tests passed");
     return 0;
 }
