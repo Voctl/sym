@@ -226,6 +226,16 @@ Token lexer_next_token(Lexer *lexer)
                 return make_token(lexer, TOKEN_NEQ, start, line, column);
             return make_token(lexer, TOKEN_NOT, start, line, column);
 
+        case '&':
+            if (match(lexer, '&'))
+                return make_token(lexer, TOKEN_AND, start, line, column);
+            return make_token(lexer, TOKEN_INVALID, start, line, column);
+
+        case '|':
+            if (match(lexer, '|'))
+                return make_token(lexer, TOKEN_OR, start, line, column);
+            return make_token(lexer, TOKEN_INVALID, start, line, column);
+
         case '<':
             if (match(lexer, '='))
                 return make_token(lexer, TOKEN_LE, start, line, column);
