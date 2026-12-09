@@ -397,6 +397,10 @@ static void test_analyze_in_null_environment(void){
     assert(semantic_analyze_in(stmt, NULL) == SEMANTIC_OK);
     stmt_free(stmt);
 }
+static void test_function_declaration_visibility(void){
+    check_semantic("{ let r = f(); fn f() { return 1 } r }", SEMANTIC_OK);
+    check_semantic("{ fn f() = 1; let a = f(); fn f() = 2; a + f() }", SEMANTIC_OK);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -443,6 +447,7 @@ int main(void){
     test_null_call_arguments();
     test_all_builtin_names();
     test_analyze_in_null_environment();
+    test_function_declaration_visibility();
     puts("semantic tests passed");
     return 0;
 }
