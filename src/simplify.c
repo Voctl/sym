@@ -85,6 +85,8 @@ static int fold_binary(BinaryOp op, double left, double right, double *result){
         *result = left / right;
         break;
     case BINARY_POW: *result = pow(left, right); break;
+    case BINARY_AND: *result = left != 0.0 && right != 0.0 ? 1.0 : 0.0; break;
+    case BINARY_OR: *result = left != 0.0 || right != 0.0 ? 1.0 : 0.0; break;
     default: return 0;
     }
     return errno != EDOM && errno != ERANGE && isfinite(*result);
