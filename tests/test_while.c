@@ -175,6 +175,17 @@ static void test_loop_error_propagation(void){
     assert(run(&env, "i", &result) == EVAL_OK && result == 2);
     environment_free(&env);
 }
+static void test_infinite_loop_limit(void){
+    check_status("while (true) { }", EVAL_LOOP_LIMIT);
+    check_status("while (1) { let x = 1 }", EVAL_LOOP_LIMIT);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let i = 7", &result) == EVAL_OK);
+    assert(run(&env, "while (true) { i = i + 1 }", &result) == EVAL_LOOP_LIMIT);
+    assert(run(&env, "i > 7", &result) == EVAL_OK && result == 1);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -190,6 +201,7 @@ int main(void){
     test_while_inside_if();
     test_loop_body_scope();
     test_loop_error_propagation();
+    test_infinite_loop_limit();
     puts("while tests passed");
     return 0;
 }
