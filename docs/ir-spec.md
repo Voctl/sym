@@ -246,3 +246,29 @@ that use them):
   instruction-level return exits the invocation directly, so no
   extra unwinding convention exists in the IR itself.
 
+## 6. Functions, calls, and builtins
+
+- A **declaration** creates a module-level `IrFunction`; it is not an
+  instruction. Both `fn f(x) = expr` and `fn f(x) { ... }` lower to a
+  function whose body is the (wrapped) statement.
+- **Parameters** are bindings: `parameter_ids[i]` is initialized from
+  argument `i` at call entry, in the callee's own variable namespace.
+- **Recursion** is an ordinary user `CALL` to the function's own id;
+  the declaration is registered before its body is lowered. Mutual
+  recursion works for functions in the same block because the lowerer
+  (like the semantic analyzer and — since the hoisting alignment —
+  the AST evaluator) predeclares direct-child function declarations
+  for the whole block before lowering/executing any of them.
+- **Call depth** is limited by the interpreter to 256 nested user
+  calls; exceeding it is `RECURSION_LIMIT`, not a crash.
+- **Builtins** keep evaluator semantics: math domain/range errors
+  (errno `EDOM`/`ERANGE` or a non-finite result) are runtime errors.
+  `pow` is the only two-argument builtin. A user function that shares
+  a builtin's name is shadowed by the builtin in lowered code (the
+  lowerer emits `function_id == -1` by name).
+- The entry point for interpretation is the function **named** `main`.
+
+There is no function-value type in the IR: functions cannot be passed,
+returned, or stored. `CALL` targets are statically resolved ids (or
+builtin names), never computed values.
+
