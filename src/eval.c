@@ -38,6 +38,17 @@ static const BuiltinFunction builtins[] = {
     {"round", round}
 };
 
+int eval_is_builtin_function(const char *name){
+    if (!name || !name[0])
+        return 0;
+    if (strcmp(name, "pow") == 0)
+        return 1;
+    for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++){
+        if (strcmp(name, builtins[i].name) == 0)
+            return 1;
+    }
+    return 0;
+}
 static EvalStatus eval_node(const Expr *expr, const Environment *env, double *result, unsigned depth);
 static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double *result, unsigned depth);
 
