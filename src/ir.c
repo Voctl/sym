@@ -99,6 +99,7 @@ static void instruction_free(IrInstruction *instruction){
 static void function_free(IrFunction *function){
     free(function->name);
     free(function->parameter_ids);
+    free(function->captures);
     if (function->parameters){
         for (size_t i = 0; i < function->parameter_count; i++)
             free(function->parameters[i]);
