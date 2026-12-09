@@ -133,6 +133,7 @@ static IrLowerStatus add_function(IrModule *module, const char *name, char *cons
 }
 static void lower_expr(Lowerer *ctx, const Expr *expr, int *result);
 static void lower_stmt(Lowerer *ctx, const Stmt *stmt);
+static void finish_function(Lowerer *ctx);
 static int lower_number_value(const Expr *expr, double *value){
     char *end = NULL;
     errno = 0;
@@ -563,6 +564,29 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             return;
         emit_jump(ctx, label_condition);
         emit_label(ctx, label_exit);
+        return;
+    }
+    case STMT_FUNCTION: {
+        if (!stmt->as.function.body || !stmt->as.function.name || !stmt->as.function.name[0]){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        size_t index = 0;
+        IrLowerStatus status = add_function(ctx->module, stmt->as.function.name,
+            stmt->as.function.parameters, stmt->as.function.parameter_count, &index);
+        if (status != IR_LOWER_OK){
+            ctx->status = status;
+            return;
+        }
+        Lowerer child;
+        memset(&child, 0, sizeof(child));
+        child.module = ctx->module;
+        child.function_index = index;
+        child.last_temp = -1;
+        lower_stmt(&child, stmt->as.function.body);
+        finish_function(&child);
+        if (child.status != IR_LOWER_OK)
+            ctx->status = child.status;
         return;
     }
     default:
