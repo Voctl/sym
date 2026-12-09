@@ -375,6 +375,14 @@ static void test_else_if_execution(void){
 static void test_while_if_execution(void){
     check_both("{ let i = 0; let total = 0; while (i < 6) { if (i == 0 || i == 2 || i == 4) { total = total + 1 } i = i + 1 } total }", 3);
 }
+static void test_null_result_pointer(void){
+    Stmt *stmt = parse_stmt("42");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    assert(ir_interpret(module, NULL) == IR_INTERPRETER_INVALID_MODULE);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -419,6 +427,7 @@ int main(void){
     test_caller_frame_preserved();
     test_else_if_execution();
     test_while_if_execution();
+    test_null_result_pointer();
     puts("ir interpreter tests passed");
     return 0;
 }
