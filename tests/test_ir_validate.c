@@ -223,6 +223,13 @@ static void test_duplicate_labels(void){
     assert(ir_validate(module) == IR_VALID_DUPLICATE_LABEL);
     ir_module_free(module);
 }
+static void test_undefined_jump_target(void){
+    IrModule *module = manual_module(2);
+    init_result_slot(module);
+    at(module, 1)->op = IR_JUMP; at(module, 1)->label = 9;
+    assert(ir_validate(module) == IR_VALID_UNDEFINED_LABEL);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -236,6 +243,7 @@ int main(void){
     test_temporary_defined_on_both_paths();
     test_loop_body_temporary_after_loop();
     test_duplicate_labels();
+    test_undefined_jump_target();
     puts("ir validation tests passed");
     return 0;
 }
