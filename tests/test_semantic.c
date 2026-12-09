@@ -7,6 +7,8 @@
 #include "environment.h"
 #include "semantic.h"
 #include "tokenizer.h"
+#include "differentiate.h"
+#include "simplify.h"
 static Stmt *parse_stmt(const char *source){
     Lexer lexer;
     Parser parser;
@@ -316,6 +318,21 @@ static void test_analysis_does_not_mutate_environment(void){
     stmt_free(stmt);
     environment_free(&env);
 }
+static void test_symbolic_features_unaffected(void){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, "x * x + 1");
+    parser_init(&parser, &lexer);
+    Expr *expr = parser_parse_expression(&parser);
+    assert(expr != NULL);
+    Expr *derivative = NULL;
+    assert(expr_differentiate(expr, "x", &derivative) == DIFF_OK);
+    Expr *simplified = expr_simplify(expr);
+    assert(simplified != NULL);
+    expr_free(expr);
+    expr_free(derivative);
+    expr_free(simplified);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -350,6 +367,7 @@ int main(void){
     test_block_function_forward_reference();
     test_else_if_analysis();
     test_analysis_does_not_mutate_environment();
+    test_symbolic_features_unaffected();
     puts("semantic tests passed");
     return 0;
 }
