@@ -151,6 +151,28 @@ Stmt *stmt_if(Expr *condition, Stmt *then_branch, Stmt *else_branch){
     stmt->as.if_statement.else_branch = else_branch;
     return stmt;
 }
+Stmt *stmt_assign(const char *name, size_t length, Expr *value){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->as.assign.name = copy_string(name, length);
+    if (!stmt->as.assign.name){
+        free(stmt);
+        return NULL;
+    }
+    stmt->kind = STMT_ASSIGN;
+    stmt->as.assign.value = value;
+    return stmt;
+}
+Stmt *stmt_while(Expr *condition, Stmt *body){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->kind = STMT_WHILE;
+    stmt->as.while_statement.condition = condition;
+    stmt->as.while_statement.body = body;
+    return stmt;
+}
 void stmt_free(Stmt *stmt){
     if (!stmt)
         return;
