@@ -786,6 +786,16 @@ static void test_result_slot_initialized_first(void){
     }
     ir_module_free(module);
 }
+static void test_all_mov_target_result_slot(void){
+    IrModule *module = lower_ok("{ let x = 1; x = 2; if (x) { x } else { x = 3 } }");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(count_op(main_fn, IR_MOV) >= 2);
+    for (size_t i = 0; i < main_fn->instruction_count; i++){
+        if (main_fn->instructions[i].op == IR_MOV)
+            assert(main_fn->instructions[i].destination == 0);
+    }
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -850,6 +860,7 @@ int main(void){
     test_explicit_return_in_if_source();
     test_explicit_return_in_while_source();
     test_result_slot_initialized_first();
+    test_all_mov_target_result_slot();
     puts("ir tests passed");
     return 0;
 }
