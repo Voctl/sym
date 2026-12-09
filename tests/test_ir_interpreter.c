@@ -406,6 +406,9 @@ static void test_function_locals_isolated(void){
 static void test_parameter_shadowed_in_block(void){
     check_both("{ fn f(x) { { let x = 99 }; return x } f(7) }", 7);
 }
+static void test_recursive_parameter_independence(void){
+    check_both("{ fn sum(n) { if (n == 0) { return 0 } return n + sum(n - 1) } sum(20) }", 210);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -457,6 +460,7 @@ int main(void){
     test_independent_declarations_execution();
     test_function_locals_isolated();
     test_parameter_shadowed_in_block();
+    test_recursive_parameter_independence();
     puts("ir interpreter tests passed");
     return 0;
 }
