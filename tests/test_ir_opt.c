@@ -98,9 +98,26 @@ static void test_constant_propagation_execution(void){
     ir_module_free(module);
     ir_module_free(optimized);
 }
+static void test_copy_propagation_execution(void){
+    check_equiv("{ let x = 5; x }", 5);
+    IrModule *module = lower_ok("{ let x = 5; x }");
+    IrModule *optimized = NULL;
+    IrOptOptions options;
+    memset(&options, 0, sizeof(options));
+    options.copy_propagation = 1;
+    assert(ir_optimize_module(module, &options, &optimized) == IR_OPT_OK);
+    const IrFunction *main_fn = find_function(optimized, "main");
+    assert(main_fn->instructions[main_fn->instruction_count - 1].op == IR_RETURN);
+    assert(main_fn->instructions[main_fn->instruction_count - 1].source1 != 0);
+    double result = 0.0;
+    assert(ir_interpret(optimized, &result) == IR_INTERPRETER_OK && result == 5.0);
+    ir_module_free(module);
+    ir_module_free(optimized);
+}
 int main(void){
     test_constant_folding_execution();
     test_constant_propagation_execution();
+    test_copy_propagation_execution();
     puts("ir optimizer tests passed");
     return 0;
 }
