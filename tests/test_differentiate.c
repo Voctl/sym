@@ -196,6 +196,18 @@ static void test_input_unchanged_and_derivative_independent(void){
     environment_free(&env);
     expr_free(derivative);
 }
+static void test_invalid_built_expressions(void){
+    Expr *result = (Expr *)1;
+    Expr *bad_number = expr_number("12x", 3);
+    assert(bad_number != NULL);
+    assert(expr_differentiate(bad_number, "x", &result) == DIFF_INVALID_EXPRESSION);
+    assert(result == NULL);
+    expr_free(bad_number);
+    Expr *bad_unary = expr_unary(UNARY_NEGATIVE, NULL);
+    assert(bad_unary != NULL);
+    assert(expr_differentiate(bad_unary, "x", &result) == DIFF_INVALID_EXPRESSION);
+    expr_free(bad_unary);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -217,6 +229,7 @@ int main(void){
     test_unsupported_expressions();
     test_chain_rule();
     test_input_unchanged_and_derivative_independent();
+    test_invalid_built_expressions();
     puts("differentiation passed");
     return 0;
 }
