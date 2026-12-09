@@ -1034,6 +1034,13 @@ static void test_parameter_variable_ids(void){
     free(text);
     ir_module_free(module);
 }
+static void test_relet_same_scope_uses_store(void){
+    IrModule *module = lower_ok("{ let x = 1; let x = 2; x }");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(count_op(main_fn, IR_DECLARE) == 1);
+    assert(count_op(main_fn, IR_STORE) == 1);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1122,6 +1129,7 @@ int main(void){
     test_shadow_load_ids();
     test_assignment_resolves_nearest_id();
     test_parameter_variable_ids();
+    test_relet_same_scope_uses_store();
     puts("ir tests passed");
     return 0;
 }
