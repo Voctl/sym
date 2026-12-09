@@ -51,7 +51,10 @@ static void print_instruction(FILE *stream, const IrInstruction *instruction){
         fprintf(stream, "    %%%d = %s %%%d, %%%d\n", instruction->destination, binary_symbol(instruction->binary_op), instruction->source1, instruction->source2);
         break;
     case IR_CALL: {
-        fprintf(stream, "    %%%d = call %s(", instruction->destination, instruction->name ? instruction->name : "?");
+        if (instruction->function_id >= 0)
+            fprintf(stream, "    %%%d = call %s#%d(", instruction->destination, instruction->name ? instruction->name : "?", instruction->function_id);
+        else
+            fprintf(stream, "    %%%d = call %s(", instruction->destination, instruction->name ? instruction->name : "?");
         for (size_t i = 0; i < instruction->argument_count; i++)
             fprintf(stream, "%s%%%d", i ? ", " : "", instruction->arguments ? instruction->arguments[i] : -1);
         fputs(")\n", stream);
@@ -79,7 +82,7 @@ void ir_print(FILE *stream, const IrModule *module){
         return;
     for (size_t f = 0; f < module->function_count; f++){
         const IrFunction *function = &module->functions[f];
-        fprintf(stream, "function %s(", function->name ? function->name : "?");
+        fprintf(stream, "function %s#%d(", function->name ? function->name : "?", function->id);
         if (function->parameters){
             for (size_t i = 0; i < function->parameter_count; i++)
                 fprintf(stream, "%s%s", i ? ", " : "", function->parameters[i] ? function->parameters[i] : "?");

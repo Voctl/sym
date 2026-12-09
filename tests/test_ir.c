@@ -112,7 +112,7 @@ static void test_arithmetic_lowering(void){
 static void test_task_example_program(void){
     IrModule *module = lower_ok("{ let x = 10; let y = 20; let z = x + y * 2; z }");
     char *text = printed(module);
-    assert(strstr(text, "function main():") != NULL);
+    assert(strstr(text, "function main#0():") != NULL);
     assert(strstr(text, "%1 = const 10") != NULL);
     assert(strstr(text, "%2 = const 20") != NULL);
     assert(strstr(text, "declare z#") != NULL);
@@ -332,7 +332,7 @@ static void test_expression_bodied_function(void){
 static void test_printer_format(void){
     IrModule *module = lower_ok("42");
     char *text = printed(module);
-    assert(strcmp(text, "function main():\n    %0 = const 0\n    %1 = const 42\n    %0 = mov %1\n    return %0\n") == 0);
+    assert(strcmp(text, "function main#0():\n    %0 = const 0\n    %1 = const 42\n    %0 = mov %1\n    return %0\n") == 0);
     free(text);
     ir_module_free(module);
 }
@@ -399,7 +399,7 @@ static void test_call_lowering_names(void){
     assert(count_op(main_fn, IR_CALL) == 2);
     char *text = printed(module);
     assert(strstr(text, "call sqrt(") != NULL);
-    assert(strstr(text, "call missing_fn(") != NULL);
+    assert(strstr(text, "call missing_fn#0(") != NULL);
     free(text);
     ir_module_free(module);
 }

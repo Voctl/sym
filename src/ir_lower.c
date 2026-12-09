@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ir_lower.h"
+#include "eval.h"
 typedef struct {
     char *name;
     int id;
@@ -423,6 +424,7 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
         return;
     }
     instruction->destination = destination;
+    instruction->function_id = eval_is_builtin_function(expr->as.call.name) ? -1 : 0;
     instruction->name = copy_string(expr->as.call.name);
     instruction->arguments = arguments;
     instruction->argument_count = count;
