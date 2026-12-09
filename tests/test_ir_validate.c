@@ -555,6 +555,14 @@ static void test_negative_jump_label(void){
     assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
     ir_module_free(module);
 }
+static void test_sparse_temporary_ids(void){
+    IrModule *module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_CONST; at(module, 1)->destination = 99; at(module, 1)->constant_value = 3.0;
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 99;
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -597,6 +605,7 @@ int main(void){
     test_repeated_validation();
     test_null_instructions_array();
     test_negative_jump_label();
+    test_sparse_temporary_ids();
     puts("ir validation tests passed");
     return 0;
 }
