@@ -11,6 +11,7 @@
 #include "environment.h"
 #include "linenoise.h"
 #include "simplify.h"
+#include "differentiate.h"
 #include "ast_print.h"
 static int get_history_path(char *path, size_t size){
     const char *home = getenv("HOME");
@@ -51,6 +52,19 @@ static void handle_simplify(const Stmt *stmt){
     expr_print(stdout, result);
     putchar('\n');
     expr_free(result);
+}
+static int is_diff_call(const Stmt *stmt){
+    if (!stmt || stmt->kind != STMT_EXPRESSION) return 0;
+    const Expr *expr = stmt->as.expression;
+    return expr && expr->kind == EXPR_CALL && strcmp(expr->as.call.name, "diff") == 0;
+}
+static void handle_diff(const Stmt *stmt){
+    const Expr *call = stmt->as.expression;
+    if (call->as.call.argument_count != 2){
+        puts("error: diff expects exactly two arguments");
+        return;
+    }
+    puts("error: unsupported expression");
 }
 int repl(void){
     char history_path[4096];
@@ -101,6 +115,11 @@ int repl(void){
         linenoiseFree(input);
         if (is_simplify_call(stmt)){
             handle_simplify(stmt);
+            stmt_free(stmt);
+            continue;
+        }
+        if (is_diff_call(stmt)){
+            handle_diff(stmt);
             stmt_free(stmt);
             continue;
         }
