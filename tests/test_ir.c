@@ -198,6 +198,18 @@ static void test_return_lowering(void){
     free(bare);
     ir_module_free(module);
 }
+static void test_function_definitions_and_calls(void){
+    IrModule *module = lower_ok("{ fn add(a, b) { return a + b } add(1, 2) }");
+    assert(module->function_count == 2);
+    const IrFunction *add = find_function(module, "add");
+    assert(add != NULL);
+    assert(add->parameter_count == 2);
+    assert(strcmp(add->parameters[0], "a") == 0);
+    assert(strcmp(add->parameters[1], "b") == 0);
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(count_op(main_fn, IR_CALL) == 1);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -210,6 +222,7 @@ int main(void){
     test_if_lowering();
     test_while_lowering();
     test_return_lowering();
+    test_function_definitions_and_calls();
     puts("ir tests passed");
     return 0;
 }
