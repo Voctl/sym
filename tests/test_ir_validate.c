@@ -214,6 +214,15 @@ static void test_loop_body_temporary_after_loop(void){
     assert(ir_validate(module) == IR_VALID_UNDEFINED_TEMPORARY);
     ir_module_free(module);
 }
+static void test_duplicate_labels(void){
+    IrModule *module = manual_module(4);
+    init_result_slot(module);
+    at(module, 1)->op = IR_LABEL; at(module, 1)->label = 3;
+    at(module, 2)->op = IR_LABEL; at(module, 2)->label = 3;
+    at(module, 3)->op = IR_RETURN; at(module, 3)->source1 = 0;
+    assert(ir_validate(module) == IR_VALID_DUPLICATE_LABEL);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -226,6 +235,7 @@ int main(void){
     test_branch_only_temporary_after_merge();
     test_temporary_defined_on_both_paths();
     test_loop_body_temporary_after_loop();
+    test_duplicate_labels();
     puts("ir validation tests passed");
     return 0;
 }
