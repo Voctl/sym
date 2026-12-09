@@ -151,6 +151,16 @@ static void test_branch_scope_isolation(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 10);
     environment_free(&env);
 }
+static void test_branch_shadowing(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 1", &result) == EVAL_OK);
+    assert(run(&env, "if (true) { let x = 2; x } else { let x = 3; x }", &result) == EVAL_OK && result == 2);
+    assert(run(&env, "if (false) { let x = 2; x } else { let x = 3; x }", &result) == EVAL_OK && result == 3);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 1);
+    environment_free(&env);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -165,6 +175,7 @@ int main(void){
     test_else_if_chain();
     test_if_ast_structure();
     test_branch_scope_isolation();
+    test_branch_shadowing();
     puts("if tests passed");
     return 0;
 }
