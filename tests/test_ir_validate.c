@@ -278,6 +278,22 @@ static void test_unknown_opcode(void){
     assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
     ir_module_free(module);
 }
+static void test_invalid_operator_kinds(void){
+    IrModule *module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_BINARY; at(module, 1)->destination = 1; at(module, 1)->source1 = 0; at(module, 1)->source2 = 0;
+    at(module, 1)->binary_op = (BinaryOp)99;
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
+    ir_module_free(module);
+    module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_UNARY; at(module, 1)->destination = 1; at(module, 1)->source1 = 0;
+    at(module, 1)->unary_op = (UnaryOp)99;
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -296,6 +312,7 @@ int main(void){
     test_invalid_call_name();
     test_invalid_call_arguments();
     test_unknown_opcode();
+    test_invalid_operator_kinds();
     puts("ir validation tests passed");
     return 0;
 }
