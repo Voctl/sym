@@ -416,6 +416,9 @@ static void test_invalid_assignment_pipeline(void){
     stmt_free(stmt);
     check_lower_invalid("y = 10");
 }
+static void test_sibling_block_variables(void){
+    check_both("{ let total = 0; { let x = 10; total = total + x } { let x = 20; total = total + x } total }", 30);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -469,6 +472,7 @@ int main(void){
     test_parameter_shadowed_in_block();
     test_recursive_parameter_independence();
     test_invalid_assignment_pipeline();
+    test_sibling_block_variables();
     puts("ir interpreter tests passed");
     return 0;
 }
