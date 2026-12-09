@@ -17,7 +17,10 @@
  *  LABEL: label                   JUMP: label
  *  BRANCH: source1, label (jump when source1 != 0)
  *  RETURN: source1
- * Temporary and label ids are unique within one function.
+ *  MOV: destination, source1
+ * Temporary and label ids are unique within one function, except the
+ * per-function result slot, which is a mutable temporary rewritten by
+ * value-producing statements and read by the implicit return.
  */
 typedef enum {
     IR_CONST,
@@ -29,7 +32,8 @@ typedef enum {
     IR_LABEL,
     IR_JUMP,
     IR_BRANCH,
-    IR_RETURN
+    IR_RETURN,
+    IR_MOV
 } IrOp;
 typedef struct {
     IrOp op;
