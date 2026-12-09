@@ -3,21 +3,20 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
+#include <string.h>
 #include "tokenizer.h"
 #include "parser.h"
 #include "eval.h"
 #include "environment.h"
-#define MAX_INPUT 1024
-void takeInput(char *input){
-    printf("λ> ");
-    fflush(stdout);
-    if (fgets(input, MAX_INPUT, stdin) == NULL){
-        printf("\n");
-        exit(0);
-    }
-    input[strcspn(input, "\n")] = '\0';
+#include "linenoise.h"
+#include "simplify.h"
+#include "ast_print.h"
+static int get_history_path(char *path, size_t size){
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) return 0;
+    int len = snprintf(path, size, "%s/.sym_history", home);
+    return len > 0 && (size_t)len < size;
 }
 static void print_eval_error(EvalStatus status){
     switch (status){
@@ -27,25 +26,57 @@ static void print_eval_error(EvalStatus status){
     case EVAL_DIVISION_BY_ZERO: puts("error: division by zero"); break;
     case EVAL_MATH_ERROR: puts("error: math error"); break;
     case EVAL_OUT_OF_MEMORY: puts("error: out of memory"); break;
+    case EVAL_UNKNOWN_FUNCTION: puts("error: unknown function"); break;
+    case EVAL_ARGUMENT_COUNT: puts("error: invalid number of arguments"); break;
+    case EVAL_RECURSION_LIMIT: puts("error: maximum evaluation depth exceeded"); break;
     case EVAL_OK: break;
     }
 }
+static int is_simplify_call(const Stmt *stmt){
+    if (!stmt || stmt->kind != STMT_EXPRESSION) return 0;
+    const Expr *expr = stmt->as.expression;
+    return expr && expr->kind == EXPR_CALL && strcmp(expr->as.call.name, "simplify") == 0;
+}
+static void handle_simplify(const Stmt *stmt){
+    const Expr *call = stmt->as.expression;
+    if (call->as.call.argument_count != 1){
+        puts("error: simplify expects exactly one argument");
+        return;
+    }
+    Expr *result = expr_simplify(call->as.call.arguments[0]);
+    if (!result){
+        puts("error: out of memory");
+        return;
+    }
+    expr_print(stdout, result);
+    putchar('\n');
+    expr_free(result);
+}
 int repl(void){
-    char input[MAX_INPUT];
+    char history_path[4096];
+    int save_history = get_history_path(history_path, sizeof(history_path));
+    linenoiseHistorySetMaxLen(1000);
+    if (save_history) linenoiseHistoryLoad(history_path);
     Environment env;
     environment_init(&env);
     puts("Welcome to sym programming language REPL");
     puts("A lightweight language for symbolic and numerical mathematics");
     puts("Copyright (c) 2026, Voctl");
     puts("SPDX-License-Identifier: BSD-2-Clause\n");
-    while (1){
-        takeInput(input);
-        if (input[0] == '\0')
+    char *input;
+    while ((input = linenoise("λ> ")) != NULL){
+        if (input[0] == '\0'){
+            linenoiseFree(input);
             continue;
-        if (strcmp(input, "exit") == 0 || strcmp(input, "quit") == 0)
+        }
+        linenoiseHistoryAdd(input);
+        if (strcmp(input, "exit") == 0 || strcmp(input, "quit") == 0){
+            linenoiseFree(input);
             break;
+        }
         if (strcmp(input, "denis") == 0){
             puts("Holy Divine Intellect");
+            linenoiseFree(input);
             continue;
         }
         Lexer lexer;
@@ -55,6 +86,7 @@ int repl(void){
         Stmt *stmt = parser_parse_statement(&parser);
         if (!stmt){
             puts("error: invalid statement");
+            linenoiseFree(input);
             continue;
         }
         if (parser.current.kind != TOKEN_EOF){
@@ -62,6 +94,13 @@ int repl(void){
                 puts("error: invalid token");
             else
                 printf("error: unexpected token '%.*s'\n", (int)parser.current.length, parser.current.start);
+            stmt_free(stmt);
+            linenoiseFree(input);
+            continue;
+        }
+        linenoiseFree(input);
+        if (is_simplify_call(stmt)){
+            handle_simplify(stmt);
             stmt_free(stmt);
             continue;
         }
@@ -77,6 +116,7 @@ int repl(void){
             printf("%.15g\n", result);
     }
     environment_free(&env);
+    if (save_history) linenoiseHistorySave(history_path);
     puts("goodbye!");
     return 0;
 }

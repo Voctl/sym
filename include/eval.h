@@ -13,7 +13,10 @@ typedef enum {
     EVAL_UNDEFINED_SYMBOL,
     EVAL_DIVISION_BY_ZERO,
     EVAL_MATH_ERROR,
-    EVAL_OUT_OF_MEMORY
+    EVAL_OUT_OF_MEMORY,
+    EVAL_UNKNOWN_FUNCTION,
+    EVAL_ARGUMENT_COUNT,
+    EVAL_RECURSION_LIMIT
 } EvalStatus;
 EvalStatus eval_expression(const Expr *expr, const Environment *env, double *result);
 EvalStatus eval_statement(const Stmt *stmt, Environment *env, double *result);

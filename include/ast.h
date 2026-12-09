@@ -9,7 +9,8 @@ typedef enum {
     EXPR_NUMBER,
     EXPR_SYMBOL,
     EXPR_UNARY,
-    EXPR_BINARY
+    EXPR_BINARY,
+    EXPR_CALL
 } ExprKind;
 typedef enum {
     UNARY_POSITIVE,
@@ -38,11 +39,17 @@ struct Expr {
         struct { char *name; } symbol;
         struct { UnaryOp op; Expr *operand; } unary;
         struct { BinaryOp op; Expr *left; Expr *right; } binary;
+        struct {
+            char *name;
+            Expr **arguments;
+            size_t argument_count;
+        } call;
     } as;
 };
 typedef enum {
     STMT_EXPRESSION,
-    STMT_LET
+    STMT_LET,
+    STMT_FUNCTION
 } StmtKind;
 typedef struct Stmt Stmt;
 struct Stmt {
@@ -53,14 +60,22 @@ struct Stmt {
             char *name;
             Expr *initializer;
         } let;
+        struct {
+            char *name;
+            char **parameters;
+            size_t parameter_count;
+            Expr *body;
+        } function;
     } as;
 };
 Expr *expr_number(const char *lexeme, size_t length);
 Expr *expr_symbol(const char *name, size_t length);
 Expr *expr_unary(UnaryOp op, Expr *operand);
 Expr *expr_binary(BinaryOp op, Expr *left, Expr *right);
+Expr *expr_call(const char *name, size_t length, Expr **arguments, size_t argument_count);
 void expr_free(Expr *expr);
 Stmt *stmt_expression(Expr *expression);
 Stmt *stmt_let(const char *name, size_t length, Expr *initializer);
+Stmt *stmt_function(const char *name, size_t length, char **parameters, size_t parameter_count, Expr *body);
 void stmt_free(Stmt *stmt);
 #endif

@@ -2,13 +2,9 @@
  * Copyright (c) 2026, Voctl
  * SPDX-License-Identifier: BSD-2-Clause
  */
-
-/* ast node constructors and cleanup */
-
 #include <stdlib.h>
 #include <string.h>
 #include "ast.h"
-
 static char *copy_string(const char *src, size_t length){
     char *str = malloc(length + 1);
     if (!str)
@@ -17,91 +13,99 @@ static char *copy_string(const char *src, size_t length){
     str[length] = '\0';
     return str;
 }
-
 Expr *expr_number(const char *lexeme, size_t length){
-    Expr *expr = malloc(sizeof(*expr));
+    Expr *expr = calloc(1, sizeof(*expr));
     if (!expr)
         return NULL;
     expr->as.number.lexeme = copy_string(lexeme, length);
-    if (!expr->as.number.lexeme) {
+    if (!expr->as.number.lexeme){
         free(expr);
         return NULL;
     }
     expr->kind = EXPR_NUMBER;
     return expr;
 }
-
 Expr *expr_symbol(const char *name, size_t length){
-    Expr *expr = malloc(sizeof(*expr));
+    Expr *expr = calloc(1, sizeof(*expr));
     if (!expr)
         return NULL;
     expr->as.symbol.name = copy_string(name, length);
-    if (!expr->as.symbol.name) {
+    if (!expr->as.symbol.name){
         free(expr);
         return NULL;
     }
     expr->kind = EXPR_SYMBOL;
     return expr;
 }
-
 Expr *expr_unary(UnaryOp op, Expr *operand){
-    Expr *expr = malloc(sizeof(*expr));
+    Expr *expr = calloc(1, sizeof(*expr));
     if (!expr)
         return NULL;
     expr->kind = EXPR_UNARY;
     expr->as.unary.op = op;
     expr->as.unary.operand = operand;
-
     return expr;
 }
-
 Expr *expr_binary(BinaryOp op, Expr *left, Expr *right){
-    Expr *expr = malloc(sizeof(*expr));
+    Expr *expr = calloc(1, sizeof(*expr));
     if (!expr)
         return NULL;
     expr->kind = EXPR_BINARY;
     expr->as.binary.op = op;
     expr->as.binary.left = left;
     expr->as.binary.right = right;
-
     return expr;
 }
-
+Expr *expr_call(const char *name, size_t length, Expr **arguments, size_t argument_count){
+    Expr *expr = calloc(1, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->as.call.name = copy_string(name, length);
+    if (!expr->as.call.name){
+        free(expr);
+        return NULL;
+    }
+    expr->kind = EXPR_CALL;
+    expr->as.call.arguments = arguments;
+    expr->as.call.argument_count = argument_count;
+    return expr;
+}
 void expr_free(Expr *expr){
     if (!expr)
         return;
-
-    switch (expr->kind) {
+    switch (expr->kind){
     case EXPR_NUMBER:
         free(expr->as.number.lexeme);
         break;
-
     case EXPR_SYMBOL:
         free(expr->as.symbol.name);
         break;
-
     case EXPR_UNARY:
         expr_free(expr->as.unary.operand);
         break;
-
     case EXPR_BINARY:
         expr_free(expr->as.binary.left);
         expr_free(expr->as.binary.right);
+        break;
+    case EXPR_CALL:
+        free(expr->as.call.name);
+        for (size_t i = 0; i < expr->as.call.argument_count; i++)
+            expr_free(expr->as.call.arguments[i]);
+        free(expr->as.call.arguments);
         break;
     }
     free(expr);
 }
 Stmt *stmt_expression(Expr *expression){
-    Stmt *stmt = malloc(sizeof(*stmt));
+    Stmt *stmt = calloc(1, sizeof(*stmt));
     if (!stmt)
         return NULL;
     stmt->kind = STMT_EXPRESSION;
     stmt->as.expression = expression;
     return stmt;
 }
-
 Stmt *stmt_let(const char *name, size_t length, Expr *initializer){
-    Stmt *stmt = malloc(sizeof(*stmt));
+    Stmt *stmt = calloc(1, sizeof(*stmt));
     if (!stmt)
         return NULL;
     stmt->as.let.name = copy_string(name, length);
@@ -111,6 +115,21 @@ Stmt *stmt_let(const char *name, size_t length, Expr *initializer){
     }
     stmt->kind = STMT_LET;
     stmt->as.let.initializer = initializer;
+    return stmt;
+}
+Stmt *stmt_function(const char *name, size_t length, char **parameters, size_t parameter_count, Expr *body){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->as.function.name = copy_string(name, length);
+    if (!stmt->as.function.name){
+        free(stmt);
+        return NULL;
+    }
+    stmt->kind = STMT_FUNCTION;
+    stmt->as.function.parameters = parameters;
+    stmt->as.function.parameter_count = parameter_count;
+    stmt->as.function.body = body;
     return stmt;
 }
 void stmt_free(Stmt *stmt){
@@ -123,6 +142,13 @@ void stmt_free(Stmt *stmt){
     case STMT_LET:
         free(stmt->as.let.name);
         expr_free(stmt->as.let.initializer);
+        break;
+    case STMT_FUNCTION:
+        free(stmt->as.function.name);
+        for (size_t i = 0; i < stmt->as.function.parameter_count; i++)
+            free(stmt->as.function.parameters[i]);
+        free(stmt->as.function.parameters);
+        expr_free(stmt->as.function.body);
         break;
     }
     free(stmt);

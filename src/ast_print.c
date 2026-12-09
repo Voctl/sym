@@ -1,0 +1,82 @@
+/*
+ * Copyright (c) 2026, Voctl
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#include <stdio.h>
+#include "ast_print.h"
+static int precedence(const Expr *expr){
+    if (!expr) return 0;
+    switch (expr->kind){
+    case EXPR_NUMBER:
+    case EXPR_SYMBOL:
+    case EXPR_CALL:
+        return 5;
+    case EXPR_UNARY:
+        return 3;
+    case EXPR_BINARY:
+        switch (expr->as.binary.op){
+        case BINARY_ADD:
+        case BINARY_SUB:
+            return 1;
+        case BINARY_MUL:
+        case BINARY_DIV:
+            return 2;
+        case BINARY_POW:
+            return 4;
+        }
+    }
+    return 0;
+}
+static const char *binary_operator(BinaryOp op){
+    switch (op){
+    case BINARY_ADD: return "+";
+    case BINARY_SUB: return "-";
+    case BINARY_MUL: return "*";
+    case BINARY_DIV: return "/";
+    case BINARY_POW: return "^";
+    }
+    return "?";
+}
+static void print_node(FILE *stream, const Expr *expr, int parent_precedence, int right_child, BinaryOp parent_op){
+    if (!expr) return;
+    int current_precedence = precedence(expr);
+    int parentheses = current_precedence < parent_precedence;
+    if (current_precedence == parent_precedence && parent_precedence > 0){
+        if (parent_op == BINARY_POW)
+            parentheses = !right_child;
+        else
+            parentheses = right_child;
+    }
+    if (parentheses) fputc('(', stream);
+    switch (expr->kind){
+    case EXPR_NUMBER:
+        fputs(expr->as.number.lexeme, stream);
+        break;
+    case EXPR_SYMBOL:
+        fputs(expr->as.symbol.name, stream);
+        break;
+    case EXPR_UNARY:
+        fputc(expr->as.unary.op == UNARY_NEGATIVE ? '-' : '+', stream);
+        print_node(stream, expr->as.unary.operand, current_precedence, 0, BINARY_ADD);
+        break;
+    case EXPR_BINARY:
+        print_node(stream, expr->as.binary.left, current_precedence, 0, expr->as.binary.op);
+        fprintf(stream, " %s ", binary_operator(expr->as.binary.op));
+        print_node(stream, expr->as.binary.right, current_precedence, 1, expr->as.binary.op);
+        break;
+    case EXPR_CALL:
+        fputs(expr->as.call.name, stream);
+        fputc('(', stream);
+        for (size_t i = 0; i < expr->as.call.argument_count; i++){
+            if (i > 0) fputs(", ", stream);
+            print_node(stream, expr->as.call.arguments[i], 0, 0, BINARY_ADD);
+        }
+        fputc(')', stream);
+        break;
+    }
+    if (parentheses) fputc(')', stream);
+}
+void expr_print(FILE *stream, const Expr *expr){
+    if (!stream || !expr) return;
+    print_node(stream, expr, 0, 0, BINARY_ADD);
+}

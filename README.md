@@ -16,12 +16,12 @@ fn main() -> Int {
 ***current state***
 the lexer and initial test infrastructure are implemented. the parser, ast and mathematical engine are still being developed. expect things to change as the language takes shape.
 ***building***
-```sh
-make
+```
+cc -o nob nob.c
 ```
 ***running tests***
-```sh
-make -C tests test
+```
+./nob
 ```
 ***contributing***
 sym is open source and contributions are welcome. i'm interested in working with people who enjoy c, programming languages, compilers and mathematics. ideas, code reviews, bug reports and improvements are appreciated.
