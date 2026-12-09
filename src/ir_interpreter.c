@@ -18,6 +18,7 @@ typedef struct {
 } LabelEntry;
 typedef struct Frame {
     const IrFunction *function;
+    size_t function_index;
     struct Frame *parent_frame;
     int *temp_ids;
     size_t temp_count;
@@ -33,6 +34,7 @@ typedef struct {
     const IrModule *module;
     unsigned long long steps;
     Frame *top;
+    IrInterpreterDiagnostic *diag;
 } ExecCtx;
 static int compare_ints(const void *a, const void *b){
     int left = *(const int *)a;
@@ -359,14 +361,7 @@ static int try_builtin(const char *name, const double *arguments, size_t argumen
     return 0;
 }
 static const IrFunction *find_function(const IrModule *module, const char *name);
-static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, const double *arguments, size_t argument_count, unsigned depth, double *result);
-static const IrFunction *find_function_by_id(const IrModule *module, int id){
-    for (size_t i = 0; i < module->function_count; i++){
-        if (module->functions[i].id == id)
-            return &module->functions[i];
-    }
-    return NULL;
-}
+static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, size_t function_index, const double *arguments, size_t argument_count, unsigned depth, double *result);
 static IrInterpreterStatus call_function(ExecCtx *ctx, int function_id, const char *name, const double *arguments, size_t argument_count, unsigned depth, double *result){
     if (function_id < 0){
         IrInterpreterStatus builtin_status = IR_INTERPRETER_OK;
@@ -374,19 +369,29 @@ static IrInterpreterStatus call_function(ExecCtx *ctx, int function_id, const ch
             return builtin_status;
         return IR_INTERPRETER_UNDEFINED_FUNCTION;
     }
-    const IrFunction *function = find_function_by_id(ctx->module, function_id);
-    if (!function)
+    size_t function_index = 0;
+    int found = 0;
+    for (size_t i = 0; i < ctx->module->function_count; i++){
+        if (ctx->module->functions[i].id == function_id){
+            function_index = i;
+            found = 1;
+            break;
+        }
+    }
+    if (!found)
         return IR_INTERPRETER_UNDEFINED_FUNCTION;
+    const IrFunction *function = &ctx->module->functions[function_index];
     if (argument_count != function->parameter_count)
         return IR_INTERPRETER_INVALID_ARGUMENT_COUNT;
     if (depth >= MAX_CALL_DEPTH)
         return IR_INTERPRETER_RECURSION_LIMIT;
-    return execute_function(ctx, function, arguments, argument_count, depth + 1, result);
+    return execute_function(ctx, function, function_index, arguments, argument_count, depth + 1, result);
 }
-static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, const double *arguments, size_t argument_count, unsigned depth, double *result){
+static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, size_t function_index, const double *arguments, size_t argument_count, unsigned depth, double *result){
     Frame frame;
     memset(&frame, 0, sizeof(frame));
     frame.function = function;
+    frame.function_index = function_index;
     IrInterpreterStatus status = collect_temps(function, &frame.temp_ids, &frame.temp_count);
     if (status != IR_INTERPRETER_OK)
         return status;
@@ -437,6 +442,12 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
             break;
         }
         const IrInstruction *instruction = &function->instructions[pc];
+        if (ctx->diag){
+            ctx->diag->function_index = frame.function_index;
+            ctx->diag->instruction_index = pc;
+            ctx->diag->line = instruction->line;
+            ctx->diag->column = instruction->column;
+        }
         switch (instruction->op){
         case IR_CONST:
             temp_set(&frame, instruction->destination, instruction->constant_value);
@@ -546,24 +557,62 @@ static const IrFunction *find_function(const IrModule *module, const char *name)
     }
     return NULL;
 }
-IrInterpreterStatus ir_interpret(const IrModule *module, double *result){
-    if (!result)
+IrInterpreterStatus ir_interpret_diag(const IrModule *module, double *result, IrInterpreterDiagnostic *diagnostic){
+    if (diagnostic){
+        memset(diagnostic, 0, sizeof(*diagnostic));
+        diagnostic->function_index = SIZE_MAX;
+        diagnostic->instruction_index = SIZE_MAX;
+    }
+    if (!result){
+        if (diagnostic)
+            diagnostic->status = IR_INTERPRETER_INVALID_MODULE;
         return IR_INTERPRETER_INVALID_MODULE;
+    }
     *result = 0.0;
-    if (!module)
+    if (!module){
+        if (diagnostic)
+            diagnostic->status = IR_INTERPRETER_INVALID_MODULE;
         return IR_INTERPRETER_INVALID_MODULE;
-    IrValidateStatus validated = ir_validate(module);
-    if (validated == IR_VALID_OUT_OF_MEMORY)
+    }
+    IrValidateDiagnostic validation;
+    IrValidateStatus validated = ir_validate_diag(module, diagnostic ? &validation : NULL);
+    if (validated == IR_VALID_OUT_OF_MEMORY){
+        if (diagnostic)
+            diagnostic->status = IR_INTERPRETER_OUT_OF_MEMORY;
         return IR_INTERPRETER_OUT_OF_MEMORY;
-    if (validated != IR_VALID_OK)
+    }
+    if (validated != IR_VALID_OK){
+        if (diagnostic){
+            diagnostic->status = IR_INTERPRETER_INVALID_IR;
+            diagnostic->function_index = validation.function_index;
+            diagnostic->instruction_index = validation.instruction_index;
+            diagnostic->line = validation.line;
+            diagnostic->column = validation.column;
+        }
         return IR_INTERPRETER_INVALID_IR;
+    }
     const IrFunction *main_function = find_function(module, "main");
-    if (!main_function)
+    if (!main_function){
+        if (diagnostic)
+            diagnostic->status = IR_INTERPRETER_UNDEFINED_FUNCTION;
         return IR_INTERPRETER_UNDEFINED_FUNCTION;
+    }
+    size_t main_index = 0;
+    for (size_t i = 0; i < module->function_count; i++){
+        if (&module->functions[i] == main_function)
+            main_index = i;
+    }
     ExecCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.module = module;
-    return execute_function(&ctx, main_function, NULL, 0, 0, result);
+    ctx.diag = diagnostic;
+    IrInterpreterStatus status = execute_function(&ctx, main_function, main_index, NULL, 0, 0, result);
+    if (diagnostic && diagnostic->status == IR_INTERPRETER_OK)
+        diagnostic->status = status;
+    return status;
+}
+IrInterpreterStatus ir_interpret(const IrModule *module, double *result){
+    return ir_interpret_diag(module, result, NULL);
 }
 const char *ir_interpreter_status_string(IrInterpreterStatus status){
     switch (status){

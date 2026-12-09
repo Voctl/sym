@@ -24,6 +24,14 @@ typedef enum {
     IR_INTERPRETER_RECURSION_LIMIT,
     IR_INTERPRETER_OUT_OF_MEMORY
 } IrInterpreterStatus;
+typedef struct {
+    IrInterpreterStatus status;
+    size_t function_index;
+    size_t instruction_index;
+    size_t line;
+    size_t column;
+} IrInterpreterDiagnostic;
 IrInterpreterStatus ir_interpret(const IrModule *module, double *result);
+IrInterpreterStatus ir_interpret_diag(const IrModule *module, double *result, IrInterpreterDiagnostic *diagnostic);
 const char *ir_interpreter_status_string(IrInterpreterStatus status);
 #endif
