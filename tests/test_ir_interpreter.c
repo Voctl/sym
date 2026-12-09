@@ -658,6 +658,9 @@ static void test_closure_param_capture_rejected(void){
 static void test_call_between_redefinitions(void){
     check_both("{ fn f() = 1; let a = f(); fn f() = 2; a * 10 + f() }", 22);
 }
+static void test_mutual_call_before_declarations(void){
+    check_both("{ let r = even(2); fn even(n) { if (n == 0) { return true } return odd(n - 1) } fn odd(n) { if (n == 0) { return false } return even(n - 1) } r }", 1);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -723,6 +726,7 @@ int main(void){
     test_sparse_function_id_execution();
     test_forward_call_matches_evaluator();
     test_call_between_redefinitions();
+    test_mutual_call_before_declarations();
     test_function_shadow_in_else();
     test_triple_function_shadowing();
     test_function_shadow_in_loop();
