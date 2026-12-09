@@ -293,6 +293,21 @@ static void test_failure_clears_result(void){
         assert(result == NULL);
     }
 }
+static void test_deep_exponent_limit(void){
+    Expr *exponent = expr_number("2", 1);
+    assert(exponent != NULL);
+    for (int i = 0; i < 300; i++){
+        Expr *next = expr_unary(UNARY_NEGATIVE, exponent);
+        assert(next != NULL);
+        exponent = next;
+    }
+    Expr *expr = expr_binary(BINARY_POW, expr_symbol("x", 1), exponent);
+    assert(expr != NULL);
+    Expr *result = (Expr *)1;
+    assert(expr_differentiate(expr, "x", &result) == DIFF_INVALID_EXPRESSION);
+    assert(result == NULL);
+    expr_free(expr);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -323,6 +338,7 @@ int main(void){
     test_power_edge_cases();
     test_builtin_combinations();
     test_failure_clears_result();
+    test_deep_exponent_limit();
     puts("differentiation passed");
     return 0;
 }
