@@ -154,6 +154,16 @@ static void test_while_inside_if(void){
     check("{ let i = 0; if (true) { while (i < 4) { i = i + 1 } } i }", 4);
     check("{ let i = 0; if (false) { while (i < 4) { i = i + 1 } } else { i = 99 } i }", 99);
 }
+static void test_loop_body_scope(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let i = 0", &result) == EVAL_OK);
+    assert(run(&env, "while (i < 3) { let t = i * 2; i = i + 1; t }", &result) == EVAL_OK && result == 4);
+    assert(run(&env, "t", &result) == EVAL_UNDEFINED_SYMBOL);
+    assert(run(&env, "i", &result) == EVAL_OK && result == 3);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -167,6 +177,7 @@ int main(void){
     test_nested_loops();
     test_if_inside_while();
     test_while_inside_if();
+    test_loop_body_scope();
     puts("while tests passed");
     return 0;
 }
