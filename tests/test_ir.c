@@ -210,6 +210,14 @@ static void test_function_definitions_and_calls(void){
     assert(count_op(main_fn, IR_CALL) == 1);
     ir_module_free(module);
 }
+static void test_recursive_function_lowering(void){
+    IrModule *module = lower_ok("fn fact(n) { if (n <= 1) { return 1 } return n * fact(n - 1) }");
+    const IrFunction *fact = find_function(module, "fact");
+    assert(fact != NULL);
+    assert(count_op(fact, IR_CALL) == 1);
+    assert(count_op(fact, IR_RETURN) >= 2);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -223,6 +231,7 @@ int main(void){
     test_while_lowering();
     test_return_lowering();
     test_function_definitions_and_calls();
+    test_recursive_function_lowering();
     puts("ir tests passed");
     return 0;
 }
