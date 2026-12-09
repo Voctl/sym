@@ -323,6 +323,15 @@ static void test_deep_nested_while_limit(void){
         strcat(source, " }");
     check_status(source, EVAL_RECURSION_LIMIT);
 }
+static void test_assign_in_deep_blocks(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 1", &result) == EVAL_OK);
+    assert(run(&env, "{ { { x = x + 10 } } }", &result) == EVAL_OK);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 11);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -353,6 +362,7 @@ int main(void){
     test_large_loop_under_limit();
     test_loop_budget_resets_between_statements();
     test_deep_nested_while_limit();
+    test_assign_in_deep_blocks();
     puts("while tests passed");
     return 0;
 }
