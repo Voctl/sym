@@ -74,9 +74,20 @@ static void test_reassignment_and_parent_scope(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 40);
     environment_free(&env);
 }
+static void test_assign_updates_nearest_binding(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 1", &result) == EVAL_OK);
+    assert(run(&env, "{ let x = 2; x = 99; x }", &result) == EVAL_OK && result == 99);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 1);
+    check("{ let x = 5; { x = 6; x } }", 6);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
+    test_assign_updates_nearest_binding();
     puts("while tests passed");
     return 0;
 }
