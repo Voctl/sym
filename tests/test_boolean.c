@@ -78,11 +78,21 @@ static void test_truthiness(void){
     check("!0.5", 0);
     check("!(-2)", 0);
 }
+static void test_short_circuit(void){
+    check("false && undefined_symbol", 0);
+    check("true || undefined_symbol", 1);
+    check("false && (1 / 0)", 0);
+    check("true || (1 / 0)", 1);
+    check("false && unknown_function(1)", 0);
+    check("0 && sqrt(-1)", 0);
+    check("1 || sqrt(-1)", 1);
+}
 int main(void){
     test_literals();
     test_not();
     test_and_or();
     test_truthiness();
+    test_short_circuit();
     puts("boolean tests passed");
     return 0;
 }
