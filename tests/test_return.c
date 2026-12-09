@@ -77,11 +77,22 @@ static void test_factorial_example(void){
     assert(run(&env, "factorial(5)", &result) == EVAL_OK && result == 120);
     environment_free(&env);
 }
+static void test_after_return_not_executed(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let counter = 0", &result) == EVAL_OK);
+    assert(run(&env, "fn f() { return 7; counter = 99 }", &result) == EVAL_OK);
+    assert(run(&env, "f()", &result) == EVAL_OK && result == 7);
+    assert(run(&env, "counter", &result) == EVAL_OK && result == 0);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
     test_block_bodied_return();
     test_factorial_example();
+    test_after_return_not_executed();
     puts("return tests passed");
     return 0;
 }
