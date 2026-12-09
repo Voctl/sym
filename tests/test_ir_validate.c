@@ -252,6 +252,25 @@ static void test_invalid_call_name(void){
     assert(ir_validate(module) == IR_VALID_INVALID_CALL);
     ir_module_free(module);
 }
+static void test_invalid_call_arguments(void){
+    IrModule *module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_CALL; at(module, 1)->destination = 1; at(module, 1)->name = dup_text("sin");
+    at(module, 1)->argument_count = 1;
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_INVALID_CALL);
+    ir_module_free(module);
+    module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_CALL; at(module, 1)->destination = 1; at(module, 1)->name = dup_text("sin");
+    at(module, 1)->arguments = calloc(1, sizeof(int));
+    assert(at(module, 1)->arguments != NULL);
+    at(module, 1)->arguments[0] = -3;
+    at(module, 1)->argument_count = 1;
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -268,6 +287,7 @@ int main(void){
     test_undefined_jump_target();
     test_undefined_branch_target();
     test_invalid_call_name();
+    test_invalid_call_arguments();
     puts("ir validation tests passed");
     return 0;
 }
