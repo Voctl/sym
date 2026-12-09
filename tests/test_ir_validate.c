@@ -320,6 +320,12 @@ static void test_missing_operands(void){
     assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
     ir_module_free(module);
 }
+static void test_function_without_return(void){
+    IrModule *module = manual_module(1);
+    init_result_slot(module);
+    assert(ir_validate(module) == IR_VALID_INVALID_RETURN);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -340,6 +346,7 @@ int main(void){
     test_unknown_opcode();
     test_invalid_operator_kinds();
     test_missing_operands();
+    test_function_without_return();
     puts("ir validation tests passed");
     return 0;
 }
