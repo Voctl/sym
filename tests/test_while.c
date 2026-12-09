@@ -190,6 +190,15 @@ static void test_nested_loop_total_limit(void){
     check_status("{ let i = 0; while (i < 400) { let j = 0; while (j < 400) { j = j + 1 } i = i + 1 } }", EVAL_LOOP_LIMIT);
     check("{ let i = 0; while (i < 100) { let j = 0; while (j < 100) { j = j + 1 } i = i + 1 } i }", 100);
 }
+static void test_syntax_errors(void){
+    const char *sources[] = {
+        "while true { 1 }", "while (true) 1", "while () { 1 }",
+        "while (true) { 1 ", "x + 1 = 5", "1 = 5", "x = = 5",
+        "x = ", "while (true) { 1 } else { 2 }"
+    };
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
+        check_status(sources[i], EVAL_INVALID_EXPRESSION);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -207,6 +216,7 @@ int main(void){
     test_loop_error_propagation();
     test_infinite_loop_limit();
     test_nested_loop_total_limit();
+    test_syntax_errors();
     puts("while tests passed");
     return 0;
 }
