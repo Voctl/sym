@@ -359,6 +359,10 @@ static void test_parameter_shadows_outer(void){
 static void test_combined_control_flow(void){
     check_semantic("fn f(n) { let i = 0; let acc = 0; while (i < n) { if (i == 3) { return acc } acc = acc + i; i = i + 1 } return acc }", SEMANTIC_OK);
 }
+static void test_dead_branch_still_checked(void){
+    check_semantic("if (false) { missing } else { 1 }", SEMANTIC_UNDEFINED_VARIABLE);
+    check_semantic("if (true) { 1 } else { missing_function() }", SEMANTIC_UNDEFINED_FUNCTION);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -400,6 +404,7 @@ int main(void){
     test_null_expression_operand();
     test_parameter_shadows_outer();
     test_combined_control_flow();
+    test_dead_branch_still_checked();
     puts("semantic tests passed");
     return 0;
 }
