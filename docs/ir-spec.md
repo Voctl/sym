@@ -76,3 +76,89 @@ single-definition temps):
 
 Consumers must therefore treat `%0` as an ordinary mutable local slot,
 not as an SSA value.
+
+## 4. Instruction set
+
+| Opcode | Operands (fields) | Defines temp | Can fail at runtime |
+|---|---|---|---|
+| `IR_CONST` | `destination`, `constant_value` | yes | no |
+| `IR_MOV` | `destination`, `source1` | yes | no |
+| `IR_LOAD` | `destination`, `variable_id`, `name` | yes | undefined binding (see §9) |
+| `IR_STORE` | `variable_id`, `source1`, `name` | no | undefined binding |
+| `IR_DECLARE` | `variable_id`, `source1`, `name` | no | no (creates binding) |
+| `IR_UNARY` | `destination`, `source1`, `unary_op` | yes | no |
+| `IR_BINARY` | `destination`, `source1`, `source2`, `binary_op` | yes | yes (see §4.7) |
+| `IR_CALL` | `destination`, `function_id`, `name`, `arguments[]` | yes | yes |
+| `IR_LABEL` | `label` | no | no |
+| `IR_JUMP` | `label` | no | no |
+| `IR_BRANCH` | `source1`, `label` | no | no |
+| `IR_RETURN` | `source1` | no | no |
+
+Unused operand fields for an opcode must be ignored by consumers; the
+lowerer writes `-1` into them. `name` is debug metadata on every opcode
+that carries it and is required to be non-empty by the validator.
+
+Elimination/reordering safety is per-opcode below. Unless stated, an
+instruction may be moved only within straight-line code where the
+operands it reads are not redefined in between.
+
+### 4.1 `CONST` — `%d = const C`
+
+Sets temp `destination` to the double `constant_value`. No side
+effects; never fails. Freely eliminable if its result is unused (it is
+pure), subject to the result-slot rule in §10.
+
+### 4.2 `MOV` — `%d = mov %s`
+
+Copies temp `source1` into `destination`. No side effects; never fails.
+Eliminable when the destination is unused — except `MOV` into `%0`,
+which the optimizer conservatively preserves (see §10).
+
+### 4.3 `LOAD` — `%d = load name#vid`
+
+Reads variable binding `variable_id` (the `name` is debug only) into
+`destination`. Fails the whole interpretation with
+`UNDEFINED_VARIABLE` if the binding is not defined on the executed path
+(the validator normally rejects such IR earlier). No side effects.
+Eliminable only under the same definedness guarantee.
+
+### 4.4 `STORE` — `store name#vid, %s`
+
+Writes temp `source1` into the **existing** binding `variable_id`;
+fails with `UNDEFINED_VARIABLE` if it is not defined on this path.
+This is an observable side effect: `STORE` must never be eliminated,
+and value-producing statements that store must not be reordered across
+other stores to the same binding.
+
+### 4.5 `DECLARE` — `declare name#vid, %s`
+
+Creates (or, only in hand-built IR, re-initializes) binding
+`variable_id` with the value of temp `source1`; marks it defined.
+Observable for later loads/stores and for captures: never eliminate.
+Duplicate `DECLARE`s of one id in a function are rejected by the
+validator, so a binding is created at most once statically even though
+a loop may execute the same `DECLARE` repeatedly (re-initializing the
+same slot each iteration).
+
+### 4.6 `UNARY` — `%d = op %s`
+
+`+x` is identity (the lowerer emits no instruction for unary plus),
+`-x` negates, `!x` yields `1.0` if `x == 0.0` else `0.0` (`-0.0`
+compares equal to `0.0`). No side effects; cannot fail for finite
+inputs, and all runtime values are finite (§8). Eliminable if unused.
+
+### 4.7 `BINARY` — `%d = op %a, %b`
+
+Arithmetic (`+ - * / ^`): IEEE double arithmetic. Division by zero
+(including `-0.0` divisors) is a runtime error, as is any non-finite
+result (overflow, `pow` domain/range errors). Comparisons yield
+`1.0`/`0.0` and cannot fail. Logical `&&`/`||` yield normalized
+`1.0`/`0.0`. The lowerer nevertheless implements `&&`/`||` with
+branches (§5); a direct `IR_BINARY` logical instruction is only
+produced on the evaluated-right path and by hand-built IR.
+
+Elimination: only comparison/logical ops and operations on known
+constants whose folded result is finite are treated as removable by
+the optimizer; arithmetic that could overflow or divide by zero is
+kept (§10).
+
