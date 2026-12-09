@@ -134,6 +134,16 @@ static void test_nested(void){
     check("!((1 < 2) && (3 < 4))", 0);
     check("((true))", 1);
 }
+static void test_comparison_combinations(void){
+    check("1 < 2 && 2 < 3", 1);
+    check("1 < 2 && 3 < 2", 0);
+    check("1 > 2 || 3 > 2", 1);
+    check("!(1 == 1)", 0);
+    check("!2 == 1", 0);
+    check("!(2 == 1)", 1);
+    check("1 <= 1 && 2 >= 2 && 1 != 2", 1);
+    check("true == 1 && false == 0", 1);
+}
 int main(void){
     test_literals();
     test_not();
@@ -144,6 +154,7 @@ int main(void){
     test_precedence();
     test_precedence_structure();
     test_nested();
+    test_comparison_combinations();
     puts("boolean tests passed");
     return 0;
 }
