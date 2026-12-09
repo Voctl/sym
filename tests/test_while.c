@@ -337,6 +337,11 @@ static void test_while_in_block_result(void){
     check("{ let i = 0; while (i < 2) { i = i + 1 }; 99 }", 99);
     check("while (false) { 1 };", 0);
 }
+static void test_assignment_is_not_expression(void){
+    check_status("let x = 1; ", EVAL_OK);
+    check_status("{ let x = 1; if (x = 5) { 1 } }", EVAL_INVALID_EXPRESSION);
+    check_status("{ let x = 1; let y = x = 5; y }", EVAL_INVALID_EXPRESSION);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -369,6 +374,7 @@ int main(void){
     test_deep_nested_while_limit();
     test_assign_in_deep_blocks();
     test_while_in_block_result();
+    test_assignment_is_not_expression();
     puts("while tests passed");
     return 0;
 }
