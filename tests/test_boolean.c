@@ -110,6 +110,22 @@ static void test_precedence(void){
     check("1 + 1 == 2 && 2 * 3 == 6", 1);
     check("1 == 2 || 3 == 3 && false", 0);
 }
+static void test_precedence_structure(void){
+    Expr *expr = parse_expr("a || b && c");
+    assert(expr->kind == EXPR_BINARY && expr->as.binary.op == BINARY_OR);
+    assert(expr->as.binary.right->kind == EXPR_BINARY);
+    assert(expr->as.binary.right->as.binary.op == BINARY_AND);
+    expr_free(expr);
+    expr = parse_expr("a && b || c");
+    assert(expr->as.binary.op == BINARY_OR);
+    assert(expr->as.binary.left->as.binary.op == BINARY_AND);
+    expr_free(expr);
+    expr = parse_expr("!a == b");
+    assert(expr->as.binary.op == BINARY_EQ);
+    assert(expr->as.binary.left->kind == EXPR_UNARY);
+    assert(expr->as.binary.left->as.unary.op == UNARY_NOT);
+    expr_free(expr);
+}
 int main(void){
     test_literals();
     test_not();
@@ -118,6 +134,7 @@ int main(void){
     test_short_circuit();
     test_right_operand_evaluated_when_needed();
     test_precedence();
+    test_precedence_structure();
     puts("boolean tests passed");
     return 0;
 }
