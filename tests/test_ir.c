@@ -323,6 +323,13 @@ static void test_expression_bodied_function(void){
     assert(count_op(fn, IR_RETURN) == 1);
     ir_module_free(module);
 }
+static void test_printer_format(void){
+    IrModule *module = lower_ok("42");
+    char *text = printed(module);
+    assert(strcmp(text, "function main():\n    %0 = const 42\n    return %0\n") == 0);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -345,6 +352,7 @@ int main(void){
     test_empty_block_and_function();
     test_nested_function_lowering();
     test_expression_bodied_function();
+    test_printer_format();
     puts("ir tests passed");
     return 0;
 }
