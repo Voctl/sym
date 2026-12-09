@@ -109,5 +109,6 @@ Stmt *stmt_block(Stmt **statements, size_t statement_count);
 Stmt *stmt_if(Expr *condition, Stmt *then_branch, Stmt *else_branch);
 Stmt *stmt_assign(const char *name, size_t length, Expr *value);
 Stmt *stmt_while(Expr *condition, Stmt *body);
+Stmt *stmt_return(Expr *value);
 void stmt_free(Stmt *stmt);
 #endif

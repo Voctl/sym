@@ -173,6 +173,14 @@ Stmt *stmt_while(Expr *condition, Stmt *body){
     stmt->as.while_statement.body = body;
     return stmt;
 }
+Stmt *stmt_return(Expr *value){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->kind = STMT_RETURN;
+    stmt->as.return_statement.value = value;
+    return stmt;
+}
 void stmt_free(Stmt *stmt){
     if (!stmt)
         return;
