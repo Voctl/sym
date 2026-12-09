@@ -891,6 +891,20 @@ static void test_manual_self_call_valid(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_capture_source_missing(void){
+    IrModule *module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_LOAD; at(module, 1)->destination = 1; at(module, 1)->variable_id = 0; at(module, 1)->name = dup_text("x");
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 1;
+    module->functions[0].captures = calloc(1, sizeof(IrCapture));
+    assert(module->functions[0].captures != NULL);
+    module->functions[0].captures[0].local_id = 0;
+    module->functions[0].captures[0].function_id = 99;
+    module->functions[0].captures[0].variable_id = 0;
+    module->functions[0].capture_count = 1;
+    assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -962,6 +976,7 @@ int main(void){
     test_lowered_mutual_recursion_valid();
     test_user_call_debug_name_ignored();
     test_sparse_function_id_valid();
+    test_capture_source_missing();
     test_lowered_nested_functions_valid();
     test_manual_self_call_valid();
     puts("ir validation tests passed");
