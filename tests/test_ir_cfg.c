@@ -109,12 +109,33 @@ static void test_unreachable_blocks(void){
     ir_cfg_free(cfg);
     ir_module_free(module);
 }
+static void test_malformed_cfg_rejected(void){
+    IrCfg *cfg = (IrCfg *)1;
+    assert(ir_cfg_build(NULL, &cfg) == IR_CFG_INVALID_MODULE);
+    assert(cfg == NULL);
+    IrModule *module = lower_ok("if (true) { 1 } else { 2 }");
+    IrFunction *main_fn = &module->functions[0];
+    int first_label = -1;
+    for (size_t i = 0; i < main_fn->instruction_count; i++){
+        if (main_fn->instructions[i].op == IR_LABEL){
+            if (first_label < 0)
+                first_label = main_fn->instructions[i].label;
+            else
+                main_fn->instructions[i].label = first_label;
+        }
+    }
+    assert(first_label >= 0);
+    assert(ir_cfg_build(module, &cfg) == IR_CFG_INVALID_IR);
+    assert(cfg == NULL);
+    ir_module_free(module);
+}
 int main(void){
     test_straight_line();
     test_if_else_cfg();
     test_while_cfg_and_loop();
     test_nested_loops_and_dominators();
     test_unreachable_blocks();
+    test_malformed_cfg_rejected();
     puts("ir cfg tests passed");
     return 0;
 }
