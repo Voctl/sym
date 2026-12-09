@@ -508,6 +508,9 @@ static void test_loop_local_assignment_execution(void){
 static void test_relet_execution(void){
     check_both("{ let x = 1; let x = 2; x }", 2);
 }
+static void test_inner_assignment_preserves_outer(void){
+    check_both("{ let x = 1; { let x = 2; x = 3 }; x }", 1);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -576,6 +579,7 @@ int main(void){
     test_nested_function_execution();
     test_loop_local_assignment_execution();
     test_relet_execution();
+    test_inner_assignment_preserves_outer();
     puts("ir interpreter tests passed");
     return 0;
 }
