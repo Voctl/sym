@@ -147,12 +147,58 @@ static void test_unreachable_elimination(void){
     ir_module_free(module);
     ir_module_free(optimized);
 }
+static void test_dead_code_elimination(void){
+    check_equiv("{ fn f() { let x = 1 < 2; return 7 } f() }", 7);
+    IrModule *module = ir_module_new();
+    assert(module != NULL);
+    module->functions = calloc(1, sizeof(*module->functions));
+    assert(module->functions != NULL);
+    module->function_count = 1;
+    IrFunction *fn = &module->functions[0];
+    fn->name = malloc(5);
+    assert(fn->name != NULL);
+    memcpy(fn->name, "main", 5);
+    fn->lexical_parent_id = -1;
+    fn->instructions = calloc(4, sizeof(IrInstruction));
+    assert(fn->instructions != NULL);
+    fn->instruction_count = 4;
+    for (size_t i = 0; i < 4; i++){
+        fn->instructions[i].destination = -1;
+        fn->instructions[i].source1 = -1;
+        fn->instructions[i].source2 = -1;
+        fn->instructions[i].label = -1;
+        fn->instructions[i].variable_id = -1;
+        fn->instructions[i].function_id = -1;
+    }
+    fn->instructions[0].op = IR_CONST; fn->instructions[0].destination = 0;
+    fn->instructions[1].op = IR_CONST; fn->instructions[1].destination = 1; fn->instructions[1].constant_value = 5.0;
+    fn->instructions[2].op = IR_CONST; fn->instructions[2].destination = 2; fn->instructions[2].constant_value = 7.0;
+    fn->instructions[3].op = IR_RETURN; fn->instructions[3].source1 = 2;
+    IrModule *optimized = NULL;
+    IrOptOptions options;
+    memset(&options, 0, sizeof(options));
+    options.dead_code = 1;
+    assert(ir_optimize_module(module, &options, &optimized) == IR_OPT_OK);
+    assert(count_op(find_function(optimized, "main"), IR_CONST) == 2);
+    double optimized_result = 0.0;
+    assert(ir_interpret(optimized, &optimized_result) == IR_INTERPRETER_OK && optimized_result == 7.0);
+    ir_module_free(module);
+    ir_module_free(optimized);
+    check_equiv("{ fn g() { return 1 } g(); 7 }", 7);
+    module = lower_ok("{ fn g() { return 1 } g(); 7 }");
+    optimized = NULL;
+    assert(ir_optimize_module(module, &options, &optimized) == IR_OPT_OK);
+    assert(count_op(find_function(optimized, "main"), IR_CALL) == 1);
+    ir_module_free(module);
+    ir_module_free(optimized);
+}
 int main(void){
     test_constant_folding_execution();
     test_constant_propagation_execution();
     test_copy_propagation_execution();
     test_algebraic_identities();
     test_unreachable_elimination();
+    test_dead_code_elimination();
     puts("ir optimizer tests passed");
     return 0;
 }
