@@ -775,6 +775,17 @@ static void test_explicit_return_in_while_source(void){
     assert(fn->instructions[first_return].source1 != 0);
     ir_module_free(module);
 }
+static void test_result_slot_initialized_first(void){
+    IrModule *module = lower_ok("{ fn f() { return 1 } fn g(x) = x }");
+    for (size_t i = 0; i < module->function_count; i++){
+        const IrFunction *fn = &module->functions[i];
+        assert(fn->instruction_count > 0);
+        assert(fn->instructions[0].op == IR_CONST);
+        assert(fn->instructions[0].destination == 0);
+        assert(fn->instructions[0].constant_value == 0.0);
+    }
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -838,6 +849,7 @@ int main(void){
     test_while_body_ending_with_let();
     test_explicit_return_in_if_source();
     test_explicit_return_in_while_source();
+    test_result_slot_initialized_first();
     puts("ir tests passed");
     return 0;
 }
