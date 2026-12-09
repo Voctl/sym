@@ -256,6 +256,10 @@ static void test_empty_nested_blocks(void){
     check("{ {}; 5 }", 5);
     check("{ 5; {} }", 0);
 }
+static void test_block_trailing_semicolon(void){
+    check("{ 42 };", 42);
+    check("{ let x = 3; x };", 3);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -282,6 +286,7 @@ int main(void){
     test_nested_error_cleanup();
     test_block_ending_with_function();
     test_empty_nested_blocks();
+    test_block_trailing_semicolon();
     puts("block tests passed");
     return 0;
 }
