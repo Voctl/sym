@@ -102,6 +102,14 @@ static void test_right_operand_evaluated_when_needed(void){
     check_status("!undefined_symbol", EVAL_UNDEFINED_SYMBOL);
     check_status("undefined_symbol && false", EVAL_UNDEFINED_SYMBOL);
 }
+static void test_precedence(void){
+    check("true || false && false", 1);
+    check("false && true || true", 1);
+    check("true || true && false", 1);
+    check("false || true && false", 0);
+    check("1 + 1 == 2 && 2 * 3 == 6", 1);
+    check("1 == 2 || 3 == 3 && false", 0);
+}
 int main(void){
     test_literals();
     test_not();
@@ -109,6 +117,7 @@ int main(void){
     test_truthiness();
     test_short_circuit();
     test_right_operand_evaluated_when_needed();
+    test_precedence();
     puts("boolean tests passed");
     return 0;
 }
