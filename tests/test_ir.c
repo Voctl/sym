@@ -1193,6 +1193,19 @@ static void test_function_in_loop_id(void){
     assert(module->functions[1].id == 1);
     ir_module_free(module);
 }
+static void test_nested_call_resolves_outer_id(void){
+    IrModule *module = lower_ok("{ fn helper() { return 1 } fn outer() { fn inner() { return helper() } return inner() } }");
+    const IrFunction *inner = find_function(module, "inner");
+    const IrFunction *helper = find_function(module, "helper");
+    assert(inner != NULL && helper != NULL);
+    int found = 0;
+    for (size_t i = 0; i < inner->instruction_count; i++){
+        if (inner->instructions[i].op == IR_CALL && inner->instructions[i].function_id == helper->id)
+            found = 1;
+    }
+    assert(found);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1295,6 +1308,7 @@ int main(void){
     test_function_id_allocation_order();
     test_redefinition_predeclared_ids();
     test_function_in_loop_id();
+    test_nested_call_resolves_outer_id();
     puts("ir tests passed");
     return 0;
 }
