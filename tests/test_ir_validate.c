@@ -856,6 +856,11 @@ static void test_negative_function_id(void){
     assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
     ir_module_free(module);
 }
+static void test_lowered_mutual_recursion_valid(void){
+    IrModule *module = lower_ok("{ fn even(n) { if (n == 0) { return true } return odd(n - 1) } fn odd(n) { if (n == 0) { return false } return even(n - 1) } even(4) }");
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -924,6 +929,7 @@ int main(void){
     test_function_id_minus_two();
     test_builtin_name_case_sensitive();
     test_negative_function_id();
+    test_lowered_mutual_recursion_valid();
     puts("ir validation tests passed");
     return 0;
 }
