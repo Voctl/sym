@@ -301,6 +301,13 @@ static void test_arithmetic_operands(void){
     check("10 / 2 == 5 && !(10 / 2 == 6)", 1);
     check("2 ^ 3 == 8 && true", 1);
 }
+static void test_boolean_arguments(void){
+    check("sqrt(true)", 1);
+    check("sin(false)", 0);
+    check("abs(false)", 0);
+    check("pow(2, true)", 2);
+    check("pow(2, false)", 1);
+}
 int main(void){
     test_literals();
     test_not();
@@ -324,6 +331,7 @@ int main(void){
     test_short_circuit_nested();
     test_not_with_other_unary();
     test_arithmetic_operands();
+    test_boolean_arguments();
     puts("boolean tests passed");
     return 0;
 }
