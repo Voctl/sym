@@ -85,6 +85,12 @@ static void test_product_rule(void){
     check_derivative("5 * x", "x", 3, 4, 5);
     check_derivative("(x + 1) * (x + 2)", "x", 3, 4, 9);
 }
+static void test_quotient_rule(void){
+    check_derivative("1 / x", "x", 2, 4, -0.25);
+    check_derivative("x / 2", "x", 3, 4, 0.5);
+    check_derivative("x / (x + 1)", "x", 1, 4, 0.25);
+    check_derivative("y / x", "x", 2, 8, -2);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -92,6 +98,7 @@ int main(void){
     test_unary_expressions();
     test_addition_and_subtraction();
     test_product_rule();
+    test_quotient_rule();
     puts("differentiation passed");
     return 0;
 }
