@@ -327,7 +327,44 @@ fail:
     return NULL;
 }
 
+/* Block statement: { statement* } */
+static Stmt *parse_block(Parser *parser){
+    if (!match(parser, TOKEN_LBRACE))
+        return NULL;
+    Stmt **statements = NULL;
+    size_t count = 0;
+    while (!check(parser, TOKEN_RBRACE) && !check(parser, TOKEN_EOF)){
+        Stmt *stmt = parser_parse_statement(parser);
+        if (!stmt)
+            goto fail;
+        if (count >= SIZE_MAX / sizeof(*statements)){
+            stmt_free(stmt);
+            goto fail;
+        }
+        Stmt **items = realloc(statements, (count + 1) * sizeof(*statements));
+        if (!items){
+            stmt_free(stmt);
+            goto fail;
+        }
+        statements = items;
+        statements[count++] = stmt;
+    }
+    if (!match(parser, TOKEN_RBRACE))
+        goto fail;
+    Stmt *stmt = stmt_block(statements, count);
+    if (!stmt)
+        goto fail;
+    return stmt;
+fail:
+    for (size_t i = 0; i < count; i++)
+        stmt_free(statements[i]);
+    free(statements);
+    return NULL;
+}
+
 Stmt *parser_parse_statement(Parser *parser){
+    if (check(parser, TOKEN_LBRACE))
+        return parse_block(parser);
     if (match(parser, TOKEN_FN))
         return parse_function(parser);
     if (match(parser, TOKEN_LET)){
