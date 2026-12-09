@@ -988,6 +988,19 @@ static void test_nested_control_flow_structure(void){
     assert(last_return_source(fn) == 0);
     ir_module_free(module);
 }
+static void test_variable_ids_deterministic(void){
+    IrModule *a = lower_ok("{ let x = 1; { let x = 2; x } }");
+    IrModule *b = lower_ok("{ let x = 1; { let x = 2; x } }");
+    char *ta = printed(a);
+    char *tb = printed(b);
+    assert(strcmp(ta, tb) == 0);
+    assert(strstr(ta, "declare x#0") != NULL);
+    assert(strstr(ta, "declare x#1") != NULL);
+    free(ta);
+    free(tb);
+    ir_module_free(a);
+    ir_module_free(b);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1072,6 +1085,7 @@ int main(void){
     test_null_then_branch();
     test_comparison_expression_result();
     test_nested_control_flow_structure();
+    test_variable_ids_deterministic();
     puts("ir tests passed");
     return 0;
 }
