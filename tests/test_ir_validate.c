@@ -766,6 +766,37 @@ static void test_lowered_relet_validates(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_duplicate_function_ids(void){
+    IrModule *module = manual_module(2);
+    init_result_slot(module);
+    at(module, 1)->op = IR_RETURN; at(module, 1)->source1 = 0;
+    IrFunction *functions = calloc(2, sizeof(*functions));
+    assert(functions != NULL);
+    functions[0] = module->functions[0];
+    functions[1].name = dup_text("other");
+    functions[1].instructions = calloc(2, sizeof(IrInstruction));
+    assert(functions[1].instructions != NULL);
+    functions[1].instruction_count = 2;
+    functions[1].instructions[0].op = IR_CONST;
+    functions[1].instructions[0].destination = 0;
+    functions[1].instructions[0].source1 = -1;
+    functions[1].instructions[0].source2 = -1;
+    functions[1].instructions[0].label = -1;
+    functions[1].instructions[0].variable_id = -1;
+    functions[1].instructions[0].function_id = -1;
+    functions[1].instructions[1].op = IR_RETURN;
+    functions[1].instructions[1].destination = -1;
+    functions[1].instructions[1].source1 = 0;
+    functions[1].instructions[1].source2 = -1;
+    functions[1].instructions[1].label = -1;
+    functions[1].instructions[1].variable_id = -1;
+    functions[1].instructions[1].function_id = -1;
+    free(module->functions);
+    module->functions = functions;
+    module->function_count = 2;
+    assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -826,6 +857,7 @@ int main(void){
     test_null_parameter_ids();
     test_load_parameter_id_valid();
     test_lowered_relet_validates();
+    test_duplicate_function_ids();
     puts("ir validation tests passed");
     return 0;
 }
