@@ -65,10 +65,17 @@ static void test_variables(void){
     check_derivative("y", "y", 3, 4, 1);
     check_derivative("x", "y", 3, 4, 0);
 }
+static void test_unary_expressions(void){
+    check_derivative("+x", "x", 3, 4, 1);
+    check_derivative("-x", "x", 3, 4, -1);
+    check_derivative("-5", "x", 3, 4, 0);
+    check_derivative("--x", "x", 3, 4, 1);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
     test_variables();
+    test_unary_expressions();
     puts("differentiation passed");
     return 0;
 }
