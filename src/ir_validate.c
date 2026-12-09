@@ -219,6 +219,38 @@ static size_t instruction_successors(const IrFunction *function, const LabelEntr
     }
     return 0;
 }
+static IrValidateStatus compute_reachable(const IrFunction *function, const LabelEntry *labels, size_t label_count, unsigned char **reachable_out){
+    size_t count = function->instruction_count;
+    *reachable_out = NULL;
+    if (!count)
+        return IR_VALID_OK;
+    if (count > SIZE_MAX / sizeof(size_t))
+        return IR_VALID_OUT_OF_MEMORY;
+    size_t *stack = malloc(count * sizeof(*stack));
+    unsigned char *reachable = calloc(count, sizeof(*reachable));
+    if (!stack || !reachable){
+        free(stack);
+        free(reachable);
+        return IR_VALID_OUT_OF_MEMORY;
+    }
+    size_t depth = 0;
+    stack[depth++] = 0;
+    reachable[0] = 1;
+    while (depth){
+        size_t index = stack[--depth];
+        size_t successors[2];
+        size_t successor_count = instruction_successors(function, labels, label_count, index, successors);
+        for (size_t i = 0; i < successor_count; i++){
+            if (!reachable[successors[i]]){
+                reachable[successors[i]] = 1;
+                stack[depth++] = successors[i];
+            }
+        }
+    }
+    free(stack);
+    *reachable_out = reachable;
+    return IR_VALID_OK;
+}
 static IrValidateStatus validate_control_flow(const IrFunction *function){
     size_t count = function->instruction_count;
     if (!count)
@@ -231,36 +263,17 @@ static IrValidateStatus validate_control_flow(const IrFunction *function){
     LabelEntry *labels = build_label_map(function, &label_count, &status);
     if (status != IR_VALID_OK)
         return status;
-    if (count > SIZE_MAX / sizeof(size_t) || count > SIZE_MAX / sizeof(unsigned char)){
+    unsigned char *reachable = NULL;
+    status = compute_reachable(function, labels, label_count, &reachable);
+    if (status != IR_VALID_OK){
         free(labels);
-        return IR_VALID_OUT_OF_MEMORY;
+        return status;
     }
-    size_t *stack = malloc(count * sizeof(*stack));
-    unsigned char *reachable = calloc(count, sizeof(*reachable));
-    if (!stack || !reachable){
-        free(stack);
-        free(reachable);
-        free(labels);
-        return IR_VALID_OUT_OF_MEMORY;
-    }
-    size_t depth = 0;
-    stack[depth++] = 0;
-    reachable[0] = 1;
     int has_return = 0;
-    while (depth){
-        size_t index = stack[--depth];
-        if (function->instructions[index].op == IR_RETURN)
+    for (size_t i = 0; i < count; i++){
+        if (reachable[i] && function->instructions[i].op == IR_RETURN)
             has_return = 1;
-        size_t successors[2];
-        size_t successor_count = instruction_successors(function, labels, label_count, index, successors);
-        for (size_t i = 0; i < successor_count; i++){
-            if (!reachable[successors[i]]){
-                reachable[successors[i]] = 1;
-                stack[depth++] = successors[i];
-            }
-        }
     }
-    free(stack);
     free(reachable);
     free(labels);
     return has_return ? IR_VALID_OK : IR_VALID_INVALID_RETURN;
