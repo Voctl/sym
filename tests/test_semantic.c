@@ -88,6 +88,22 @@ static void test_return_validation(void){
     check_semantic("fn f() { { { return 42 } } }", SEMANTIC_OK);
     check_semantic("fn f(x) { if (x) { return 1 } return 0 }", SEMANTIC_OK);
 }
+static void test_function_parameters(void){
+    check_semantic("fn f(x, y) { return x + y }", SEMANTIC_OK);
+    check_semantic("fn f(x) = x + missing", SEMANTIC_UNDEFINED_VARIABLE);
+    check_semantic("fn f(x) { return y }", SEMANTIC_UNDEFINED_VARIABLE);
+    char *p0 = malloc(2);
+    char *p1 = malloc(2);
+    assert(p0 != NULL && p1 != NULL);
+    memcpy(p0, "x", 2);
+    memcpy(p1, "x", 2);
+    char *params[] = {p0, p1};
+    assert(params[0] != NULL && params[1] != NULL);
+    Stmt *stmt = stmt_function("f", 1, params, 2, stmt_expression(expr_symbol("x", 1)));
+    assert(stmt != NULL);
+    assert(semantic_analyze(stmt) == SEMANTIC_DUPLICATE_PARAMETER);
+    stmt_free(stmt);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -96,6 +112,7 @@ int main(void){
     test_declaration_order();
     test_assignment_resolution();
     test_return_validation();
+    test_function_parameters();
     puts("semantic tests passed");
     return 0;
 }
