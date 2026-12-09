@@ -940,6 +940,14 @@ static void test_bare_return_source(void){
     assert(last_return_source(fn) == 0);
     ir_module_free(module);
 }
+static void test_logical_expression_result(void){
+    IrModule *module = lower_ok("fn f(a, b) { a && b }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_BRANCH) == 1);
+    assert(count_op(fn, IR_MOV) == 1);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1018,6 +1026,7 @@ int main(void){
     test_main_single_let_result();
     test_expression_bodied_result_slot();
     test_bare_return_source();
+    test_logical_expression_result();
     puts("ir tests passed");
     return 0;
 }
