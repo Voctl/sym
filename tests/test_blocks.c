@@ -151,6 +151,15 @@ static void test_manual_block_ownership(void){
     stmt_free(empty);
     stmt_free(NULL);
 }
+static void test_function_inside_block(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "{ fn double(x) = x * 2; double(21) }", &result) == EVAL_OK && result == 42);
+    assert(run(&env, "double(1)", &result) == EVAL_UNKNOWN_FUNCTION);
+    check("{ fn f(x) = x + 1; fn g(x) = f(x) * 10; g(4) }", 50);
+    environment_free(&env);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -164,6 +173,7 @@ int main(void){
     test_evaluation_errors();
     test_block_ast();
     test_manual_block_ownership();
+    test_function_inside_block();
     puts("block tests passed");
     return 0;
 }
