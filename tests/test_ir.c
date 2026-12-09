@@ -10,6 +10,7 @@
 #include "ir_lower.h"
 #include "eval.h"
 #include "environment.h"
+#include "semantic.h"
 static Stmt *parse_stmt(const char *source){
     Lexer lexer;
     Parser parser;
@@ -486,6 +487,17 @@ static void test_repeated_lower_and_free(void){
     }
     stmt_free(stmt);
 }
+static void test_semantic_pipeline_before_lowering(void){
+    Stmt *stmt = parse_stmt("{ let x = 1; x + missing }");
+    assert(semantic_analyze(stmt) == SEMANTIC_UNDEFINED_VARIABLE);
+    stmt_free(stmt);
+    stmt = parse_stmt("{ let x = 1; x + 1 }");
+    assert(semantic_analyze(stmt) == SEMANTIC_OK);
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    ir_module_free(module);
+    stmt_free(stmt);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -522,6 +534,7 @@ int main(void){
     test_argument_evaluation_order();
     test_constant_values();
     test_repeated_lower_and_free();
+    test_semantic_pipeline_before_lowering();
     puts("ir tests passed");
     return 0;
 }
