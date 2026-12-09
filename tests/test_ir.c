@@ -891,6 +891,23 @@ static void test_if_else_assign_branches(void){
     assert(count_op(fn, IR_MOV) == 2);
     ir_module_free(module);
 }
+static void test_while_body_label_resets_result(void){
+    IrModule *module = lower_ok("fn f() { let i = 0; while (i < 2) { i = i + 1 } }");
+    const IrFunction *fn = find_function(module, "f");
+    int body_label = -1;
+    int seen_labels = 0;
+    for (size_t i = 0; i < fn->instruction_count; i++){
+        if (fn->instructions[i].op == IR_LABEL){
+            seen_labels++;
+            if (seen_labels == 2)
+                body_label = (int)i;
+        }
+    }
+    assert(body_label > 0);
+    const IrInstruction *reset = &fn->instructions[body_label + 1];
+    assert(reset->op == IR_CONST && reset->destination == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -964,6 +981,7 @@ int main(void){
     test_assign_in_loop_writes_result();
     test_empty_nested_block_resets_result();
     test_if_else_assign_branches();
+    test_while_body_label_resets_result();
     puts("ir tests passed");
     return 0;
 }
