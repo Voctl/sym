@@ -71,6 +71,12 @@ static void test_relet_same_scope(void){
     check("{ let x = 1; let x = 2; x }", 2);
     check("{ let x = 1; { let x = 2; let x = 3; x } }", 3);
 }
+static void test_block_result_selection(void){
+    check("{ let x = 10 }", 0);
+    check("{ 1; 2; 3 }", 3);
+    check("{ let x = 5; x; 99 }", 99);
+    check("{ 99; let x = 5 }", 99);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -79,6 +85,7 @@ int main(void){
     test_parent_scope_and_no_leak();
     test_shadowing();
     test_relet_same_scope();
+    test_block_result_selection();
     puts("block tests passed");
     return 0;
 }
