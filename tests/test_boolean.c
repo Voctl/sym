@@ -144,6 +144,15 @@ static void test_comparison_combinations(void){
     check("1 <= 1 && 2 >= 2 && 1 != 2", 1);
     check("true == 1 && false == 0", 1);
 }
+static void test_invalid_expressions(void){
+    const char *sources[] = {
+        "!", "true &&", "&& true", "true ||", "|| false",
+        "true & false", "true | false", "true &&& false",
+        "true false", "()", "true && !", "!"
+    };
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
+        check_status(sources[i], EVAL_INVALID_EXPRESSION);
+}
 int main(void){
     test_literals();
     test_not();
@@ -155,6 +164,7 @@ int main(void){
     test_precedence_structure();
     test_nested();
     test_comparison_combinations();
+    test_invalid_expressions();
     puts("boolean tests passed");
     return 0;
 }
