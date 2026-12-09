@@ -796,6 +796,21 @@ static void test_all_mov_target_result_slot(void){
     }
     ir_module_free(module);
 }
+static void test_deterministic_control_flow_lowering(void){
+    Stmt *stmt = parse_stmt("fn f(n) { let i = 0; while (i < n) { if (i == 2) { return i } i = i + 1 } return 0 }");
+    IrModule *a = NULL;
+    IrModule *b = NULL;
+    assert(ir_lower_statement(stmt, &a) == IR_LOWER_OK);
+    assert(ir_lower_statement(stmt, &b) == IR_LOWER_OK);
+    char *ta = printed(a);
+    char *tb = printed(b);
+    assert(strcmp(ta, tb) == 0);
+    free(ta);
+    free(tb);
+    ir_module_free(a);
+    ir_module_free(b);
+    stmt_free(stmt);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -861,6 +876,7 @@ int main(void){
     test_explicit_return_in_while_source();
     test_result_slot_initialized_first();
     test_all_mov_target_result_slot();
+    test_deterministic_control_flow_lowering();
     puts("ir tests passed");
     return 0;
 }
