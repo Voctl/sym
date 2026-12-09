@@ -135,6 +135,14 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
         EvalStatus status = eval_node(expr->as.binary.left, env, &left, depth + 1);
         if (status != EVAL_OK)
             return status;
+        if (expr->as.binary.op == BINARY_AND && left == 0.0){
+            *result = 0.0;
+            return EVAL_OK;
+        }
+        if (expr->as.binary.op == BINARY_OR && left != 0.0){
+            *result = 1.0;
+            return EVAL_OK;
+        }
         status = eval_node(expr->as.binary.right, env, &right, depth + 1);
         if (status != EVAL_OK)
             return status;
