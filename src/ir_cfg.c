@@ -58,6 +58,81 @@ static int label_block(const IrFunction *function, const size_t *starts, size_t 
     }
     return -1;
 }
+static IrCfgStatus compute_dominators(IrCfgFunction *function){
+    size_t count = function->block_count;
+    if (!count)
+        return IR_CFG_OK;
+    size_t words = (count + 63) / 64;
+    if (count > SIZE_MAX / (words * sizeof(unsigned long long)))
+        return IR_CFG_OUT_OF_MEMORY;
+    unsigned long long *dom = malloc(count * words * sizeof(*dom));
+    unsigned long long *scratch = malloc(words * sizeof(*scratch));
+    if (!dom || !scratch){
+        free(dom);
+        free(scratch);
+        return IR_CFG_OUT_OF_MEMORY;
+    }
+    memset(dom, 0xFF, count * words * sizeof(*dom));
+    memset(dom, 0, words * sizeof(*dom));
+    dom[0] = 1ULL;
+    int changed = 1;
+    while (changed){
+        changed = 0;
+        for (size_t i = 1; i < count; i++){
+            IrBasicBlock *block = &function->blocks[i];
+            if (!block->reachable)
+                continue;
+            memset(scratch, 0xFF, words * sizeof(*scratch));
+            int first = 1;
+            for (size_t p = 0; p < block->predecessor_count; p++){
+                int pred = block->predecessor_ids[p];
+                if (pred < 0 || !function->blocks[pred].reachable)
+                    continue;
+                for (size_t w = 0; w < words; w++){
+                    if (first)
+                        scratch[w] = dom[(size_t)pred * words + w];
+                    else
+                        scratch[w] &= dom[(size_t)pred * words + w];
+                }
+                first = 0;
+            }
+            if (first)
+                memset(scratch, 0, words * sizeof(*scratch));
+            scratch[i / 64] |= 1ULL << (i % 64);
+            if (memcmp(scratch, &dom[i * words], words * sizeof(*scratch)) != 0){
+                memcpy(&dom[i * words], scratch, words * sizeof(*scratch));
+                changed = 1;
+            }
+        }
+    }
+    for (size_t i = 1; i < count; i++){
+        IrBasicBlock *block = &function->blocks[i];
+        if (!block->reachable)
+            continue;
+        int best = -1;
+        size_t best_size = 0;
+        for (size_t d = 0; d < count; d++){
+            if (d == i || !((dom[i * words + d / 64] >> (d % 64)) & 1ULL))
+                continue;
+            size_t size = 0;
+            for (size_t w = 0; w < words; w++){
+                unsigned long long value = dom[d * words + w];
+                while (value){
+                    value &= value - 1;
+                    size++;
+                }
+            }
+            if (best < 0 || size > best_size){
+                best = (int)d;
+                best_size = size;
+            }
+        }
+        block->immediate_dominator = best;
+    }
+    free(scratch);
+    free(dom);
+    return IR_CFG_OK;
+}
 static IrCfgStatus build_function_cfg(const IrFunction *function, IrCfgFunction *out){
     memset(out, 0, sizeof(*out));
     out->function_id = function->id;
@@ -175,6 +250,8 @@ static IrCfgStatus build_function_cfg(const IrFunction *function, IrCfgFunction 
             }
         }
     }
+    if (status == IR_CFG_OK)
+        status = compute_dominators(out);
 done:
     free(stack);
     free(pred_capacities);
