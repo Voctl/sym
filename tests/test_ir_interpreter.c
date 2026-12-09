@@ -208,6 +208,11 @@ static void test_shadowing_limitation(void){
     assert(eval_ok(source) == 1);
     assert(interpret_ok(source) == 2);
 }
+static void test_closure_limitation(void){
+    const char *source = "{ let base = 100; fn addbase(x) { return x + base } addbase(1) }";
+    assert(eval_ok(source) == 101);
+    check_status(source, IR_INTERPRETER_UNDEFINED_VARIABLE);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -229,6 +234,7 @@ int main(void){
     test_result_slot_while_regressions();
     test_empty_and_explicit_control_returns();
     test_shadowing_limitation();
+    test_closure_limitation();
     puts("ir interpreter tests passed");
     return 0;
 }
