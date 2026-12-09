@@ -76,6 +76,8 @@ static SemanticStatus analyze_function_params(const Stmt *stmt){
     return SEMANTIC_OK;
 }
 static SemanticStatus analyze_block(const Stmt *stmt, Environment *scope, int in_function){
+    if (stmt->as.block.statement_count && !stmt->as.block.statements)
+        return SEMANTIC_INVALID_EXPRESSION;
     Environment local;
     environment_init_scope(&local, scope);
     SemanticStatus status = SEMANTIC_OK;
