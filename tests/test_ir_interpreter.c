@@ -662,6 +662,9 @@ static void test_function_shadow_in_loop(void){
 static void test_two_level_nested_calls(void){
     check_both("{ fn leaf() { return 40 } fn mid() { fn inner() { return leaf() } return inner() } mid() + 2 }", 42);
 }
+static void test_closure_param_capture_rejected(void){
+    check_lower_invalid("{ fn outer(x) { fn inner() { return x } return inner() } outer(1) }");
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -730,6 +733,7 @@ int main(void){
     test_triple_function_shadowing();
     test_function_shadow_in_loop();
     test_two_level_nested_calls();
+    test_closure_param_capture_rejected();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
