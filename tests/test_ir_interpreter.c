@@ -397,6 +397,9 @@ static void test_nested_shadowing_execution(void){
 static void test_assignment_to_outer_execution(void){
     check_both("{ let x = 1; { x = 5 } x }", 5);
 }
+static void test_independent_declarations_execution(void){
+    check_both("{ let x = 1; { let x = 2; x = 3 }; x }", 1);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -445,6 +448,7 @@ int main(void){
     test_undefined_variable_in_function();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
+    test_independent_declarations_execution();
     puts("ir interpreter tests passed");
     return 0;
 }
