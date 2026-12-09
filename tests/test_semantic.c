@@ -352,6 +352,10 @@ static void test_null_expression_operand(void){
     assert(semantic_analyze(stmt) == SEMANTIC_INVALID_EXPRESSION);
     stmt_free(stmt);
 }
+static void test_parameter_shadows_outer(void){
+    check_semantic("{ let x = 1; fn f(x) { return x } f(2) }", SEMANTIC_OK);
+    check_semantic("fn f(f) { return f }", SEMANTIC_OK);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -391,6 +395,7 @@ int main(void){
     test_forward_variable_in_function_body();
     test_invalid_assignment_name();
     test_null_expression_operand();
+    test_parameter_shadows_outer();
     puts("semantic tests passed");
     return 0;
 }
