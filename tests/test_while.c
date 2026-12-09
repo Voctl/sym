@@ -274,6 +274,11 @@ static void test_functions_and_arithmetic_in_loop(void){
     assert(run(&env, "{ let i = 1; let total = 0; while (i <= 4) { total = total + square(i); i = i + 1 } total }", &result) == EVAL_OK && result == 30);
     environment_free(&env);
 }
+static void test_short_circuit_in_loop(void){
+    check("{ let i = 0; while (i < 3) { i = i + 1; if (false && (1 / 0)) { i = 99 } } i }", 3);
+    check("{ let i = 0; while (false && undefined_symbol) { i = 99 } i }", 0);
+    check("{ let i = 0; while (i < 2) { if (true || undefined_symbol) { i = i + 1 } } i }", 2);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -299,6 +304,7 @@ int main(void){
     test_countdown_loop();
     test_environment_assign_api();
     test_functions_and_arithmetic_in_loop();
+    test_short_circuit_in_loop();
     puts("while tests passed");
     return 0;
 }
