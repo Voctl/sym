@@ -135,6 +135,28 @@ static int depends_on(const Expr *expr, const char *variable){
     }
     return 0;
 }
+static Expr *make_call1(const char *name, Expr *argument, DiffStatus *status){
+    if (!argument){
+        if (*status == DIFF_OK)
+            *status = DIFF_OUT_OF_MEMORY;
+        return NULL;
+    }
+    Expr **arguments = calloc(1, sizeof(*arguments));
+    if (!arguments){
+        expr_free(argument);
+        *status = DIFF_OUT_OF_MEMORY;
+        return NULL;
+    }
+    arguments[0] = argument;
+    Expr *result = expr_call(name, strlen(name), arguments, 1);
+    if (!result){
+        free(arguments);
+        expr_free(argument);
+        *status = DIFF_OUT_OF_MEMORY;
+        return NULL;
+    }
+    return result;
+}
 static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, DiffStatus *status){
     if (!expr){
         *status = DIFF_INVALID_EXPRESSION;
@@ -266,6 +288,21 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
             return NULL;
         }
         return make_binary(BINARY_ADD, first, second, status);
+    }
+    case EXPR_CALL: {
+        if (expr->as.call.argument_count != 1 || strcmp(expr->as.call.name, "sin") != 0){
+            *status = DIFF_UNSUPPORTED_EXPRESSION;
+            return NULL;
+        }
+        Expr *argument_diff = diff_node(expr->as.call.arguments[0], variable, depth + 1, status);
+        if (!argument_diff)
+            return NULL;
+        Expr *cosine = make_call1("cos", clone_expr(expr->as.call.arguments[0], status), status);
+        if (!cosine){
+            expr_free(argument_diff);
+            return NULL;
+        }
+        return make_binary(BINARY_MUL, cosine, argument_diff, status);
     }
     default:
         *status = DIFF_UNSUPPORTED_EXPRESSION;
