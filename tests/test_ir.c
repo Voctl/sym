@@ -530,6 +530,17 @@ static void test_print_null_safe(void){
     ir_print(stdout, NULL);
     ir_print(NULL, NULL);
 }
+static void test_power_forms(void){
+    IrModule *module = lower_ok("{ let a = 2 ^ 3; let b = pow(2, 3); a }");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(count_op(main_fn, IR_BINARY) == 1);
+    assert(count_op(main_fn, IR_CALL) == 1);
+    char *text = printed(module);
+    assert(strstr(text, "^") != NULL);
+    assert(strstr(text, "call pow(") != NULL);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -571,6 +582,7 @@ int main(void){
     test_return_inside_while_lowering();
     test_multiline_factorial_module();
     test_print_null_safe();
+    test_power_forms();
     puts("ir tests passed");
     return 0;
 }
