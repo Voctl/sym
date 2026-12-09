@@ -251,6 +251,11 @@ static void test_if_tokens(void){
     assert(lexer_next_token(&lexer).kind == TOKEN_IDENT);
     assert(lexer_next_token(&lexer).kind == TOKEN_IDENT);
 }
+static void test_if_semicolons(void){
+    check("if (true) { 1 };", 1);
+    check("{ if (true) { 1 }; 2 }", 2);
+    check("{ if (false) { 1 } else { 2 }; 3 }", 3);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -276,6 +281,7 @@ int main(void){
     test_multiline_examples();
     test_condition_precedence();
     test_if_tokens();
+    test_if_semicolons();
     puts("if tests passed");
     return 0;
 }
