@@ -438,6 +438,16 @@ static void test_sparse_variable_execution(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 42.0);
     ir_module_free(module);
 }
+static void test_store_undeclared_manual_invalid(void){
+    IrModule *module = manual_module(3);
+    IrInstruction *ins = module->functions[0].instructions;
+    ins[1].op = IR_STORE; ins[1].variable_id = 4; ins[1].source1 = 0;
+    ins[1].name = malloc(2); assert(ins[1].name != NULL); memcpy(ins[1].name, "x", 2);
+    ins[2].op = IR_RETURN; ins[2].source1 = 0;
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_INVALID_IR);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -495,6 +505,7 @@ int main(void){
     test_assign_to_parameter_in_block();
     test_loop_local_after_loop_lower_fails();
     test_sparse_variable_execution();
+    test_store_undeclared_manual_invalid();
     puts("ir interpreter tests passed");
     return 0;
 }
