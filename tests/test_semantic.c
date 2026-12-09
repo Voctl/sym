@@ -249,6 +249,14 @@ static void test_invalid_function_headers(void){
     assert(semantic_analyze(stmt) == SEMANTIC_INVALID_EXPRESSION);
     stmt_free(stmt);
 }
+static void test_eval_is_builtin_function(void){
+    assert(eval_is_builtin_function("sin"));
+    assert(eval_is_builtin_function("pow"));
+    assert(eval_is_builtin_function("log10"));
+    assert(!eval_is_builtin_function("missing"));
+    assert(!eval_is_builtin_function(""));
+    assert(!eval_is_builtin_function(NULL));
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -274,6 +282,7 @@ int main(void){
     test_assignment_in_functions();
     test_call_arguments_checked();
     test_invalid_function_headers();
+    test_eval_is_builtin_function();
     puts("semantic tests passed");
     return 0;
 }
