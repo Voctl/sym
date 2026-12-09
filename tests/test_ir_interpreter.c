@@ -346,6 +346,9 @@ static void test_interpret_without_ast(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 42.0);
     ir_module_free(module);
 }
+static void test_gcd_both_engines(void){
+    check_both("{ fn gcd(a, b) { while (a != b) { if (a > b) { a = a - b } else { b = b - a } } return a } gcd(12, 18) }", 6);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -384,6 +387,7 @@ int main(void){
     test_nested_error_propagation();
     test_loop_limit_repeated();
     test_interpret_without_ast();
+    test_gcd_both_engines();
     puts("ir interpreter tests passed");
     return 0;
 }
