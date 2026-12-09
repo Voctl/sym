@@ -6,6 +6,8 @@
 #include "tokenizer.h"
 #include "eval.h"
 #include "environment.h"
+#include "differentiate.h"
+#include "simplify.h"
 static EvalStatus run(Environment *env, const char *source, double *result){
     Lexer lexer;
     Parser parser;
@@ -260,6 +262,28 @@ static void test_block_trailing_semicolon(void){
     check("{ 42 };", 42);
     check("{ let x = 3; x };", 3);
 }
+static void test_symbolic_features_unaffected(void){
+    check("{ let x = 2; x ^ 3 }", 8);
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, "x ^ 2");
+    parser_init(&parser, &lexer);
+    Expr *expr = parser_parse_expression(&parser);
+    assert(expr != NULL);
+    Expr *derivative = NULL;
+    assert(expr_differentiate(expr, "x", &derivative) == DIFF_OK);
+    Expr *simplified = expr_simplify(expr);
+    assert(simplified != NULL);
+    Environment env;
+    environment_init(&env);
+    assert(environment_set(&env, "x", 3));
+    double value = 0;
+    assert(eval_expression(derivative, &env, &value) == EVAL_OK && value == 6);
+    environment_free(&env);
+    expr_free(expr);
+    expr_free(derivative);
+    expr_free(simplified);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -287,6 +311,7 @@ int main(void){
     test_block_ending_with_function();
     test_empty_nested_blocks();
     test_block_trailing_semicolon();
+    test_symbolic_features_unaffected();
     puts("block tests passed");
     return 0;
 }
