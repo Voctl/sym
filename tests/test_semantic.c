@@ -68,11 +68,17 @@ static void test_nested_scopes_and_shadowing(void){
     check_semantic("{ let x = 1; { let y = x; y } }", SEMANTIC_OK);
     check_semantic("{ { let y = 2 }; y }", SEMANTIC_UNDEFINED_VARIABLE);
 }
+static void test_declaration_order(void){
+    check_semantic("{ let x = x }", SEMANTIC_UNDEFINED_VARIABLE);
+    check_semantic("{ let x = 10; { let x = x + 1; x } }", SEMANTIC_OK);
+    check_semantic("{ x; let x = 1 }", SEMANTIC_UNDEFINED_VARIABLE);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
     test_function_references();
     test_nested_scopes_and_shadowing();
+    test_declaration_order();
     puts("semantic tests passed");
     return 0;
 }
