@@ -330,6 +330,16 @@ static void test_return_builtin_calls(void){
 static void test_function_inside_function_body(void){
     check("{ fn outer() { fn inner(x) { return x + 1 } return inner(41) } outer() }", 42);
 }
+static void test_parameter_assignment_and_shadowing(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 100", &result) == EVAL_OK);
+    assert(run(&env, "fn f(x) { x = x + 1; return x }", &result) == EVAL_OK);
+    assert(run(&env, "f(1)", &result) == EVAL_OK && result == 2);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 100);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -361,6 +371,7 @@ int main(void){
     test_return_token();
     test_return_builtin_calls();
     test_function_inside_function_body();
+    test_parameter_assignment_and_shadowing();
     puts("return tests passed");
     return 0;
 }
