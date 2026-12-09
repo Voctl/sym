@@ -249,6 +249,9 @@ static void test_math_overflow_errors(void){
     check_status("pow(10, 400)", IR_INTERPRETER_RUNTIME_ERROR);
     check_status("{ let x = 1e308; x * 10 }", IR_INTERPRETER_RUNTIME_ERROR);
 }
+static void test_nested_call_arguments(void){
+    check_both("{ fn sub(a, b) { return a - b } fn identity(x) { return x } sub(identity(20), identity(2)) }", 18);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -276,6 +279,7 @@ int main(void){
     test_error_cleanup_and_reuse();
     test_status_strings();
     test_math_overflow_errors();
+    test_nested_call_arguments();
     puts("ir interpreter tests passed");
     return 0;
 }
