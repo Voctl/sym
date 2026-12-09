@@ -190,6 +190,16 @@ static void test_syntax_errors(void){
     for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
         check_status(sources[i], EVAL_INVALID_EXPRESSION);
 }
+static void test_block_function_recursion_limit(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn loop(x) { return loop(x) }", &result) == EVAL_OK);
+    assert(run(&env, "loop(1)", &result) == EVAL_RECURSION_LIMIT);
+    assert(run(&env, "fn expr_loop(x) = expr_loop(x)", &result) == EVAL_OK);
+    assert(run(&env, "expr_loop(1)", &result) == EVAL_RECURSION_LIMIT);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -206,6 +216,7 @@ int main(void){
     test_return_does_not_escape_function();
     test_block_function_errors();
     test_syntax_errors();
+    test_block_function_recursion_limit();
     puts("return tests passed");
     return 0;
 }
