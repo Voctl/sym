@@ -300,6 +300,9 @@ static void test_symbolic_features_unaffected(void){
     expr_free(derivative);
     expr_free(simplified);
 }
+static void test_large_loop_under_limit(void){
+    check("{ let i = 0; while (i < 10000) { i = i + 1 } i }", 10000);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -327,6 +330,7 @@ int main(void){
     test_functions_and_arithmetic_in_loop();
     test_short_circuit_in_loop();
     test_symbolic_features_unaffected();
+    test_large_loop_under_limit();
     puts("while tests passed");
     return 0;
 }
