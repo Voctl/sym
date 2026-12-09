@@ -95,11 +95,23 @@ static void test_undefined_assignment(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 1);
     environment_free(&env);
 }
+static void test_let_behavior_unchanged(void){
+    check("{ let x = 1; let x = 2; x }", 2);
+    check("{ let x = 10 }", 0);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 10", &result) == EVAL_OK);
+    assert(run(&env, "{ let x = 20; x }", &result) == EVAL_OK && result == 20);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 10);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
     test_assign_updates_nearest_binding();
     test_undefined_assignment();
+    test_let_behavior_unchanged();
     puts("while tests passed");
     return 0;
 }
