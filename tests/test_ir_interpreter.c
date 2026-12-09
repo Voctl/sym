@@ -115,6 +115,10 @@ static void test_runtime_errors(void){
     check_status("pow(2)", IR_INTERPRETER_INVALID_ARGUMENT_COUNT);
     check_status("sqrt(-1)", IR_INTERPRETER_RUNTIME_ERROR);
 }
+static void test_infinite_loop_limit(void){
+    check_status("while (true) { }", IR_INTERPRETER_LOOP_LIMIT);
+    check_status("{ let i = 0; while (true) { i = i + 1 } }", IR_INTERPRETER_LOOP_LIMIT);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -126,6 +130,7 @@ int main(void){
     test_recursive_execution();
     test_builtin_execution();
     test_runtime_errors();
+    test_infinite_loop_limit();
     puts("ir interpreter tests passed");
     return 0;
 }
