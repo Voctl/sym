@@ -354,3 +354,58 @@ instructions per `ir_interpret` call, across all frames),
 Errors propagate out of nested calls unchanged; all frame storage is
 freed on every path.
 
+## 10. Source locations
+
+Tokens carry line/column from the lexer (1-based). The parser copies
+them onto AST expressions (operator token for binary/unary nodes, name
+token for primaries/calls) and statements (keyword/name/`{` token).
+The lowerer copies the current node's location onto each emitted
+instruction (`line`/`column`, `0` when the AST node had none, e.g.
+hand-built ASTs). Diagnostics are structured, not printed by library
+code:
+
+- Parser errors expose `error_message`, `error_line`,
+  `error_column` on the `Parser`; the REPL renders them.
+- Semantic diagnostics (`SemanticDiagnostic`) carry the offending
+  node, its location, and the innermost enclosing function name.
+- Validator diagnostics carry function/instruction indices plus the
+  instruction's location; interpreter diagnostics carry the same for
+  the faulting instruction (snapshot at execution of each instruction,
+  so a failing nested call reports the innermost site).
+
+Location fidelity through lowering is best-effort: an instruction
+emitted after lowering sub-expressions may carry the most recent
+ node's location rather than its own statement's.
+
+## 11. Optimizer assumptions and guarantees
+
+The optimizer (`ir_opt.c`) deep-clones its input, runs passes on the
+clone, validates the result, and never mutates the original. Passes
+run in the order: unreachable elimination, constant folding,
+constant propagation, copy propagation, algebraic simplification,
+dead-code elimination. Options can disable each pass independently
+(`NULL` options means all on).
+
+Guarantees and limits:
+
+- Only **within-basic-block** knowledge is used for folding,
+  propagation, copy propagation, and algebraic identities; state
+  resets at every block leader. Cross-block constants are not tracked.
+- Folding never evaluates an operation whose result would be a
+  runtime error (division by zero, `pow` domain/range, non-finite) —
+  the instruction is left in place so the error still occurs.
+- Algebraic simplification applies only identities that are exact
+  for all finite doubles including signed zero: `x - 0 → x`,
+  `x * 1 → x`, `1 * x → x`, `x / 1 → x`. `x + 0` and `x * 0` are
+  deliberately **not** applied to unknown operands.
+- `CALL` instructions are never removed. `STORE`/`DECLARE` are never
+  removed. Definitions of the result slot `%0` are never removed.
+  Dead-code elimination removes only `CONST`/`MOV`/`UNARY` and
+  comparison/logical `BINARY` instructions whose destination is not
+  live and is not `%0`; arithmetic that could error stays.
+- Unreachable elimination removes whole unreachable instruction
+  ranges; function ids, variable ids, label ids, and parameter ids of
+  surviving code are preserved verbatim.
+- The optimized module is re-validated before being returned; on any
+  failure the partial clone is freed and no output is produced.
+
