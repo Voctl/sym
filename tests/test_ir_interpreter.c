@@ -327,6 +327,16 @@ static void test_power_forms_execute(void){
 static void test_nested_error_propagation(void){
     check_status("{ fn inner() { return 1 / 0 } fn outer() { return inner() } outer() }", IR_INTERPRETER_RUNTIME_ERROR);
 }
+static void test_loop_limit_repeated(void){
+    Stmt *stmt = parse_stmt("while (true) { }");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_LOOP_LIMIT);
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_LOOP_LIMIT);
+    ir_module_free(module);
+    stmt_free(stmt);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -363,6 +373,7 @@ int main(void){
     test_builtin_shadows_user_function();
     test_power_forms_execute();
     test_nested_error_propagation();
+    test_loop_limit_repeated();
     puts("ir interpreter tests passed");
     return 0;
 }
