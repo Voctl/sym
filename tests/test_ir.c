@@ -545,6 +545,48 @@ static void test_power_forms(void){
     free(text);
     ir_module_free(module);
 }
+static int find_op_from(const IrFunction *function, IrOp op, size_t start){
+    for (size_t i = start; i < function->instruction_count; i++){
+        if (function->instructions[i].op == op)
+            return (int)i;
+    }
+    return -1;
+}
+static size_t count_result_writes(const IrFunction *function){
+    size_t count = 0;
+    for (size_t i = 0; i < function->instruction_count; i++){
+        const IrInstruction *instruction = &function->instructions[i];
+        if (instruction->destination == 0 && (instruction->op == IR_CONST || instruction->op == IR_MOV))
+            count++;
+    }
+    return count;
+}
+static int last_return_source(const IrFunction *function){
+    for (size_t i = function->instruction_count; i > 0; i--){
+        if (function->instructions[i - 1].op == IR_RETURN)
+            return function->instructions[i - 1].source1;
+    }
+    return -1;
+}
+static void test_if_without_else_final_in_function(void){
+    IrModule *module = lower_ok("fn f() { if (true) { 42 } }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(last_return_source(fn) == 0);
+    int branch = find_op_from(fn, IR_BRANCH, 0);
+    assert(branch >= 0);
+    int jump = find_op_from(fn, IR_JUMP, (size_t)branch);
+    assert(jump > branch);
+    int end_jump = find_op_from(fn, IR_JUMP, (size_t)jump + 1);
+    assert(end_jump > jump);
+    int false_label = find_op_from(fn, IR_LABEL, (size_t)end_jump);
+    assert(false_label > jump);
+    const IrInstruction *zero = &fn->instructions[false_label + 1];
+    assert(zero->op == IR_CONST);
+    assert(zero->destination == 0);
+    assert(zero->constant_value == 0.0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -587,6 +629,7 @@ int main(void){
     test_multiline_factorial_module();
     test_print_null_safe();
     test_power_forms();
+    test_if_without_else_final_in_function();
     puts("ir tests passed");
     return 0;
 }
