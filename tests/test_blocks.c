@@ -314,6 +314,14 @@ static void test_function_shadowing(void){
 static void test_variable_and_function_same_name(void){
     check("{ let f = 10; fn f() = 20; f + f() }", 30);
 }
+static void test_error_at_first_statement(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "{ undefined_symbol }", &result) == EVAL_UNDEFINED_SYMBOL);
+    assert(run(&env, "{ 40 + 2 }", &result) == EVAL_OK && result == 42);
+    environment_free(&env);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -347,6 +355,7 @@ int main(void){
     test_multiline_examples();
     test_function_shadowing();
     test_variable_and_function_same_name();
+    test_error_at_first_statement();
     puts("block tests passed");
     return 0;
 }
