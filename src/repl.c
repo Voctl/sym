@@ -13,7 +13,7 @@
 void takeInput(char *input){
     printf("λ> ");
     fflush(stdout);
-    if (fgets(input, MAX_INPUT, stdin) == NULL){
+    if (!fgets(input, MAX_INPUT, stdin)){
         printf("\n");
         exit(0);
     }
@@ -26,9 +26,10 @@ static void print_eval_error(EvalStatus status){
     case EVAL_UNDEFINED_SYMBOL: puts("error: undefined symbol"); break;
     case EVAL_DIVISION_BY_ZERO: puts("error: division by zero"); break;
     case EVAL_MATH_ERROR: puts("error: math error"); break;
+    case EVAL_OUT_OF_MEMORY: puts("error: out of memory"); break;
     case EVAL_UNKNOWN_FUNCTION: puts("error: unknown function"); break;
     case EVAL_ARGUMENT_COUNT: puts("error: invalid number of arguments"); break;
-    case EVAL_OUT_OF_MEMORY: puts("error: out of memory"); break;
+    case EVAL_RECURSION_LIMIT: puts("error: maximum evaluation depth exceeded"); break;
     case EVAL_OK: break;
     }
 }
