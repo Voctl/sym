@@ -362,6 +362,17 @@ static void test_more_syntax_errors(void){
     check_status("if (true) { 1 } }", EVAL_INVALID_EXPRESSION);
     check_status("if true { 1 } else { 2 }", EVAL_INVALID_EXPRESSION);
 }
+static void test_sequential_ifs_share_outer_env(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 15", &result) == EVAL_OK);
+    assert(run(&env, "if (x > 10) { x + 1 }", &result) == EVAL_OK && result == 16);
+    assert(run(&env, "if (x > 20) { x + 1 } else { x - 1 }", &result) == EVAL_OK && result == 14);
+    assert(run(&env, "{ let x = 100; if (x > 50) { x } }", &result) == EVAL_OK && result == 100);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 15);
+    environment_free(&env);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -402,6 +413,7 @@ int main(void){
     test_if_inside_else_block();
     test_symbolic_features_unaffected();
     test_more_syntax_errors();
+    test_sequential_ifs_share_outer_env();
     puts("if tests passed");
     return 0;
 }
