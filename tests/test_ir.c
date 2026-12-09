@@ -1085,6 +1085,21 @@ static void test_function_ids_deterministic(void){
     ir_module_free(a);
     ir_module_free(b);
 }
+static void test_call_target_ids_sequence(void){
+    IrModule *module = lower_ok("{ fn value() = 1; let a = value(); { fn value() = 2; let b = value() } value() }");
+    const IrFunction *main_fn = find_function(module, "main");
+    int ids[8];
+    size_t count = 0;
+    for (size_t i = 0; i < main_fn->instruction_count; i++){
+        if (main_fn->instructions[i].op == IR_CALL){
+            assert(count < 8);
+            ids[count++] = main_fn->instructions[i].function_id;
+        }
+    }
+    assert(count == 3);
+    assert(ids[0] == 1 && ids[1] == 2 && ids[2] == 1);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1178,6 +1193,7 @@ int main(void){
     test_nested_function_variable_ids_restart();
     test_loop_assignment_ids();
     test_function_ids_deterministic();
+    test_call_target_ids_sequence();
     puts("ir tests passed");
     return 0;
 }
