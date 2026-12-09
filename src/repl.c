@@ -69,7 +69,15 @@ static void handle_diff(const Stmt *stmt){
         puts("error: diff second argument must be a variable");
         return;
     }
-    puts("error: unsupported expression");
+    Expr *result = NULL;
+    DiffStatus status = expr_differentiate(call->as.call.arguments[0], variable->as.symbol.name, &result);
+    if (status != DIFF_OK){
+        printf("error: %s\n", diff_status_string(status));
+        return;
+    }
+    expr_print(stdout, result);
+    putchar('\n');
+    expr_free(result);
 }
 int repl(void){
     char history_path[4096];
