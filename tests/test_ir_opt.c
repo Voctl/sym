@@ -222,6 +222,9 @@ static void test_optimize_function_api(void){
     assert(null_module == NULL);
     ir_module_free(module);
 }
+static void test_loop_program_optimized_equivalence(void){
+    check_equiv("{ let i = 0; let total = 0; while (i < 6) { if (i == 0 || i == 2 || i == 4) { total = total + 1 } i = i + 1 } total }", 3);
+}
 int main(void){
     test_constant_folding_execution();
     test_constant_propagation_execution();
@@ -230,6 +233,7 @@ int main(void){
     test_unreachable_elimination();
     test_dead_code_elimination();
     test_optimize_function_api();
+    test_loop_program_optimized_equivalence();
     puts("ir optimizer tests passed");
     return 0;
 }
