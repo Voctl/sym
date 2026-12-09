@@ -397,6 +397,18 @@ static void test_call_lowering_names(void){
     free(text);
     ir_module_free(module);
 }
+static void test_unknown_expression_kind(void){
+    Expr *expr = expr_number("1", 1);
+    assert(expr != NULL);
+    expr->kind = (ExprKind)99;
+    Stmt *stmt = stmt_expression(expr);
+    assert(stmt != NULL);
+    IrModule *module = (IrModule *)1;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_UNSUPPORTED);
+    assert(module == NULL);
+    expr->kind = EXPR_NUMBER;
+    stmt_free(stmt);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -425,6 +437,7 @@ int main(void){
     test_temps_restart_per_function();
     test_label_ids_sequential();
     test_call_lowering_names();
+    test_unknown_expression_kind();
     puts("ir tests passed");
     return 0;
 }
