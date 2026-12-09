@@ -655,6 +655,9 @@ static void test_two_level_nested_calls(void){
 static void test_closure_param_capture_rejected(void){
     check_lower_invalid("{ fn outer(x) { fn inner() { return x } return inner() } outer(1) }");
 }
+static void test_call_between_redefinitions(void){
+    check_both("{ fn f() = 1; let a = f(); fn f() = 2; a * 10 + f() }", 22);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -719,6 +722,7 @@ int main(void){
     test_function_after_branch_lower_fails();
     test_sparse_function_id_execution();
     test_forward_call_matches_evaluator();
+    test_call_between_redefinitions();
     test_function_shadow_in_else();
     test_triple_function_shadowing();
     test_function_shadow_in_loop();
