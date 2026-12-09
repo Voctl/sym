@@ -269,7 +269,18 @@ static IrInterpreterStatus apply_binary(BinaryOp op, double left, double right, 
     *result = value;
     return IR_INTERPRETER_OK;
 }
+static const IrFunction *find_function(const IrModule *module, const char *name);
 static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, const double *arguments, size_t argument_count, unsigned depth, double *result);
+static IrInterpreterStatus call_function(ExecCtx *ctx, const char *name, const double *arguments, size_t argument_count, unsigned depth, double *result){
+    const IrFunction *function = find_function(ctx->module, name);
+    if (!function)
+        return IR_INTERPRETER_UNDEFINED_FUNCTION;
+    if (argument_count != function->parameter_count)
+        return IR_INTERPRETER_INVALID_ARGUMENT_COUNT;
+    if (depth >= MAX_CALL_DEPTH)
+        return IR_INTERPRETER_RECURSION_LIMIT;
+    return execute_function(ctx, function, arguments, argument_count, depth + 1, result);
+}
 static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, const double *arguments, size_t argument_count, unsigned depth, double *result){
     Frame frame;
     memset(&frame, 0, sizeof(frame));
@@ -363,6 +374,29 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
             pc++;
             break;
         }
+        case IR_CALL: {
+            double *values = NULL;
+            if (instruction->argument_count){
+                if (instruction->argument_count > SIZE_MAX / sizeof(*values)){
+                    status = IR_INTERPRETER_OUT_OF_MEMORY;
+                    break;
+                }
+                values = malloc(instruction->argument_count * sizeof(*values));
+                if (!values){
+                    status = IR_INTERPRETER_OUT_OF_MEMORY;
+                    break;
+                }
+                for (size_t a = 0; a < instruction->argument_count; a++)
+                    values[a] = temp_get(&frame, instruction->arguments[a]);
+            }
+            double value = 0.0;
+            status = call_function(ctx, instruction->name, values, instruction->argument_count, depth, &value);
+            free(values);
+            if (status == IR_INTERPRETER_OK)
+                temp_set(&frame, instruction->destination, value);
+            pc++;
+            break;
+        }
         case IR_RETURN:
             *result = temp_get(&frame, instruction->source1);
             returned = 1;
@@ -376,7 +410,6 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
     if (status == IR_INTERPRETER_OK && !returned)
         status = IR_INTERPRETER_INVALID_IR;
     frame_free(&frame);
-    (void)depth;
     return status;
 }
 static const IrFunction *find_function(const IrModule *module, const char *name){
