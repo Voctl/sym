@@ -225,6 +225,23 @@ static void test_simplify_preserves_symbolic_logical(void){
     expr_free(expr);
     expr_free(result);
 }
+static void test_differentiation_interaction(void){
+    Expr *result = NULL;
+    Expr *expr = parse_expr("true");
+    assert(expr_differentiate(expr, "x", &result) == DIFF_OK);
+    assert(result != NULL && result->kind == EXPR_NUMBER);
+    assert(strtod(result->as.number.lexeme, NULL) == 0);
+    expr_free(expr);
+    expr_free(result);
+    const char *sources[] = {"!x", "x && true", "x || false", "x < 1"};
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++){
+        result = (Expr *)1;
+        expr = parse_expr(sources[i]);
+        assert(expr_differentiate(expr, "x", &result) == DIFF_UNSUPPORTED_EXPRESSION);
+        assert(result == NULL);
+        expr_free(expr);
+    }
+}
 int main(void){
     test_literals();
     test_not();
@@ -242,6 +259,7 @@ int main(void){
     test_in_user_function();
     test_simplify_boolean();
     test_simplify_preserves_symbolic_logical();
+    test_differentiation_interaction();
     puts("boolean tests passed");
     return 0;
 }
