@@ -358,6 +358,12 @@ static void test_multiline_examples(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 20);
     environment_free(&env);
 }
+static void test_repeated_parse_and_free(void){
+    for (int i = 0; i < 100; i++){
+        Stmt *stmt = parse_stmt("while (i < 3) { i = i + 1 }");
+        stmt_free(stmt);
+    }
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -393,6 +399,7 @@ int main(void){
     test_assignment_is_not_expression();
     test_while_token();
     test_multiline_examples();
+    test_repeated_parse_and_free();
     puts("while tests passed");
     return 0;
 }
