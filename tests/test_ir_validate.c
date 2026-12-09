@@ -440,6 +440,23 @@ static void test_null_functions_array(void){
     assert(ir_validate(module) == IR_VALID_INVALID_MODULE);
     free(module);
 }
+static void test_invalid_parameter_metadata(void){
+    IrModule *module = manual_module(2);
+    init_result_slot(module);
+    at(module, 1)->op = IR_RETURN; at(module, 1)->source1 = 0;
+    module->functions[0].parameter_count = 2;
+    assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
+    ir_module_free(module);
+    module = manual_module(2);
+    init_result_slot(module);
+    at(module, 1)->op = IR_RETURN; at(module, 1)->source1 = 0;
+    module->functions[0].parameters = calloc(1, sizeof(char *));
+    assert(module->functions[0].parameters != NULL);
+    module->functions[0].parameters[0] = dup_text("");
+    module->functions[0].parameter_count = 1;
+    assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -470,6 +487,7 @@ int main(void){
     test_validation_does_not_mutate_input();
     test_empty_module();
     test_null_functions_array();
+    test_invalid_parameter_metadata();
     puts("ir validation tests passed");
     return 0;
 }
