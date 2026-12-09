@@ -42,6 +42,13 @@ static void check(const char *source, double expected){
     assert(result == expected);
     environment_free(&env);
 }
+static void check_status(const char *source, EvalStatus expected){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, source, &result) == expected);
+    environment_free(&env);
+}
 static void test_literals(void){
     check("true", 1);
     check("false", 0);
@@ -87,12 +94,21 @@ static void test_short_circuit(void){
     check("0 && sqrt(-1)", 0);
     check("1 || sqrt(-1)", 1);
 }
+static void test_right_operand_evaluated_when_needed(void){
+    check_status("true && undefined_symbol", EVAL_UNDEFINED_SYMBOL);
+    check_status("false || undefined_symbol", EVAL_UNDEFINED_SYMBOL);
+    check_status("true && (1 / 0)", EVAL_DIVISION_BY_ZERO);
+    check_status("false || (1 / 0)", EVAL_DIVISION_BY_ZERO);
+    check_status("!undefined_symbol", EVAL_UNDEFINED_SYMBOL);
+    check_status("undefined_symbol && false", EVAL_UNDEFINED_SYMBOL);
+}
 int main(void){
     test_literals();
     test_not();
     test_and_or();
     test_truthiness();
     test_short_circuit();
+    test_right_operand_evaluated_when_needed();
     puts("boolean tests passed");
     return 0;
 }
