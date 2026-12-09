@@ -592,6 +592,16 @@ static void test_function_defined_in_loop(void){
 static void test_function_in_if_branch(void){
     check_both("{ fn value() = 1; let r = 0; if (true) { fn value() = 2; r = value() } r * 10 + value() }", 21);
 }
+static void test_full_pipeline_function_shadowing(void){
+    Stmt *stmt = parse_stmt("{ fn value() = 1; let r = 0; { fn value() = 2; r = value() }; r * 10 + value() }");
+    assert(semantic_analyze(stmt) == SEMANTIC_OK);
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 21.0);
+    ir_module_free(module);
+    stmt_free(stmt);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -649,6 +659,7 @@ int main(void){
     test_manual_missing_call_target();
     test_function_defined_in_loop();
     test_function_in_if_branch();
+    test_full_pipeline_function_shadowing();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
