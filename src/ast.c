@@ -174,6 +174,11 @@ void stmt_free(Stmt *stmt){
             stmt_free(stmt->as.block.statements[i]);
         free(stmt->as.block.statements);
         break;
+    case STMT_IF:
+        expr_free(stmt->as.if_statement.condition);
+        stmt_free(stmt->as.if_statement.then_branch);
+        stmt_free(stmt->as.if_statement.else_branch);
+        break;
     }
     free(stmt);
 }
