@@ -106,6 +106,15 @@ static void test_builtin_execution(void){
     check_both("abs(-5) + exp(0)", 6);
     check_both("log(1) + log10(100)", 2);
 }
+static void test_runtime_errors(void){
+    check_status("1 / 0", IR_INTERPRETER_RUNTIME_ERROR);
+    check_status("missing_variable", IR_INTERPRETER_UNDEFINED_VARIABLE);
+    check_status("missing_function(1)", IR_INTERPRETER_UNDEFINED_FUNCTION);
+    check_status("{ fn f(x) { return x } f(1, 2) }", IR_INTERPRETER_INVALID_ARGUMENT_COUNT);
+    check_status("sin(1, 2)", IR_INTERPRETER_INVALID_ARGUMENT_COUNT);
+    check_status("pow(2)", IR_INTERPRETER_INVALID_ARGUMENT_COUNT);
+    check_status("sqrt(-1)", IR_INTERPRETER_RUNTIME_ERROR);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -116,6 +125,7 @@ int main(void){
     test_function_execution();
     test_recursive_execution();
     test_builtin_execution();
+    test_runtime_errors();
     puts("ir interpreter tests passed");
     return 0;
 }
