@@ -199,6 +199,12 @@ static void test_syntax_errors(void){
     for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
         check_status(sources[i], EVAL_INVALID_EXPRESSION);
 }
+static void test_invalid_assignment_targets(void){
+    check_status("f(1) = 5", EVAL_INVALID_EXPRESSION);
+    check_status("(x + 1) = 5", EVAL_INVALID_EXPRESSION);
+    check("{ let x = 5; x == 5 }", 1);
+    check("{ let x = 5; x = 5 }", 5);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -217,6 +223,7 @@ int main(void){
     test_infinite_loop_limit();
     test_nested_loop_total_limit();
     test_syntax_errors();
+    test_invalid_assignment_targets();
     puts("while tests passed");
     return 0;
 }
