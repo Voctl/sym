@@ -767,6 +767,14 @@ static void test_explicit_return_in_if_source(void){
     assert(fn->instructions[first_return].source1 != 0);
     ir_module_free(module);
 }
+static void test_explicit_return_in_while_source(void){
+    IrModule *module = lower_ok("fn f() { while (true) { return 7 } }");
+    const IrFunction *fn = find_function(module, "f");
+    int first_return = find_op_from(fn, IR_RETURN, 0);
+    assert(first_return > 0);
+    assert(fn->instructions[first_return].source1 != 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -829,6 +837,7 @@ int main(void){
     test_if_branch_ending_with_let();
     test_while_body_ending_with_let();
     test_explicit_return_in_if_source();
+    test_explicit_return_in_while_source();
     puts("ir tests passed");
     return 0;
 }
