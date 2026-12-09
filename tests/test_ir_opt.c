@@ -1,0 +1,87 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "parser.h"
+#include "tokenizer.h"
+#include "ast.h"
+#include "ir.h"
+#include "ir_lower.h"
+#include "ir_validate.h"
+#include "ir_interpreter.h"
+#include "ir_opt.h"
+static Stmt *parse_stmt(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    return stmt;
+}
+static IrModule *lower_ok(const char *source){
+    Stmt *stmt = parse_stmt(source);
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    return module;
+}
+static const IrFunction *find_function(const IrModule *module, const char *name){
+    for (size_t i = 0; i < module->function_count; i++){
+        if (strcmp(module->functions[i].name, name) == 0)
+            return &module->functions[i];
+    }
+    return NULL;
+}
+static size_t count_op(const IrFunction *function, IrOp op){
+    size_t count = 0;
+    for (size_t i = 0; i < function->instruction_count; i++){
+        if (function->instructions[i].op == op)
+            count++;
+    }
+    return count;
+}
+static IrInterpreterStatus interpret_module(const IrModule *module, double *result){
+    return ir_interpret(module, result);
+}
+static void check_equiv(const char *source, double expected){
+    IrModule *original = lower_ok(source);
+    IrModule *optimized = NULL;
+    assert(ir_optimize_module(original, NULL, &optimized) == IR_OPT_OK);
+    assert(optimized != NULL);
+    assert(ir_validate(optimized) == IR_VALID_OK);
+    double before = 0.0;
+    double after = 0.0;
+    assert(interpret_module(original, &before) == IR_INTERPRETER_OK);
+    assert(interpret_module(optimized, &after) == IR_INTERPRETER_OK);
+    assert(before == expected);
+    assert(after == expected);
+    ir_module_free(original);
+    ir_module_free(optimized);
+}
+static void test_constant_folding_execution(void){
+    check_equiv("{ let x = 2 + 3 * 4; x }", 14);
+    IrModule *module = lower_ok("{ let x = 2 + 3 * 4; x }");
+    IrModule *optimized = NULL;
+    IrOptOptions options = ir_opt_default_options();
+    options.dead_code = 0;
+    options.constant_propagation = 0;
+    options.copy_propagation = 0;
+    assert(ir_optimize_module(module, &optimized, &options) == IR_OPT_OK);
+    const IrFunction *main_fn = find_function(optimized, "main");
+    assert(main_fn != NULL);
+    int folded = 0;
+    for (size_t i = 0; i < main_fn->instruction_count; i++){
+        if (main_fn->instructions[i].op == IR_CONST && main_fn->instructions[i].constant_value == 14.0)
+            folded = 1;
+    }
+    assert(folded);
+    ir_module_free(module);
+    ir_module_free(optimized);
+}
+int main(void){
+    test_constant_folding_execution();
+    puts("ir optimizer tests passed");
+    return 0;
+}
