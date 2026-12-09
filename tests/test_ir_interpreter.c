@@ -656,6 +656,9 @@ static void test_function_shadow_in_else(void){
 static void test_triple_function_shadowing(void){
     check_both("{ fn value() = 1; let r = 0; { fn value() = 2; { fn value() = 3; r = value() } r = r * 10 + value() }; r * 10 + value() }", 321);
 }
+static void test_function_shadow_in_loop(void){
+    check_both("{ fn value() = 1; let total = 0; let i = 0; while (i < 2) { { fn value() = 10; total = total + value() } i = i + 1 } total * 10 + value() }", 201);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -722,6 +725,7 @@ int main(void){
     test_forward_call_hoisting_divergence();
     test_function_shadow_in_else();
     test_triple_function_shadowing();
+    test_function_shadow_in_loop();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
