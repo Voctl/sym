@@ -258,6 +258,31 @@ static void test_deep_recursion_below_limit(void){
 static void test_large_loop_below_step_limit(void){
     check_both("{ let i = 0; while (i < 10000) { i = i + 1 } i }", 10000);
 }
+static void test_manual_loop_execution(void){
+    IrModule *module = manual_module(17);
+    IrInstruction *ins = module->functions[0].instructions;
+    ins[1].op = IR_CONST; ins[1].destination = 1; ins[1].constant_value = 0.0;
+    ins[2].op = IR_STORE; ins[2].name = malloc(2); assert(ins[2].name != NULL); memcpy(ins[2].name, "i", 2); ins[2].source1 = 1;
+    ins[3].op = IR_LABEL; ins[3].label = 0;
+    ins[4].op = IR_LOAD; ins[4].destination = 2; ins[4].name = malloc(2); assert(ins[4].name != NULL); memcpy(ins[4].name, "i", 2);
+    ins[5].op = IR_CONST; ins[5].destination = 3; ins[5].constant_value = 1.0;
+    ins[6].op = IR_CONST; ins[6].destination = 4; ins[6].constant_value = 3.0;
+    ins[7].op = IR_BINARY; ins[7].destination = 5; ins[7].source1 = 2; ins[7].source2 = 4; ins[7].binary_op = BINARY_LT;
+    ins[8].op = IR_BRANCH; ins[8].source1 = 5; ins[8].label = 1;
+    ins[9].op = IR_JUMP; ins[9].label = 2;
+    ins[10].op = IR_LABEL; ins[10].label = 1;
+    ins[11].op = IR_BINARY; ins[11].destination = 6; ins[11].source1 = 2; ins[11].source2 = 3; ins[11].binary_op = BINARY_ADD;
+    ins[12].op = IR_STORE; ins[12].name = malloc(2); assert(ins[12].name != NULL); memcpy(ins[12].name, "i", 2); ins[12].source1 = 6;
+    ins[13].op = IR_JUMP; ins[13].label = 0;
+    ins[14].op = IR_LABEL; ins[14].label = 2;
+    ins[15].op = IR_LOAD; ins[15].destination = 7; ins[15].name = malloc(2); assert(ins[15].name != NULL); memcpy(ins[15].name, "i", 2);
+    ins[16].op = IR_RETURN; ins[16].source1 = 7;
+    double result = 0.0;
+    IrInterpreterStatus status = ir_interpret(module, &result);
+    assert(status == IR_INTERPRETER_OK);
+    assert(result == 3.0);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -288,6 +313,7 @@ int main(void){
     test_nested_call_arguments();
     test_deep_recursion_below_limit();
     test_large_loop_below_step_limit();
+    test_manual_loop_execution();
     puts("ir interpreter tests passed");
     return 0;
 }
