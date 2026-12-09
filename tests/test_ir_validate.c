@@ -433,6 +433,13 @@ static void test_empty_module(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_null_functions_array(void){
+    IrModule *module = ir_module_new();
+    assert(module != NULL);
+    module->function_count = 1;
+    assert(ir_validate(module) == IR_VALID_INVALID_MODULE);
+    free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -462,6 +469,7 @@ int main(void){
     test_same_label_in_different_functions();
     test_validation_does_not_mutate_input();
     test_empty_module();
+    test_null_functions_array();
     puts("ir validation tests passed");
     return 0;
 }
