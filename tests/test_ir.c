@@ -157,6 +157,19 @@ static void test_load_store_assign(void){
     assert(count_op(main_fn, IR_STORE) == 2);
     ir_module_free(module);
 }
+static void test_if_lowering(void){
+    IrModule *module = lower_ok("{ let x = 1; if (x > 0) { 10 } else { 20 } }");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(main_fn != NULL);
+    assert(count_op(main_fn, IR_BRANCH) == 1);
+    assert(count_op(main_fn, IR_JUMP) == 2);
+    assert(count_op(main_fn, IR_LABEL) == 3);
+    ir_module_free(module);
+    module = lower_ok("if (true) { 1 }");
+    main_fn = find_function(module, "main");
+    assert(count_op(main_fn, IR_JUMP) == 1);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -166,6 +179,7 @@ int main(void){
     test_unary_lowering();
     test_logical_short_circuit_lowering();
     test_load_store_assign();
+    test_if_lowering();
     puts("ir tests passed");
     return 0;
 }
