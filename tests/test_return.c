@@ -200,6 +200,16 @@ static void test_block_function_recursion_limit(void){
     assert(run(&env, "expr_loop(1)", &result) == EVAL_RECURSION_LIMIT);
     environment_free(&env);
 }
+static void test_loop_limit_inside_function(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn spin() { while (true) { } }", &result) == EVAL_OK);
+    assert(run(&env, "spin()", &result) == EVAL_LOOP_LIMIT);
+    assert(run(&env, "fn early() { while (true) { return 3 } return 0 }", &result) == EVAL_OK);
+    assert(run(&env, "early()", &result) == EVAL_OK && result == 3);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -217,6 +227,7 @@ int main(void){
     test_block_function_errors();
     test_syntax_errors();
     test_block_function_recursion_limit();
+    test_loop_limit_inside_function();
     puts("return tests passed");
     return 0;
 }
