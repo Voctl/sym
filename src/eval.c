@@ -7,12 +7,16 @@
 #include <errno.h>
 #include <math.h>
 #include "eval.h"
+
 #define MAX_EVAL_DEPTH 256
+
 typedef double (*MathFunction)(double);
+
 typedef struct {
     const char *name;
     MathFunction function;
 } BuiltinFunction;
+
 static const BuiltinFunction builtins[] = {
     {"sin", sin},
     {"cos", cos},
@@ -30,7 +34,9 @@ static const BuiltinFunction builtins[] = {
     {"ceil", ceil},
     {"round", round}
 };
+
 static EvalStatus eval_node(const Expr *expr, const Environment *env, double *result, unsigned depth);
+
 static EvalStatus eval_call(const Expr *expr, const Environment *env, double *result, unsigned depth){
     const char *name = expr->as.call.name;
     size_t count = expr->as.call.argument_count;
@@ -90,6 +96,7 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
     environment_free(&local);
     return status;
 }
+
 static EvalStatus eval_node(const Expr *expr, const Environment *env, double *result, unsigned depth){
     if (!expr)
         return EVAL_INVALID_EXPRESSION;
@@ -131,9 +138,15 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
             return status;
         double value;
         switch (expr->as.binary.op){
-        case BINARY_ADD: value = left + right; break;
-        case BINARY_SUB: value = left - right; break;
-        case BINARY_MUL: value = left * right; break;
+        case BINARY_ADD:
+            value = left + right;
+            break;
+        case BINARY_SUB:
+            value = left - right;
+            break;
+        case BINARY_MUL:
+            value = left * right;
+            break;
         case BINARY_DIV:
             if (right == 0.0)
                 return EVAL_DIVISION_BY_ZERO;
@@ -144,6 +157,24 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
             value = pow(left, right);
             if (errno == EDOM || errno == ERANGE)
                 return EVAL_MATH_ERROR;
+            break;
+        case BINARY_EQ:
+            value = left == right ? 1.0 : 0.0;
+            break;
+        case BINARY_NE:
+            value = left != right ? 1.0 : 0.0;
+            break;
+        case BINARY_LT:
+            value = left < right ? 1.0 : 0.0;
+            break;
+        case BINARY_LE:
+            value = left <= right ? 1.0 : 0.0;
+            break;
+        case BINARY_GT:
+            value = left > right ? 1.0 : 0.0;
+            break;
+        case BINARY_GE:
+            value = left >= right ? 1.0 : 0.0;
             break;
         default:
             return EVAL_INVALID_EXPRESSION;
@@ -158,11 +189,13 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
     }
     return EVAL_INVALID_EXPRESSION;
 }
+
 EvalStatus eval_expression(const Expr *expr, const Environment *env, double *result){
     if (!result || !env)
         return EVAL_INVALID_EXPRESSION;
     return eval_node(expr, env, result, 0);
 }
+
 EvalStatus eval_statement(const Stmt *stmt, Environment *env, double *result){
     if (!stmt || !env || !result)
         return EVAL_INVALID_EXPRESSION;
