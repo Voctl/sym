@@ -392,6 +392,18 @@ static void test_boolean_prefixed_identifiers(void){
     assert(run(&env, "truex == 3 && true", &result) == EVAL_OK && result == 1);
     environment_free(&env);
 }
+static void test_long_chains(void){
+    char buffer[1024];
+    strcpy(buffer, "true");
+    for (int i = 0; i < 50; i++)
+        strcat(buffer, " && true");
+    check(buffer, 1);
+    strcpy(buffer, "false");
+    for (int i = 0; i < 50; i++)
+        strcat(buffer, " || false");
+    strcat(buffer, " || true");
+    check(buffer, 1);
+}
 int main(void){
     test_literals();
     test_not();
@@ -425,6 +437,7 @@ int main(void){
     test_not_precedence_over_and();
     test_comparison_with_boolean_results();
     test_boolean_prefixed_identifiers();
+    test_long_chains();
     puts("boolean tests passed");
     return 0;
 }
