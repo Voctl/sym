@@ -1113,6 +1113,13 @@ static void test_forward_call_resolves_predeclared(void){
     assert(found);
     ir_module_free(module);
 }
+static void test_undefined_call_lowering_fails(void){
+    Stmt *stmt = parse_stmt("{ fn f() { return missing() } }");
+    IrModule *module = (IrModule *)1;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_INVALID_AST);
+    assert(module == NULL);
+    stmt_free(stmt);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1208,6 +1215,7 @@ int main(void){
     test_function_ids_deterministic();
     test_call_target_ids_sequence();
     test_forward_call_resolves_predeclared();
+    test_undefined_call_lowering_fails();
     puts("ir tests passed");
     return 0;
 }
