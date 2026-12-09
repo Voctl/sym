@@ -1132,6 +1132,25 @@ static void test_recursive_call_id_matches_self(void){
     assert(found);
     ir_module_free(module);
 }
+static void test_mutual_call_ids(void){
+    IrModule *module = lower_ok("{ fn even(n) { if (n == 0) { return true } return odd(n - 1) } fn odd(n) { if (n == 0) { return false } return even(n - 1) } }");
+    const IrFunction *even_fn = find_function(module, "even");
+    const IrFunction *odd_fn = find_function(module, "odd");
+    assert(even_fn != NULL && odd_fn != NULL);
+    assert(even_fn->id != odd_fn->id);
+    int even_calls_odd = 0;
+    int odd_calls_even = 0;
+    for (size_t i = 0; i < even_fn->instruction_count; i++){
+        if (even_fn->instructions[i].op == IR_CALL && even_fn->instructions[i].function_id == odd_fn->id)
+            even_calls_odd = 1;
+    }
+    for (size_t i = 0; i < odd_fn->instruction_count; i++){
+        if (odd_fn->instructions[i].op == IR_CALL && odd_fn->instructions[i].function_id == even_fn->id)
+            odd_calls_even = 1;
+    }
+    assert(even_calls_odd && odd_calls_even);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1229,6 +1248,7 @@ int main(void){
     test_forward_call_resolves_predeclared();
     test_undefined_call_lowering_fails();
     test_recursive_call_id_matches_self();
+    test_mutual_call_ids();
     puts("ir tests passed");
     return 0;
 }
