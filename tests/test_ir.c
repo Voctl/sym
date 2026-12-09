@@ -330,6 +330,12 @@ static void test_printer_format(void){
     free(text);
     ir_module_free(module);
 }
+static void test_status_strings(void){
+    assert(strcmp(ir_lower_status_string(IR_LOWER_OK), "ok") == 0);
+    assert(strcmp(ir_lower_status_string(IR_LOWER_INVALID_AST), "invalid AST") == 0);
+    assert(strcmp(ir_lower_status_string(IR_LOWER_UNSUPPORTED), "unsupported construct") == 0);
+    assert(strcmp(ir_lower_status_string(IR_LOWER_OUT_OF_MEMORY), "out of memory") == 0);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -353,6 +359,7 @@ int main(void){
     test_nested_function_lowering();
     test_expression_bodied_function();
     test_printer_format();
+    test_status_strings();
     puts("ir tests passed");
     return 0;
 }
