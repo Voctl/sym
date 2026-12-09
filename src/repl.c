@@ -144,7 +144,7 @@ int repl(void){
             print_eval_error(status);
             continue;
         }
-        if (kind == STMT_EXPRESSION || kind == STMT_BLOCK)
+        if (kind == STMT_EXPRESSION || kind == STMT_BLOCK || kind == STMT_IF)
             printf("%.15g\n", result);
     }
     environment_free(&env);
