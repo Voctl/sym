@@ -26,6 +26,81 @@ static IrValidateStatus validate_function_metadata(const IrModule *module, const
     }
     return IR_VALID_OK;
 }
+static int is_valid_binary_op(BinaryOp op){
+    return op >= BINARY_ADD && op <= BINARY_OR;
+}
+static int is_valid_unary_op(UnaryOp op){
+    return op >= UNARY_POSITIVE && op <= UNARY_NOT;
+}
+static IrValidateStatus validate_instructions(const IrFunction *function){
+    if (function->instruction_count && !function->instructions)
+        return IR_VALID_INVALID_FUNCTION;
+    if (!function->instruction_count)
+        return IR_VALID_INVALID_RESULT_SLOT;
+    const IrInstruction *first = &function->instructions[0];
+    if (first->op != IR_CONST || first->destination != 0 || first->constant_value != 0.0)
+        return IR_VALID_INVALID_RESULT_SLOT;
+    for (size_t i = 0; i < function->instruction_count; i++){
+        const IrInstruction *instruction = &function->instructions[i];
+        switch (instruction->op){
+        case IR_CONST:
+            if (instruction->destination < 0)
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
+        case IR_MOV:
+            if (instruction->destination < 0 || instruction->source1 < 0)
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
+        case IR_LOAD:
+            if (instruction->destination < 0 || !instruction->name || !instruction->name[0])
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
+        case IR_STORE:
+            if (instruction->source1 < 0 || !instruction->name || !instruction->name[0])
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
+        case IR_UNARY:
+            if (instruction->destination < 0 || instruction->source1 < 0 || !is_valid_unary_op(instruction->unary_op))
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
+        case IR_BINARY:
+            if (instruction->destination < 0 || instruction->source1 < 0 || instruction->source2 < 0 || !is_valid_binary_op(instruction->binary_op))
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
+        case IR_CALL:
+            if (!instruction->name || !instruction->name[0])
+                return IR_VALID_INVALID_CALL;
+            if (instruction->destination < 0)
+                return IR_VALID_INVALID_INSTRUCTION;
+            if (instruction->argument_count && !instruction->arguments)
+                return IR_VALID_INVALID_CALL;
+            for (size_t a = 0; a < instruction->argument_count; a++){
+                if (instruction->arguments[a] < 0)
+                    return IR_VALID_INVALID_INSTRUCTION;
+            }
+            break;
+        case IR_LABEL:
+            if (instruction->label < 0)
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
+        case IR_JUMP:
+            if (instruction->label < 0)
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
+        case IR_BRANCH:
+            if (instruction->source1 < 0 || instruction->label < 0)
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
+        case IR_RETURN:
+            if (instruction->source1 < 0)
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
+        default:
+            return IR_VALID_INVALID_INSTRUCTION;
+        }
+    }
+    return IR_VALID_OK;
+}
 IrValidateStatus ir_validate(const IrModule *module){
     if (!module)
         return IR_VALID_INVALID_MODULE;
@@ -33,6 +108,9 @@ IrValidateStatus ir_validate(const IrModule *module){
         return IR_VALID_INVALID_MODULE;
     for (size_t i = 0; i < module->function_count; i++){
         IrValidateStatus status = validate_function_metadata(module, &module->functions[i]);
+        if (status != IR_VALID_OK)
+            return status;
+        status = validate_instructions(&module->functions[i]);
         if (status != IR_VALID_OK)
             return status;
     }
