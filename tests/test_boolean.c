@@ -404,6 +404,16 @@ static void test_long_chains(void){
     strcat(buffer, " || true");
     check(buffer, 1);
 }
+static void test_statement_forms(void){
+    check("true;", 1);
+    check("!false;", 1);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let ready = true && false;", &result) == EVAL_OK && result == 0);
+    assert(run(&env, "ready || true;", &result) == EVAL_OK && result == 1);
+    environment_free(&env);
+}
 int main(void){
     test_literals();
     test_not();
@@ -438,6 +448,7 @@ int main(void){
     test_comparison_with_boolean_results();
     test_boolean_prefixed_identifiers();
     test_long_chains();
+    test_statement_forms();
     puts("boolean tests passed");
     return 0;
 }
