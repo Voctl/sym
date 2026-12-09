@@ -588,7 +588,100 @@ static IrOptStatus algebraic_pass(IrFunction *function){
     free(ids);
     return IR_OPT_OK;
 }
+typedef struct {
+    int label;
+    size_t index;
+} OptLabel;
+static int compare_opt_labels(const void *a, const void *b){
+    const OptLabel *left = a;
+    const OptLabel *right = b;
+    return (left->label > right->label) - (left->label < right->label);
+}
+static IrOptStatus unreachable_pass(IrFunction *function){
+    size_t count = function->instruction_count;
+    if (!count)
+        return IR_OPT_OK;
+    OptLabel *labels = NULL;
+    size_t label_count = 0;
+    for (size_t i = 0; i < count; i++){
+        if (function->instructions[i].op == IR_LABEL)
+            label_count++;
+    }
+    if (label_count){
+        if (label_count > SIZE_MAX / sizeof(*labels))
+            return IR_OPT_OUT_OF_MEMORY;
+        labels = malloc(label_count * sizeof(*labels));
+        if (!labels)
+            return IR_OPT_OUT_OF_MEMORY;
+        size_t next = 0;
+        for (size_t i = 0; i < count; i++){
+            if (function->instructions[i].op == IR_LABEL){
+                labels[next].label = function->instructions[i].label;
+                labels[next].index = i;
+                next++;
+            }
+        }
+        if (label_count > 1)
+            qsort(labels, label_count, sizeof(*labels), compare_opt_labels);
+    }
+    unsigned char *reachable = calloc(count, sizeof(*reachable));
+    size_t *stack = malloc(count * sizeof(*stack));
+    if (!reachable || !stack){
+        free(reachable);
+        free(stack);
+        free(labels);
+        return IR_OPT_OUT_OF_MEMORY;
+    }
+    size_t depth = 0;
+    stack[depth++] = 0;
+    reachable[0] = 1;
+    while (depth){
+        size_t index = stack[--depth];
+        const IrInstruction *instruction = &function->instructions[index];
+        size_t successors[2];
+        size_t successor_count = 0;
+        if (instruction->op == IR_RETURN){
+            successor_count = 0;
+        } else if (instruction->op == IR_JUMP || instruction->op == IR_BRANCH){
+            OptLabel key;
+            key.label = instruction->label;
+            key.index = 0;
+            const OptLabel *found = label_count ? bsearch(&key, labels, label_count, sizeof(*labels), compare_opt_labels) : NULL;
+            if (found)
+                successors[successor_count++] = found->index;
+            if (instruction->op == IR_BRANCH && index + 1 < count)
+                successors[successor_count++] = index + 1;
+        } else if (index + 1 < count){
+            successors[successor_count++] = index + 1;
+        }
+        for (size_t s = 0; s < successor_count; s++){
+            if (!reachable[successors[s]]){
+                reachable[successors[s]] = 1;
+                stack[depth++] = successors[s];
+            }
+        }
+    }
+    free(labels);
+    free(stack);
+    size_t kept = 0;
+    for (size_t i = 0; i < count; i++){
+        if (reachable[i]){
+            function->instructions[kept++] = function->instructions[i];
+        } else {
+            free(function->instructions[i].name);
+            free(function->instructions[i].arguments);
+        }
+    }
+    free(reachable);
+    function->instruction_count = kept;
+    return IR_OPT_OK;
+}
 static IrOptStatus optimize_function_inplace(IrFunction *function, const IrOptOptions *options){
+    if (options->unreachable_code){
+        IrOptStatus status = unreachable_pass(function);
+        if (status != IR_OPT_OK)
+            return status;
+    }
     if (options->constant_folding){
         IrOptStatus status = fold_pass(function);
         if (status != IR_OPT_OK)
