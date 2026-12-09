@@ -167,6 +167,16 @@ static void test_if_inside_block(void){
     check("{ 7; if (false) { 100 } }", 0);
     check("{ if (true) { 9 } }", 9);
 }
+static void test_syntax_errors(void){
+    const char *sources[] = {
+        "if true { 1 }", "if (true) 1", "if (true) { 1 } else 2",
+        "if () { 1 }", "if (true { 1 }", "if (true) { 1 ",
+        "else { 1 }", "if (true) { 1 } else if false { 2 }",
+        "if (true) { 1 } else"
+    };
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
+        check_status(sources[i], EVAL_INVALID_EXPRESSION);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -183,6 +193,7 @@ int main(void){
     test_branch_scope_isolation();
     test_branch_shadowing();
     test_if_inside_block();
+    test_syntax_errors();
     puts("if tests passed");
     return 0;
 }
