@@ -511,6 +511,14 @@ static void test_temporary_ids_increase(void){
     }
     ir_module_free(module);
 }
+static void test_return_inside_while_lowering(void){
+    IrModule *module = lower_ok("fn f() { while (true) { return 3 } }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_RETURN) >= 2);
+    assert(count_op(fn, IR_JUMP) >= 2);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -549,6 +557,7 @@ int main(void){
     test_repeated_lower_and_free();
     test_semantic_pipeline_before_lowering();
     test_temporary_ids_increase();
+    test_return_inside_while_lowering();
     puts("ir tests passed");
     return 0;
 }
