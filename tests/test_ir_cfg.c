@@ -78,10 +78,28 @@ static void test_while_cfg_and_loop(void){
     ir_cfg_free(cfg);
     ir_module_free(module);
 }
+static void test_nested_loops_and_dominators(void){
+    IrModule *module = lower_ok("{ let i = 0; while (i < 3) { let j = 0; while (j < 3) { j = j + 1 } i = i + 1 } }");
+    IrCfg *cfg = build_ok(module);
+    const IrCfgFunction *fn = cfg_fn(cfg, 0);
+    assert(fn->loop_count == 2);
+    assert(fn->blocks[0].immediate_dominator == -1);
+    int checked = 0;
+    for (size_t i = 1; i < fn->block_count; i++){
+        if (fn->blocks[i].reachable){
+            assert(fn->blocks[i].immediate_dominator >= 0);
+            checked++;
+        }
+    }
+    assert(checked > 0);
+    ir_cfg_free(cfg);
+    ir_module_free(module);
+}
 int main(void){
     test_straight_line();
     test_if_else_cfg();
     test_while_cfg_and_loop();
+    test_nested_loops_and_dominators();
     puts("ir cfg tests passed");
     return 0;
 }
