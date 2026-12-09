@@ -384,6 +384,14 @@ static void test_null_call_arguments(void){
     free(stmt->as.expression);
     free(stmt);
 }
+static void test_all_builtin_names(void){
+    const char *names[] = {
+        "sin", "cos", "tan", "asin", "acos", "atan", "sqrt", "abs",
+        "log", "log10", "log2", "exp", "floor", "ceil", "round", "pow"
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        assert(eval_is_builtin_function(names[i]));
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -428,6 +436,7 @@ int main(void){
     test_dead_branch_still_checked();
     test_repl_sequence_definition_order();
     test_null_call_arguments();
+    test_all_builtin_names();
     puts("semantic tests passed");
     return 0;
 }
