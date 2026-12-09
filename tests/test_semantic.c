@@ -193,6 +193,11 @@ static void test_repeated_analysis(void){
     environment_free(&env);
     stmt_free(stmt);
 }
+static void test_short_circuit_still_checked_statically(void){
+    check_semantic("false && missing", SEMANTIC_UNDEFINED_VARIABLE);
+    check_semantic("true || missing_function(1)", SEMANTIC_UNDEFINED_FUNCTION);
+    check_semantic("{ let x = 1; x > 0 || missing }", SEMANTIC_UNDEFINED_VARIABLE);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -211,6 +216,7 @@ int main(void){
     test_status_strings();
     test_valid_program_analyzes_and_evaluates();
     test_repeated_analysis();
+    test_short_circuit_still_checked_statically();
     puts("semantic tests passed");
     return 0;
 }
