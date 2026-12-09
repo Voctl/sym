@@ -172,6 +172,16 @@ static void test_status_strings(void){
     assert(strcmp(semantic_status_string(SEMANTIC_OUT_OF_MEMORY), "out of memory") == 0);
     assert(semantic_status_string((SemanticStatus)999) != NULL);
 }
+static void test_valid_program_analyzes_and_evaluates(void){
+    Stmt *stmt = parse_stmt("{ let total = 0; let i = 1; while (i <= 4) { if (i == 2) { total = total + 10 } else { total = total + i } i = i + 1 } total }");
+    assert(semantic_analyze(stmt) == SEMANTIC_OK);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(eval_statement(stmt, &env, &result) == EVAL_OK && result == 18);
+    environment_free(&env);
+    stmt_free(stmt);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -188,6 +198,7 @@ int main(void){
     test_incremental_environment();
     test_null_and_invalid_nodes();
     test_status_strings();
+    test_valid_program_analyzes_and_evaluates();
     puts("semantic tests passed");
     return 0;
 }
