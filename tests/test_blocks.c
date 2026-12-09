@@ -92,6 +92,19 @@ static void test_syntax_errors(void){
     for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
         check_status(sources[i], EVAL_INVALID_EXPRESSION);
 }
+static void test_evaluation_errors(void){
+    check_status("{ 1 / 0 }", EVAL_DIVISION_BY_ZERO);
+    check_status("{ let x = 10; x + undefined_symbol }", EVAL_UNDEFINED_SYMBOL);
+    check_status("{ { 1 / 0 } }", EVAL_DIVISION_BY_ZERO);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 7", &result) == EVAL_OK);
+    assert(run(&env, "{ let y = 1; 1 / 0 }", &result) == EVAL_DIVISION_BY_ZERO);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 7);
+    assert(run(&env, "y", &result) == EVAL_UNDEFINED_SYMBOL);
+    environment_free(&env);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -102,6 +115,7 @@ int main(void){
     test_relet_same_scope();
     test_block_result_selection();
     test_syntax_errors();
+    test_evaluation_errors();
     puts("block tests passed");
     return 0;
 }
