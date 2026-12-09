@@ -617,6 +617,9 @@ static void test_function_order_does_not_matter(void){
 static void test_sibling_functions_execution(void){
     check_both("{ fn a() { fn inner() { return 1 } return inner() } fn b() { return 2 } a() + b() }", 3);
 }
+static void test_function_redefinition_execution(void){
+    check_both("{ fn f() = 1; fn f() = 2; f() }", 2);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -677,6 +680,7 @@ int main(void){
     test_full_pipeline_function_shadowing();
     test_function_order_does_not_matter();
     test_sibling_functions_execution();
+    test_function_redefinition_execution();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
