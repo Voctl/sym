@@ -222,6 +222,12 @@ static void test_many_statements(void){
     strcat(source, " x }");
     check(source, 50);
 }
+static void test_arithmetic_precedence(void){
+    check("{ 2 + 3 * 4 }", 14);
+    check("{ (2 + 3) * 4 }", 20);
+    check("{ 2 ^ 3 ^ 2 }", 512);
+    check("{ -2 ^ 2 }", -4);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -243,6 +249,7 @@ int main(void){
     test_let_initializers();
     test_deep_nesting();
     test_many_statements();
+    test_arithmetic_precedence();
     puts("block tests passed");
     return 0;
 }
