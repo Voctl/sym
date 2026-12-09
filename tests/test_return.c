@@ -307,6 +307,16 @@ static void test_block_function_argument_count(void){
 static void test_multiline_block_function(void){
     check("{\nfn f(n) {\nlet r = 1\nlet i = 1\nwhile (i <= n) {\nr = r * i\ni = i + 1\n}\nreturn r\n}\nf(4)\n}", 24);
 }
+static void test_top_level_return_keeps_env(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 4", &result) == EVAL_OK);
+    assert(run(&env, "{ let y = 1; return y }", &result) == EVAL_RETURN && result == 1);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 4);
+    assert(run(&env, "y", &result) == EVAL_UNDEFINED_SYMBOL);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -334,6 +344,7 @@ int main(void){
     test_function_redefinition();
     test_block_function_argument_count();
     test_multiline_block_function();
+    test_top_level_return_keeps_env();
     puts("return tests passed");
     return 0;
 }
