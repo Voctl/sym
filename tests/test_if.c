@@ -161,6 +161,12 @@ static void test_branch_shadowing(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 1);
     environment_free(&env);
 }
+static void test_if_inside_block(void){
+    check("{ let x = 5; if (x > 3) { 100 } else { 200 } }", 100);
+    check("{ let x = 5; if (x > 3) { 100 }; 7 }", 7);
+    check("{ 7; if (false) { 100 } }", 0);
+    check("{ if (true) { 9 } }", 9);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -176,6 +182,7 @@ int main(void){
     test_if_ast_structure();
     test_branch_scope_isolation();
     test_branch_shadowing();
+    test_if_inside_block();
     puts("if tests passed");
     return 0;
 }
