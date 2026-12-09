@@ -575,6 +575,9 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         int label_exit = new_label(ctx);
         if (label_condition < 0 || label_body < 0 || label_exit < 0)
             return;
+        emit_const(ctx, ctx->result_temp, 0.0);
+        if (ctx->status != IR_LOWER_OK)
+            return;
         emit_label(ctx, label_condition);
         int condition = -1;
         lower_expr(ctx, stmt->as.while_statement.condition, &condition);
