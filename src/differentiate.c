@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "differentiate.h"
+#include "simplify.h"
 #define MAX_DIFF_DEPTH 256
 static Expr *make_number(double value){
     char buffer[64];
@@ -389,7 +390,11 @@ DiffStatus expr_differentiate(const Expr *expr, const char *variable, Expr **res
     Expr *derivative = diff_node(expr, variable, 0, &status);
     if (!derivative)
         return status == DIFF_OK ? DIFF_UNSUPPORTED_EXPRESSION : status;
-    *result = derivative;
+    Expr *simplified = expr_simplify(derivative);
+    expr_free(derivative);
+    if (!simplified)
+        return DIFF_OUT_OF_MEMORY;
+    *result = simplified;
     return DIFF_OK;
 }
 const char *diff_status_string(DiffStatus status){
