@@ -237,6 +237,12 @@ static void test_multiline_examples(void){
     check("if (false) {\n    10 + 1\n} else {\n    10 - 1\n}", 9);
     check("if (true) {\nif (false) {\n3\n} else {\n2\n}\n} else {\n1\n}", 2);
 }
+static void test_condition_precedence(void){
+    check("if (1 + 2 > 2 && 3 * 2 == 6) { 1 } else { 0 }", 1);
+    check("if (!true == false) { 1 } else { 0 }", 1);
+    check("if ((1 < 2) == true) { 1 } else { 0 }", 1);
+    check("if (2 ^ 3 == 8) { 1 } else { 0 }", 1);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -260,6 +266,7 @@ int main(void){
     test_else_if_recursion_limit();
     test_functions_with_if();
     test_multiline_examples();
+    test_condition_precedence();
     puts("if tests passed");
     return 0;
 }
