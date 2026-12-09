@@ -312,3 +312,45 @@ call has returned fails at runtime with `UNDEFINED_VARIABLE` when the
 capture is resolved. The lowerer rejects free variables that have no
 lexical owner at all (`IR_LOWER_INVALID_AST`).
 
+## 8. Floating-point semantics
+
+All values are C `double`. Constants come from decimal source literals
+parsed with `strtod` and must be finite. The interpreter maintains the
+invariant that every stored temp/variable value is finite: arithmetic
+that produces a non-finite result (overflow, `pow` domain/range) is a
+runtime error, not a value. Signed zero follows IEEE-754 through the
+host operations (e.g. `-0.0 + 0.0` is `0.0`, `-0.0 * 1` is `-0.0`);
+truthiness treats `-0.0` as false. Comparisons are exact `double`
+comparisons. The optimizer must not apply identities that would
+change signed-zero or error outcomes (§10).
+
+## 9. Errors
+
+Lowering, validation, and interpretation are separate phases with
+separate status enums; no phase prints diagnostics itself.
+
+**Lowering** (`IrLowerStatus`): `OK`, `INVALID_AST` (unresolvable
+variable/function, malformed node, invalid number literal),
+`UNSUPPORTED` (unknown node kind), `OUT_OF_MEMORY`. On failure the
+partial module is freed and the output pointer is `NULL`.
+
+**Validation** (`IrValidateStatus`): `OK`, `INVALID_MODULE`,
+`INVALID_FUNCTION`, `INVALID_INSTRUCTION`, `UNDEFINED_TEMPORARY`,
+`DUPLICATE_LABEL`, `UNDEFINED_LABEL`, `INVALID_CALL`,
+`INVALID_RESULT_SLOT`, `INVALID_RETURN`, `UNDEFINED_VARIABLE`,
+`OUT_OF_MEMORY`. Validation is side-effect free and includes the
+must-defined (definite-assignment) analyses for temps and variables
+over the CFG — a use is valid only if a definition dominates it on
+every path. Unreachable instructions are checked for operand and
+label structure but their uses are not definite-assignment checked.
+
+**Interpretation** (`IrInterpreterStatus`): `OK`, `INVALID_MODULE`,
+`INVALID_IR` (any validation failure other than OOM),
+`UNDEFINED_VARIABLE`, `UNDEFINED_FUNCTION`,
+`INVALID_ARGUMENT_COUNT`, `RUNTIME_ERROR` (division by zero, math
+domain/range, non-finite results), `LOOP_LIMIT` (1 000 000 executed
+instructions per `ir_interpret` call, across all frames),
+`RECURSION_LIMIT` (256 nested user calls), `OUT_OF_MEMORY`.
+Errors propagate out of nested calls unchanged; all frame storage is
+freed on every path.
+
