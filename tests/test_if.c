@@ -276,6 +276,10 @@ static void test_if_is_not_expression(void){
     check_status("fn f() = if (true) { 1 }", EVAL_INVALID_EXPRESSION);
     check_status("1 + if (true) { 1 }", EVAL_INVALID_EXPRESSION);
 }
+static void test_else_if_without_final_else(void){
+    check("if (false) { 1 } else if (false) { 2 }", 0);
+    check("if (false) { 1 } else if (true) { 2 }", 2);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -305,6 +309,7 @@ int main(void){
     test_parenthesized_conditions();
     test_branch_error_cleanup();
     test_if_is_not_expression();
+    test_else_if_without_final_else();
     puts("if tests passed");
     return 0;
 }
