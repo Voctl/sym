@@ -279,6 +279,27 @@ static void test_short_circuit_in_loop(void){
     check("{ let i = 0; while (false && undefined_symbol) { i = 99 } i }", 0);
     check("{ let i = 0; while (i < 2) { if (true || undefined_symbol) { i = i + 1 } } i }", 2);
 }
+static void test_symbolic_features_unaffected(void){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, "x ^ 3 + 2 * x");
+    parser_init(&parser, &lexer);
+    Expr *expr = parser_parse_expression(&parser);
+    assert(expr != NULL);
+    Expr *derivative = NULL;
+    assert(expr_differentiate(expr, "x", &derivative) == DIFF_OK);
+    Expr *simplified = expr_simplify(expr);
+    assert(simplified != NULL);
+    Environment env;
+    environment_init(&env);
+    assert(environment_set(&env, "x", 2));
+    double value = 0;
+    assert(eval_expression(derivative, &env, &value) == EVAL_OK && value == 14);
+    environment_free(&env);
+    expr_free(expr);
+    expr_free(derivative);
+    expr_free(simplified);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -305,6 +326,7 @@ int main(void){
     test_environment_assign_api();
     test_functions_and_arithmetic_in_loop();
     test_short_circuit_in_loop();
+    test_symbolic_features_unaffected();
     puts("while tests passed");
     return 0;
 }
