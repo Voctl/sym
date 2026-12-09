@@ -205,6 +205,26 @@ static void test_simplify_boolean(void){
         expr_free(result);
     }
 }
+static void test_simplify_preserves_symbolic_logical(void){
+    Expr *expr = parse_expr("!x");
+    Expr *result = expr_simplify(expr);
+    assert(result != NULL && result->kind == EXPR_UNARY);
+    assert(result->as.unary.op == UNARY_NOT);
+    expr_free(expr);
+    expr_free(result);
+    expr = parse_expr("true && x");
+    result = expr_simplify(expr);
+    assert(result != NULL && result->kind == EXPR_BINARY);
+    assert(result->as.binary.op == BINARY_AND);
+    Environment env;
+    environment_init(&env);
+    assert(environment_set(&env, "x", 2));
+    double value = 0;
+    assert(eval_expression(result, &env, &value) == EVAL_OK && value == 1);
+    environment_free(&env);
+    expr_free(expr);
+    expr_free(result);
+}
 int main(void){
     test_literals();
     test_not();
@@ -221,6 +241,7 @@ int main(void){
     test_with_variables();
     test_in_user_function();
     test_simplify_boolean();
+    test_simplify_preserves_symbolic_logical();
     puts("boolean tests passed");
     return 0;
 }
