@@ -182,6 +182,22 @@ static void test_while_lowering(void){
     free(text);
     ir_module_free(module);
 }
+static void test_return_lowering(void){
+    IrModule *module = lower_ok("fn f() { return 42 }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_RETURN) >= 1);
+    assert(fn->instructions[fn->instruction_count - 2].op == IR_RETURN || fn->instructions[0].op == IR_CONST);
+    char *text = printed(module);
+    assert(strstr(text, "return %0") != NULL);
+    free(text);
+    ir_module_free(module);
+    module = lower_ok("{ return }");
+    char *bare = printed(module);
+    assert(strstr(bare, "return %") != NULL);
+    free(bare);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -193,6 +209,7 @@ int main(void){
     test_load_store_assign();
     test_if_lowering();
     test_while_lowering();
+    test_return_lowering();
     puts("ir tests passed");
     return 0;
 }
