@@ -669,6 +669,9 @@ static void test_closure_modify_captured(void){
 static void test_two_closures_share_binding(void){
     check_both("{ let c = 0; fn inc() { c = c + 1; return c } fn get() { return c } inc(); inc(); get() }", 2);
 }
+static void test_three_level_capture(void){
+    check_both("{ let v = 40; fn mid() { fn inner() { return v + 2 } return inner() } mid() }", 42);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -743,6 +746,7 @@ int main(void){
     test_closure_param_capture_execution();
     test_closure_modify_captured();
     test_two_closures_share_binding();
+    test_three_level_capture();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
