@@ -1,0 +1,62 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "parser.h"
+#include "eval.h"
+#include "environment.h"
+#include "semantic.h"
+#include "tokenizer.h"
+static Stmt *parse_stmt(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    return stmt;
+}
+static EvalStatus run(Environment *env, const char *source, double *result){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    if (!stmt)
+        return EVAL_INVALID_EXPRESSION;
+    if (parser.current.kind != TOKEN_EOF){
+        stmt_free(stmt);
+        return EVAL_INVALID_EXPRESSION;
+    }
+    EvalStatus status = eval_statement(stmt, env, result);
+    stmt_free(stmt);
+    return status;
+}
+static void check_semantic(const char *source, SemanticStatus expected){
+    Stmt *stmt = parse_stmt(source);
+    assert(semantic_analyze(stmt) == expected);
+    stmt_free(stmt);
+}
+static void test_valid_and_undefined_variables(void){
+    check_semantic("42", SEMANTIC_OK);
+    check_semantic("{ let x = 10; x + 1 }", SEMANTIC_OK);
+    check_semantic("let x = unknown_variable", SEMANTIC_UNDEFINED_VARIABLE);
+    check_semantic("unknown_variable", SEMANTIC_UNDEFINED_VARIABLE);
+}
+static void test_analyze_in_environment(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 10", &result) == EVAL_OK);
+    Stmt *stmt = parse_stmt("x + 1");
+    assert(semantic_analyze_in(stmt, &env) == SEMANTIC_OK);
+    stmt_free(stmt);
+    environment_free(&env);
+}
+int main(void){
+    test_valid_and_undefined_variables();
+    test_analyze_in_environment();
+    puts("semantic tests passed");
+    return 0;
+}
