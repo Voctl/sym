@@ -68,10 +68,20 @@ static void test_block_bodied_return(void){
     assert(run(&env, "double(21)", &result) == EVAL_OK && result == 42);
     environment_free(&env);
 }
+static void test_factorial_example(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn factorial(n) { let result = 1; let i = 1; while (i <= n) { result = result * i; i = i + 1 } return result }", &result) == EVAL_OK);
+    assert(run(&env, "factorial(0)", &result) == EVAL_OK && result == 1);
+    assert(run(&env, "factorial(5)", &result) == EVAL_OK && result == 120);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
     test_block_bodied_return();
+    test_factorial_example();
     puts("return tests passed");
     return 0;
 }
