@@ -252,6 +252,9 @@ static void test_math_overflow_errors(void){
 static void test_nested_call_arguments(void){
     check_both("{ fn sub(a, b) { return a - b } fn identity(x) { return x } sub(identity(20), identity(2)) }", 18);
 }
+static void test_deep_recursion_below_limit(void){
+    check_ir("{ fn down(n) { if (n == 0) { return 0 } return down(n - 1) } down(100) }", 0);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -280,6 +283,7 @@ int main(void){
     test_status_strings();
     test_math_overflow_errors();
     test_nested_call_arguments();
+    test_deep_recursion_below_limit();
     puts("ir interpreter tests passed");
     return 0;
 }
