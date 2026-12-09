@@ -376,6 +376,24 @@ static void test_sequential_ifs_share_outer_env(void){
 static void test_if_in_deep_scopes(void){
     check("{ let a = 1; { let b = 2; if (a < b) { a + b * 10 } else { 0 } } }", 21);
 }
+static void test_manual_else_if(void){
+    Stmt **exprs = calloc(1, sizeof(*exprs));
+    assert(exprs != NULL);
+    exprs[0] = stmt_expression(expr_number("2", 1));
+    assert(exprs[0] != NULL);
+    Stmt *inner_then = stmt_block(exprs, 1);
+    assert(inner_then != NULL);
+    Stmt *inner = stmt_if(expr_number("1", 1), inner_then, NULL);
+    assert(inner != NULL);
+    Stmt *outer = stmt_if(expr_number("0", 1), stmt_block(NULL, 0), inner);
+    assert(outer != NULL);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(eval_statement(outer, &env, &result) == EVAL_OK && result == 2);
+    environment_free(&env);
+    stmt_free(outer);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -418,6 +436,7 @@ int main(void){
     test_more_syntax_errors();
     test_sequential_ifs_share_outer_env();
     test_if_in_deep_scopes();
+    test_manual_else_if();
     puts("if tests passed");
     return 0;
 }
