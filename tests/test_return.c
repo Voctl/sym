@@ -295,6 +295,15 @@ static void test_function_redefinition(void){
     assert(run(&env, "f(2)", &result) == EVAL_OK && result == 20);
     environment_free(&env);
 }
+static void test_block_function_argument_count(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn f(x) { return x }", &result) == EVAL_OK);
+    assert(run(&env, "f()", &result) == EVAL_ARGUMENT_COUNT);
+    assert(run(&env, "f(1, 2)", &result) == EVAL_ARGUMENT_COUNT);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -320,6 +329,7 @@ int main(void){
     test_return_scope_cleanup();
     test_return_expression_precedence();
     test_function_redefinition();
+    test_block_function_argument_count();
     puts("return tests passed");
     return 0;
 }
