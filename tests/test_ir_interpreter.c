@@ -62,8 +62,17 @@ static void test_constants_and_arithmetic(void){
     check_both("42", 42);
     check_both("{ 2 + 3 * 4 - 1 }", 13);
 }
+static void test_unary_comparison_logical(void){
+    check_both("{ -5 + +3 }", -2);
+    check_both("{ !true }", 0);
+    check_both("{ !0 }", 1);
+    check_both("{ 1 < 2 == true }", 1);
+    check_both("{ 3 >= 4 || 2 == 2 }", 1);
+    check_both("{ let x = 5; x > 3 && x < 10 }", 1);
+}
 int main(void){
     test_constants_and_arithmetic();
+    test_unary_comparison_logical();
     puts("ir interpreter tests passed");
     return 0;
 }
