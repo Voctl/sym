@@ -64,6 +64,11 @@ static void handle_diff(const Stmt *stmt){
         puts("error: diff expects exactly two arguments");
         return;
     }
+    const Expr *variable = call->as.call.arguments[1];
+    if (variable->kind != EXPR_SYMBOL){
+        puts("error: diff second argument must be a variable");
+        return;
+    }
     puts("error: unsupported expression");
 }
 int repl(void){
