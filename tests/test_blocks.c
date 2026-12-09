@@ -186,6 +186,11 @@ static void test_boolean_inside_blocks(void){
     check("{ true || undefined_symbol }", 1);
     check("{ let flag = !false; flag }", 1);
 }
+static void test_shadow_chains(void){
+    check("{ let x = 1; { let x = 2; { let x = 3; x } } }", 3);
+    check("{ let x = 1; { let x = 2; { x } } }", 2);
+    check("{ let x = 1; { let y = 2; { let z = 3; x + y + z } } }", 6);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -203,6 +208,7 @@ int main(void){
     test_outer_function_called_in_block();
     test_sibling_blocks();
     test_boolean_inside_blocks();
+    test_shadow_chains();
     puts("block tests passed");
     return 0;
 }
