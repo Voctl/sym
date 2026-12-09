@@ -232,6 +232,21 @@ static void test_unique_temporaries(void){
     }
     ir_module_free(module);
 }
+static void test_deterministic_repeated_lowering(void){
+    Stmt *stmt = parse_stmt("{ let x = 1; while (x < 3) { if (x == 2) { x = 9 } x = x + 1 } }");
+    IrModule *a = NULL;
+    IrModule *b = NULL;
+    assert(ir_lower_statement(stmt, &a) == IR_LOWER_OK);
+    assert(ir_lower_statement(stmt, &b) == IR_LOWER_OK);
+    char *ta = printed(a);
+    char *tb = printed(b);
+    assert(strcmp(ta, tb) == 0);
+    free(ta);
+    free(tb);
+    ir_module_free(a);
+    ir_module_free(b);
+    stmt_free(stmt);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -247,6 +262,7 @@ int main(void){
     test_function_definitions_and_calls();
     test_recursive_function_lowering();
     test_unique_temporaries();
+    test_deterministic_repeated_lowering();
     puts("ir tests passed");
     return 0;
 }
