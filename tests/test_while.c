@@ -342,6 +342,12 @@ static void test_assignment_is_not_expression(void){
     check_status("{ let x = 1; if (x = 5) { 1 } }", EVAL_INVALID_EXPRESSION);
     check_status("{ let x = 1; let y = x = 5; y }", EVAL_INVALID_EXPRESSION);
 }
+static void test_while_token(void){
+    Lexer lexer;
+    lexer_init(&lexer, "while whilex");
+    assert(lexer_next_token(&lexer).kind == TOKEN_WHILE);
+    assert(lexer_next_token(&lexer).kind == TOKEN_IDENT);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -375,6 +381,7 @@ int main(void){
     test_assign_in_deep_blocks();
     test_while_in_block_result();
     test_assignment_is_not_expression();
+    test_while_token();
     puts("while tests passed");
     return 0;
 }
