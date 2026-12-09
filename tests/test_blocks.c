@@ -170,6 +170,16 @@ static void test_outer_function_called_in_block(void){
     assert(run(&env, "{ let x = 20; getx() }", &result) == EVAL_OK && result == 10);
     environment_free(&env);
 }
+static void test_sibling_blocks(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "{ let x = 1; x }", &result) == EVAL_OK && result == 1);
+    assert(run(&env, "{ let x = 2; x }", &result) == EVAL_OK && result == 2);
+    assert(run(&env, "x", &result) == EVAL_UNDEFINED_SYMBOL);
+    check("{ { let x = 1; x } }", 1);
+    environment_free(&env);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -185,6 +195,7 @@ int main(void){
     test_manual_block_ownership();
     test_function_inside_block();
     test_outer_function_called_in_block();
+    test_sibling_blocks();
     puts("block tests passed");
     return 0;
 }
