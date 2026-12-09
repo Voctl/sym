@@ -140,6 +140,14 @@ static void test_bare_return(void){
     assert(run(&env, "g(false)", &result) == EVAL_OK && result == 7);
     environment_free(&env);
 }
+static void test_recursive_block_function(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn fib(n) { if (n < 2) { return n } return fib(n - 1) + fib(n - 2) }", &result) == EVAL_OK);
+    assert(run(&env, "fib(10)", &result) == EVAL_OK && result == 55);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -151,6 +159,7 @@ int main(void){
     test_return_in_while();
     test_no_explicit_return();
     test_bare_return();
+    test_recursive_block_function();
     puts("return tests passed");
     return 0;
 }
