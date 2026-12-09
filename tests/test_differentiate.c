@@ -78,12 +78,20 @@ static void test_addition_and_subtraction(void){
     check_derivative("5 - x", "x", 3, 4, -1);
     check_derivative("x + y - 5", "x", 3, 4, 1);
 }
+static void test_product_rule(void){
+    check_derivative("x * x", "x", 3, 4, 6);
+    check_derivative("x * y", "x", 3, 4, 4);
+    check_derivative("x * y", "y", 3, 4, 3);
+    check_derivative("5 * x", "x", 3, 4, 5);
+    check_derivative("(x + 1) * (x + 2)", "x", 3, 4, 9);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
     test_variables();
     test_unary_expressions();
     test_addition_and_subtraction();
+    test_product_rule();
     puts("differentiation passed");
     return 0;
 }
