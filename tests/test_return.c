@@ -58,9 +58,20 @@ static void test_return_outside_function(void){
 static void test_expression_bodied_preserved(void){
     check("{ fn square(x) = x ^ 2; square(5) }", 25);
 }
+static void test_block_bodied_return(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn answer() { return 42 }", &result) == EVAL_OK);
+    assert(run(&env, "answer()", &result) == EVAL_OK && result == 42);
+    assert(run(&env, "fn double(x) { return x * 2 }", &result) == EVAL_OK);
+    assert(run(&env, "double(21)", &result) == EVAL_OK && result == 42);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
+    test_block_bodied_return();
     puts("return tests passed");
     return 0;
 }
