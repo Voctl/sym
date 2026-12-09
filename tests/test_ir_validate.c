@@ -702,6 +702,15 @@ static void test_loop_declare_after_loop(void){
     assert(ir_validate(module) == IR_VALID_UNDEFINED_VARIABLE);
     ir_module_free(module);
 }
+static void test_sparse_variable_ids(void){
+    IrModule *module = manual_module(4);
+    init_result_slot(module);
+    at(module, 1)->op = IR_DECLARE; at(module, 1)->variable_id = 99; at(module, 1)->name = dup_text("x"); at(module, 1)->source1 = 0;
+    at(module, 2)->op = IR_LOAD; at(module, 2)->destination = 1; at(module, 2)->variable_id = 99; at(module, 2)->name = dup_text("x");
+    at(module, 3)->op = IR_RETURN; at(module, 3)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -756,6 +765,7 @@ int main(void){
     test_branch_declare_after_merge();
     test_declare_in_both_branches();
     test_loop_declare_after_loop();
+    test_sparse_variable_ids();
     puts("ir validation tests passed");
     return 0;
 }
