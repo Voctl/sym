@@ -464,6 +464,12 @@ static void test_result_slot_wrong_first_op(void){
     assert(ir_validate(module) == IR_VALID_INVALID_RESULT_SLOT);
     ir_module_free(module);
 }
+static void test_lowered_factorial_validates(void){
+    IrModule *module = lower_ok("fn fact(n) { let r = 1; let i = 1; while (i <= n) { r = r * i; i = i + 1 } return r }");
+    assert(module->function_count == 2);
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -496,6 +502,7 @@ int main(void){
     test_null_functions_array();
     test_invalid_parameter_metadata();
     test_result_slot_wrong_first_op();
+    test_lowered_factorial_validates();
     puts("ir validation tests passed");
     return 0;
 }
