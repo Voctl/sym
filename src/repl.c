@@ -142,9 +142,25 @@ int repl(void){
             stmt_free(stmt);
             continue;
         }
-        SemanticStatus semantic = semantic_analyze_in(stmt, &env);
+        SemanticDiagnostic diagnostic;
+        SemanticStatus semantic = semantic_analyze_in_diag(stmt, &env, &diagnostic);
         if (semantic != SEMANTIC_OK){
-            printf("error: %s\n", semantic_status_string(semantic));
+            const char *name = NULL;
+            if (diagnostic.expression && diagnostic.expression->kind == EXPR_SYMBOL)
+                name = diagnostic.expression->as.symbol.name;
+            else if (diagnostic.expression && diagnostic.expression->kind == EXPR_CALL)
+                name = diagnostic.expression->as.call.name;
+            else if (diagnostic.statement && diagnostic.statement->kind == STMT_ASSIGN)
+                name = diagnostic.statement->as.assign.name;
+            if (name)
+                printf("error: %s '%s'", semantic_status_string(semantic), name);
+            else
+                printf("error: %s", semantic_status_string(semantic));
+            if (diagnostic.function_name)
+                printf(" in function '%s'", diagnostic.function_name);
+            putchar('\n');
+            if (diagnostic.line > 0)
+                printf("  --> %zu:%zu\n", diagnostic.line, diagnostic.column);
             stmt_free(stmt);
             continue;
         }
