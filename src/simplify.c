@@ -50,6 +50,13 @@ static Expr *simplify_unary(const Expr *expr){
     Expr *operand = simplify_node(expr->as.unary.operand);
     if (!operand) return NULL;
     if (expr->as.unary.op == UNARY_POSITIVE) return operand;
+    if (expr->as.unary.op == UNARY_NOT){
+        double value;
+        if (number_value(operand, &value)){
+            expr_free(operand);
+            return make_number(value == 0.0 ? 1.0 : 0.0);
+        }
+    }
     if (expr->as.unary.op == UNARY_NEGATIVE){
         double value;
         if (number_value(operand, &value)){
