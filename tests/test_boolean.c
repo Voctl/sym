@@ -287,6 +287,13 @@ static void test_short_circuit_nested(void){
     check("(true || undefined_symbol) && false", 0);
     check("false && undefined_symbol || true", 1);
 }
+static void test_not_with_other_unary(void){
+    check("-1 && true", 1);
+    check("!-1", 0);
+    check("-!0", -1);
+    check("!2 ^ 2", 0);
+    check("!true == false", 1);
+}
 int main(void){
     test_literals();
     test_not();
@@ -308,6 +315,7 @@ int main(void){
     test_lexer_tokens();
     test_printing();
     test_short_circuit_nested();
+    test_not_with_other_unary();
     puts("boolean tests passed");
     return 0;
 }
