@@ -85,9 +85,27 @@ static void test_constant_lowering(void){
     free(text);
     ir_module_free(module);
 }
+static void test_arithmetic_lowering(void){
+    IrModule *module = lower_ok("let z = x + y * 2");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(main_fn != NULL);
+    assert(count_op(main_fn, IR_CONST) == 1);
+    assert(count_op(main_fn, IR_BINARY) == 2);
+    assert(main_fn->instructions[0].op == IR_LOAD);
+    assert(strcmp(main_fn->instructions[0].name, "x") == 0);
+    assert(main_fn->instructions[3].op == IR_BINARY);
+    assert(main_fn->instructions[3].binary_op == BINARY_MUL);
+    assert(main_fn->instructions[4].op == IR_BINARY);
+    assert(main_fn->instructions[4].binary_op == BINARY_ADD);
+    char *text = printed(module);
+    assert(strstr(text, "%3 = * %1, %2") != NULL);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
+    test_arithmetic_lowering();
     puts("ir tests passed");
     return 0;
 }
