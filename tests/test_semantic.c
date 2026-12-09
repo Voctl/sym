@@ -376,6 +376,14 @@ static void test_repl_sequence_definition_order(void){
     stmt_free(stmt);
     environment_free(&env);
 }
+static void test_null_call_arguments(void){
+    Stmt *stmt = stmt_expression(expr_call("sin", 3, NULL, 1));
+    assert(stmt != NULL);
+    assert(semantic_analyze(stmt) == SEMANTIC_INVALID_EXPRESSION);
+    free(stmt->as.expression->as.call.name);
+    free(stmt->as.expression);
+    free(stmt);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -419,6 +427,7 @@ int main(void){
     test_combined_control_flow();
     test_dead_branch_still_checked();
     test_repl_sequence_definition_order();
+    test_null_call_arguments();
     puts("semantic tests passed");
     return 0;
 }
