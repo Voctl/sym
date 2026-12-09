@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -218,6 +219,19 @@ static void test_recursive_function_lowering(void){
     assert(count_op(fact, IR_RETURN) >= 2);
     ir_module_free(module);
 }
+static void test_unique_temporaries(void){
+    IrModule *module = lower_ok("{ let a = 1 + 2; let b = a * 3 + 4; b }");
+    const IrFunction *main_fn = find_function(module, "main");
+    bool seen[64] = {0};
+    for (size_t i = 0; i < main_fn->instruction_count; i++){
+        int d = main_fn->instructions[i].destination;
+        if (d >= 0){
+            assert(d < 64 && !seen[d]);
+            seen[d] = true;
+        }
+    }
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -232,6 +246,7 @@ int main(void){
     test_return_lowering();
     test_function_definitions_and_calls();
     test_recursive_function_lowering();
+    test_unique_temporaries();
     puts("ir tests passed");
     return 0;
 }
