@@ -100,6 +100,16 @@ static void test_power_rule(void){
     check_derivative("x ^ 0.5", "x", 4, 4, 0.25);
     check_derivative("(x + 1) ^ 2", "x", 3, 4, 8);
 }
+static void test_power_rule_constant_exponents(void){
+    check_derivative("x ^ y", "x", 2, 3, 12);
+    check_derivative("(x + 1) ^ y", "x", 1, 2, 4);
+    check_derivative("y ^ 2", "x", 2, 3, 0);
+    Expr *result = (Expr *)1;
+    assert(differentiate("x ^ x", "x", &result) == DIFF_UNSUPPORTED_EXPRESSION);
+    assert(result == NULL);
+    assert(differentiate("2 ^ x", "x", &result) == DIFF_UNSUPPORTED_EXPRESSION);
+    assert(differentiate("x ^ (x + 1)", "x", &result) == DIFF_UNSUPPORTED_EXPRESSION);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -109,6 +119,7 @@ int main(void){
     test_product_rule();
     test_quotient_rule();
     test_power_rule();
+    test_power_rule_constant_exponents();
     puts("differentiation passed");
     return 0;
 }
