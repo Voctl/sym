@@ -67,11 +67,18 @@ static void test_logical_conditions(void){
     check("if (false || true) { 1 } else { 2 }", 1);
     check("if (!(1 < 2)) { 1 } else { 2 }", 2);
 }
+static void test_nonzero_conditions(void){
+    check("if (2) { 1 } else { 0 }", 1);
+    check("if (-1) { 1 } else { 0 }", 1);
+    check("if (0.5) { 1 } else { 0 }", 1);
+    check("if (1 - 1) { 1 } else { 0 }", 0);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
     test_comparison_conditions();
     test_logical_conditions();
+    test_nonzero_conditions();
     puts("if tests passed");
     return 0;
 }
