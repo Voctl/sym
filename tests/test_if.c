@@ -61,10 +61,17 @@ static void test_comparison_conditions(void){
     check("if (3 == 3) { 10 }", 10);
     check("if (3 != 3) { 10 }", 0);
 }
+static void test_logical_conditions(void){
+    check("if (!false) { 1 } else { 2 }", 1);
+    check("if (true && false) { 1 } else { 2 }", 2);
+    check("if (false || true) { 1 } else { 2 }", 1);
+    check("if (!(1 < 2)) { 1 } else { 2 }", 2);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
     test_comparison_conditions();
+    test_logical_conditions();
     puts("if tests passed");
     return 0;
 }
