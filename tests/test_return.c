@@ -169,6 +169,18 @@ static void test_return_does_not_escape_function(void){
     assert(run(&env, "40 + 2", &result) == EVAL_OK && result == 42);
     environment_free(&env);
 }
+static void test_block_function_errors(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 3", &result) == EVAL_OK);
+    assert(run(&env, "fn bad() { return 1 / 0 }", &result) == EVAL_OK);
+    assert(run(&env, "bad()", &result) == EVAL_DIVISION_BY_ZERO);
+    assert(run(&env, "fn undef() { let y = 1; return zzz }", &result) == EVAL_OK);
+    assert(run(&env, "undef()", &result) == EVAL_UNDEFINED_SYMBOL);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 3);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -183,6 +195,7 @@ int main(void){
     test_recursive_block_function();
     test_nested_calls_and_scope();
     test_return_does_not_escape_function();
+    test_block_function_errors();
     puts("return tests passed");
     return 0;
 }
