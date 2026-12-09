@@ -74,6 +74,10 @@ static Expr *parse_primary(Parser *parser){
     Token token = parser->current;
     if (match(parser, TOKEN_NUMBER))
         return expr_number(token.start, token.length);
+    if (match(parser, TOKEN_TRUE))
+        return expr_number("1", 1);
+    if (match(parser, TOKEN_FALSE))
+        return expr_number("0", 1);
     if (match(parser, TOKEN_IDENT)){
         if (match(parser, TOKEN_LPAREN))
             return parse_call(parser, token);
