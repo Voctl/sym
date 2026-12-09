@@ -247,6 +247,9 @@ static void test_assignment_after_loop(void){
     assert(run(&env, "i", &result) == EVAL_OK && result == 100);
     environment_free(&env);
 }
+static void test_countdown_loop(void){
+    check("{ let i = 5; let sum = 0; while (i > 0) { sum = sum + i; i = i - 1 } sum }", 15);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -269,6 +272,7 @@ int main(void){
     test_ast_structure();
     test_manual_ownership();
     test_assignment_after_loop();
+    test_countdown_loop();
     puts("while tests passed");
     return 0;
 }
