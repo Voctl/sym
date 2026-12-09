@@ -106,12 +106,24 @@ static void test_let_behavior_unchanged(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 10);
     environment_free(&env);
 }
+static void test_while_zero_iterations(void){
+    check("while (false) { 42 }", 0);
+    check("while (0) { undefined_symbol }", 0);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let i = 10", &result) == EVAL_OK);
+    assert(run(&env, "while (i < 5) { i = i + 1 }", &result) == EVAL_OK && result == 0);
+    assert(run(&env, "i", &result) == EVAL_OK && result == 10);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
     test_assign_updates_nearest_binding();
     test_undefined_assignment();
     test_let_behavior_unchanged();
+    test_while_zero_iterations();
     puts("while tests passed");
     return 0;
 }
