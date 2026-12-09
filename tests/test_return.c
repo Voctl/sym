@@ -148,6 +148,17 @@ static void test_recursive_block_function(void){
     assert(run(&env, "fib(10)", &result) == EVAL_OK && result == 55);
     environment_free(&env);
 }
+static void test_nested_calls_and_scope(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 100", &result) == EVAL_OK);
+    assert(run(&env, "fn inner(v) { let x = v; return x + 1 }", &result) == EVAL_OK);
+    assert(run(&env, "fn outer(v) { return inner(v * 2) }", &result) == EVAL_OK);
+    assert(run(&env, "outer(20)", &result) == EVAL_OK && result == 41);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 100);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -160,6 +171,7 @@ int main(void){
     test_no_explicit_return();
     test_bare_return();
     test_recursive_block_function();
+    test_nested_calls_and_scope();
     puts("return tests passed");
     return 0;
 }
