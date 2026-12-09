@@ -734,6 +734,15 @@ static void test_while_zero_overwrites_previous_result(void){
     assert(fn->instructions[cond_label - 1].destination == 0);
     ir_module_free(module);
 }
+static void test_else_if_final_result(void){
+    IrModule *module = lower_ok("fn f(x) { if (x > 2) { 3 } else if (x > 1) { 2 } else { 1 } }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_BRANCH) == 2);
+    assert(count_op(fn, IR_MOV) == 3);
+    assert(last_return_source(fn) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -792,6 +801,7 @@ int main(void){
     test_function_decl_no_result_update();
     test_if_false_overwrites_previous_result();
     test_while_zero_overwrites_previous_result();
+    test_else_if_final_result();
     puts("ir tests passed");
     return 0;
 }
