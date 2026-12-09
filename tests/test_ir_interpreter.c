@@ -227,6 +227,18 @@ static void test_repeated_interpretation_deterministic(void){
     ir_module_free(module);
     stmt_free(stmt);
 }
+static void test_error_cleanup_and_reuse(void){
+    Stmt *stmt = parse_stmt("1 / 0");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_RUNTIME_ERROR);
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_RUNTIME_ERROR);
+    assert(module->function_count == 1);
+    ir_module_free(module);
+    stmt_free(stmt);
+    check_both("40 + 2", 42);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -251,6 +263,7 @@ int main(void){
     test_closure_limitation();
     test_store_creates_variable();
     test_repeated_interpretation_deterministic();
+    test_error_cleanup_and_reuse();
     puts("ir interpreter tests passed");
     return 0;
 }
