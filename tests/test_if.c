@@ -116,6 +116,21 @@ static void test_else_binds_to_nearest_if(void){
     check("if (true) { if (false) { 1 } else { 2 } } else { 3 }", 2);
     check("if (false) { if (true) { 1 } else { 2 } } else { 3 }", 3);
 }
+static void test_else_if_chain(void){
+    const char *source = "if (x > 20) { 3 } else if (x > 10) { 2 } else if (x > 0) { 1 } else { 0 }";
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(environment_set(&env, "x", 25));
+    assert(run(&env, source, &result) == EVAL_OK && result == 3);
+    assert(environment_set(&env, "x", 15));
+    assert(run(&env, source, &result) == EVAL_OK && result == 2);
+    assert(environment_set(&env, "x", 5));
+    assert(run(&env, source, &result) == EVAL_OK && result == 1);
+    assert(environment_set(&env, "x", -5));
+    assert(run(&env, source, &result) == EVAL_OK && result == 0);
+    environment_free(&env);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -127,6 +142,7 @@ int main(void){
     test_error_propagation();
     test_nested_conditionals();
     test_else_binds_to_nearest_if();
+    test_else_if_chain();
     puts("if tests passed");
     return 0;
 }
