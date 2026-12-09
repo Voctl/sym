@@ -193,6 +193,7 @@ static void test_in_user_function(void){
 }
 static void test_simplify_boolean(void){
     const struct { const char *source; double expected; } cases[] = {
+        {"true", 1}, {"false", 0},
         {"!true", 0}, {"!false", 1}, {"!0", 1}, {"!5", 0},
         {"true && false", 0}, {"true || false", 1},
         {"1 && 2", 1}, {"0 || 0", 0}
