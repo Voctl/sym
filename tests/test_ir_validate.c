@@ -869,6 +869,14 @@ static void test_user_call_debug_name_ignored(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_sparse_function_id_valid(void){
+    IrModule *module = manual_module(2);
+    init_result_slot(module);
+    at(module, 1)->op = IR_RETURN; at(module, 1)->source1 = 0;
+    module->functions[0].id = 42;
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -939,6 +947,7 @@ int main(void){
     test_negative_function_id();
     test_lowered_mutual_recursion_valid();
     test_user_call_debug_name_ignored();
+    test_sparse_function_id_valid();
     puts("ir validation tests passed");
     return 0;
 }
