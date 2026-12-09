@@ -499,6 +499,22 @@ static void test_branch_undefined_temporary(void){
     assert(ir_validate(module) == IR_VALID_UNDEFINED_TEMPORARY);
     ir_module_free(module);
 }
+static void test_binary_unary_undefined_sources(void){
+    IrModule *module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_BINARY; at(module, 1)->destination = 1; at(module, 1)->source1 = 0; at(module, 1)->source2 = 7;
+    at(module, 1)->binary_op = BINARY_ADD;
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_UNDEFINED_TEMPORARY);
+    ir_module_free(module);
+    module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_UNARY; at(module, 1)->destination = 1; at(module, 1)->source1 = 6;
+    at(module, 1)->unary_op = UNARY_NOT;
+    at(module, 2)->op = IR_RETURN; at(module, 2)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_UNDEFINED_TEMPORARY);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -535,6 +551,7 @@ int main(void){
     test_call_undefined_argument();
     test_store_undefined_temporary();
     test_branch_undefined_temporary();
+    test_binary_unary_undefined_sources();
     puts("ir validation tests passed");
     return 0;
 }
