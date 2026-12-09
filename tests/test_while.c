@@ -220,6 +220,23 @@ static void test_ast_structure(void){
     assert(stmt->as.assign.value != NULL);
     stmt_free(stmt);
 }
+static void test_manual_ownership(void){
+    Stmt *assign = stmt_assign("x", 1, expr_number("9", 1));
+    assert(assign != NULL);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(environment_set(&env, "x", 1));
+    assert(eval_statement(assign, &env, &result) == EVAL_OK && result == 9);
+    environment_free(&env);
+    stmt_free(assign);
+    Stmt *loop = stmt_while(expr_number("0", 1), stmt_block(NULL, 0));
+    assert(loop != NULL);
+    environment_init(&env);
+    assert(eval_statement(loop, &env, &result) == EVAL_OK && result == 0);
+    environment_free(&env);
+    stmt_free(loop);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -240,6 +257,7 @@ int main(void){
     test_syntax_errors();
     test_invalid_assignment_targets();
     test_ast_structure();
+    test_manual_ownership();
     puts("while tests passed");
     return 0;
 }
