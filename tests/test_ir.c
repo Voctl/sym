@@ -1051,6 +1051,18 @@ static void test_loop_body_variable_id(void){
     free(text);
     ir_module_free(module);
 }
+static void test_nested_function_variable_ids_restart(void){
+    IrModule *module = lower_ok("fn outer(a) { let b = a; fn inner(c) { return c } return inner(b) }");
+    const IrFunction *outer = find_function(module, "outer");
+    const IrFunction *inner = find_function(module, "inner");
+    assert(outer != NULL && inner != NULL);
+    assert(outer->parameter_ids[0] == 0);
+    assert(inner->parameter_ids[0] == 0);
+    char *text = printed(module);
+    assert(strstr(text, "declare b#1") != NULL);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1141,6 +1153,7 @@ int main(void){
     test_parameter_variable_ids();
     test_relet_same_scope_uses_store();
     test_loop_body_variable_id();
+    test_nested_function_variable_ids_restart();
     puts("ir tests passed");
     return 0;
 }
