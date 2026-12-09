@@ -84,10 +84,22 @@ static void test_assign_updates_nearest_binding(void){
     check("{ let x = 5; { x = 6; x } }", 6);
     environment_free(&env);
 }
+static void test_undefined_assignment(void){
+    check_status("y = 10", EVAL_UNDEFINED_SYMBOL);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 1", &result) == EVAL_OK);
+    assert(run(&env, "{ y = 10 }", &result) == EVAL_UNDEFINED_SYMBOL);
+    assert(run(&env, "y", &result) == EVAL_UNDEFINED_SYMBOL);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 1);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
     test_assign_updates_nearest_binding();
+    test_undefined_assignment();
     puts("while tests passed");
     return 0;
 }
