@@ -192,6 +192,36 @@ static void test_dead_code_elimination(void){
     ir_module_free(module);
     ir_module_free(optimized);
 }
+static void test_optimize_function_api(void){
+    IrModule *module = lower_ok("fn f(x) { return x + 0 }");
+    const IrFunction *input = find_function(module, "f");
+    IrFunction *optimized = NULL;
+    assert(ir_optimize_function(input, NULL, &optimized) == IR_OPT_OK);
+    assert(optimized != NULL && optimized != input);
+    assert(optimized->id == input->id);
+    free(optimized->name);
+    optimized->name = NULL;
+    for (size_t i = 0; i < optimized->parameter_count; i++)
+        free(optimized->parameters[i]);
+    free(optimized->parameters);
+    optimized->parameters = NULL;
+    free(optimized->parameter_ids);
+    optimized->parameter_ids = NULL;
+    free(optimized->captures);
+    optimized->captures = NULL;
+    for (size_t i = 0; i < optimized->instruction_count; i++){
+        free(optimized->instructions[i].name);
+        free(optimized->instructions[i].arguments);
+    }
+    free(optimized->instructions);
+    free(optimized);
+    assert(ir_optimize_function(NULL, NULL, &optimized) == IR_OPT_INVALID_MODULE);
+    assert(ir_optimize_function(input, NULL, NULL) == IR_OPT_INVALID_MODULE);
+    IrModule *null_module = (IrModule *)1;
+    assert(ir_optimize_module(NULL, NULL, &null_module) == IR_OPT_INVALID_MODULE);
+    assert(null_module == NULL);
+    ir_module_free(module);
+}
 int main(void){
     test_constant_folding_execution();
     test_constant_propagation_execution();
@@ -199,6 +229,7 @@ int main(void){
     test_algebraic_identities();
     test_unreachable_elimination();
     test_dead_code_elimination();
+    test_optimize_function_api();
     puts("ir optimizer tests passed");
     return 0;
 }

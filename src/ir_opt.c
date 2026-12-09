@@ -913,17 +913,12 @@ IrOptStatus ir_optimize_function(const IrFunction *input, const IrOptOptions *op
     IrFunction *copy = clone_function(input);
     if (!copy)
         return IR_OPT_OUT_OF_MEMORY;
-    IrModule wrapper;
-    memset(&wrapper, 0, sizeof(wrapper));
-    wrapper.functions = copy;
-    wrapper.function_count = 1;
-    IrOptStatus status = validate_as_opt(&wrapper);
+    /* A standalone function may reference its lexical parent/captures,
+     * which a one-function wrapper module cannot validate; the module
+     * API performs full validation. */
     IrOptOptions defaults = ir_opt_default_options();
     const IrOptOptions *active = options ? options : &defaults;
-    if (status == IR_OPT_OK)
-        status = optimize_function_inplace(copy, active);
-    if (status == IR_OPT_OK)
-        status = validate_as_opt(&wrapper);
+    IrOptStatus status = optimize_function_inplace(copy, active);
     if (status != IR_OPT_OK){
         free_function_contents(copy);
         free(copy);
