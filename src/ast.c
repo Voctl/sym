@@ -201,6 +201,14 @@ void stmt_free(Stmt *stmt){
         stmt_free(stmt->as.if_statement.then_branch);
         stmt_free(stmt->as.if_statement.else_branch);
         break;
+    case STMT_ASSIGN:
+        free(stmt->as.assign.name);
+        expr_free(stmt->as.assign.value);
+        break;
+    case STMT_WHILE:
+        expr_free(stmt->as.while_statement.condition);
+        stmt_free(stmt->as.while_statement.body);
+        break;
     }
     free(stmt);
 }
