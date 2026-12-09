@@ -296,7 +296,8 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
         int is_sqrt = strcmp(expr->as.call.name, "sqrt") == 0;
         int is_log = strcmp(expr->as.call.name, "log") == 0;
         int is_log10 = strcmp(expr->as.call.name, "log10") == 0;
-        if (expr->as.call.argument_count != 1 || (!is_sin && !is_cos && !is_tan && !is_sqrt && !is_log && !is_log10)){
+        int is_exp = strcmp(expr->as.call.name, "exp") == 0;
+        if (expr->as.call.argument_count != 1 || (!is_sin && !is_cos && !is_tan && !is_sqrt && !is_log && !is_log10 && !is_exp)){
             *status = DIFF_UNSUPPORTED_EXPRESSION;
             return NULL;
         }
@@ -351,6 +352,14 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
                 return NULL;
             }
             return make_binary(BINARY_DIV, argument_diff, denominator, status);
+        }
+        if (is_exp){
+            Expr *exponential = make_call1("exp", clone_expr(expr->as.call.arguments[0], status), status);
+            if (!exponential){
+                expr_free(argument_diff);
+                return NULL;
+            }
+            return make_binary(BINARY_MUL, exponential, argument_diff, status);
         }
         Expr *sine = make_call1("sin", clone_expr(expr->as.call.arguments[0], status), status);
         if (!sine){
