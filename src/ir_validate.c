@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ir_validate.h"
+#include "eval.h"
 typedef struct {
     int label;
     size_t index;
@@ -49,10 +50,12 @@ static IrValidateStatus validate_function_metadata(const IrModule *module, const
                 return IR_VALID_INVALID_FUNCTION;
         }
     }
+    if (function->id < 0)
+        return IR_VALID_INVALID_FUNCTION;
     for (size_t i = 0; i < module->function_count; i++){
         if (&module->functions[i] == function)
             continue;
-        if (module->functions[i].name && strcmp(module->functions[i].name, function->name) == 0)
+        if (module->functions[i].id == function->id)
             return IR_VALID_INVALID_FUNCTION;
     }
     return IR_VALID_OK;
@@ -63,7 +66,7 @@ static int is_valid_binary_op(BinaryOp op){
 static int is_valid_unary_op(UnaryOp op){
     return op >= UNARY_POSITIVE && op <= UNARY_NOT;
 }
-static IrValidateStatus validate_instructions(const IrFunction *function){
+static IrValidateStatus validate_instructions(const IrModule *module, const IrFunction *function){
     if (function->instruction_count && !function->instructions)
         return IR_VALID_INVALID_FUNCTION;
     if (!function->instruction_count)
@@ -104,6 +107,19 @@ static IrValidateStatus validate_instructions(const IrFunction *function){
                 return IR_VALID_INVALID_CALL;
             if (instruction->destination < 0)
                 return IR_VALID_INVALID_INSTRUCTION;
+            if (instruction->function_id < -1)
+                return IR_VALID_INVALID_CALL;
+            if (instruction->function_id == -1 && !eval_is_builtin_function(instruction->name))
+                return IR_VALID_INVALID_CALL;
+            if (instruction->function_id >= 0){
+                int found = 0;
+                for (size_t f = 0; f < module->function_count; f++){
+                    if (module->functions[f].id == instruction->function_id)
+                        found = 1;
+                }
+                if (!found)
+                    return IR_VALID_INVALID_CALL;
+            }
             if (instruction->argument_count && !instruction->arguments)
                 return IR_VALID_INVALID_CALL;
             for (size_t a = 0; a < instruction->argument_count; a++){
@@ -610,7 +626,7 @@ IrValidateStatus ir_validate(const IrModule *module){
         IrValidateStatus status = validate_function_metadata(module, &module->functions[i]);
         if (status != IR_VALID_OK)
             return status;
-        status = validate_instructions(&module->functions[i]);
+        status = validate_instructions(module, &module->functions[i]);
         if (status != IR_VALID_OK)
             return status;
         status = validate_labels(&module->functions[i]);

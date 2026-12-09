@@ -334,11 +334,21 @@ static int try_builtin(const char *name, const double *arguments, size_t argumen
 }
 static const IrFunction *find_function(const IrModule *module, const char *name);
 static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, const double *arguments, size_t argument_count, unsigned depth, double *result);
-static IrInterpreterStatus call_function(ExecCtx *ctx, const char *name, const double *arguments, size_t argument_count, unsigned depth, double *result){
-    IrInterpreterStatus builtin_status = IR_INTERPRETER_OK;
-    if (try_builtin(name, arguments, argument_count, result, &builtin_status))
-        return builtin_status;
-    const IrFunction *function = find_function(ctx->module, name);
+static const IrFunction *find_function_by_id(const IrModule *module, int id){
+    for (size_t i = 0; i < module->function_count; i++){
+        if (module->functions[i].id == id)
+            return &module->functions[i];
+    }
+    return NULL;
+}
+static IrInterpreterStatus call_function(ExecCtx *ctx, int function_id, const char *name, const double *arguments, size_t argument_count, unsigned depth, double *result){
+    if (function_id < 0){
+        IrInterpreterStatus builtin_status = IR_INTERPRETER_OK;
+        if (try_builtin(name, arguments, argument_count, result, &builtin_status))
+            return builtin_status;
+        return IR_INTERPRETER_UNDEFINED_FUNCTION;
+    }
+    const IrFunction *function = find_function_by_id(ctx->module, function_id);
     if (!function)
         return IR_INTERPRETER_UNDEFINED_FUNCTION;
     if (argument_count != function->parameter_count)
@@ -475,7 +485,7 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
                     values[a] = temp_get(&frame, instruction->arguments[a]);
             }
             double value = 0.0;
-            status = call_function(ctx, instruction->name, values, instruction->argument_count, depth, &value);
+            status = call_function(ctx, instruction->function_id, instruction->name, values, instruction->argument_count, depth, &value);
             free(values);
             if (status == IR_INTERPRETER_OK)
                 temp_set(&frame, instruction->destination, value);

@@ -117,7 +117,7 @@ static void test_builtin_execution(void){
 static void test_runtime_errors(void){
     check_status("1 / 0", IR_INTERPRETER_RUNTIME_ERROR);
     check_lower_invalid("missing_variable");
-    check_status("missing_function(1)", IR_INTERPRETER_UNDEFINED_FUNCTION);
+    check_lower_invalid("missing_function(1)");
     check_status("{ fn f(x) { return x } f(1, 2) }", IR_INTERPRETER_INVALID_ARGUMENT_COUNT);
     check_status("sin(1, 2)", IR_INTERPRETER_INVALID_ARGUMENT_COUNT);
     check_status("pow(2)", IR_INTERPRETER_INVALID_ARGUMENT_COUNT);

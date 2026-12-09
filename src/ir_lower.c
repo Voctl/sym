@@ -21,6 +21,23 @@ typedef struct Scope {
     struct Scope *parent;
 } Scope;
 typedef struct {
+    char *name;
+    int function_id;
+} FuncBinding;
+typedef struct FScope {
+    FuncBinding *bindings;
+    size_t count;
+    size_t capacity;
+    struct FScope *parent;
+} FScope;
+typedef struct {
+    const Stmt *stmt;
+    size_t function_index;
+} DeclEntry;
+typedef struct {
+    int next_function_id;
+} SharedState;
+typedef struct {
     IrModule *module;
     size_t function_index;
     int next_temp;
@@ -28,6 +45,11 @@ typedef struct {
     int next_variable_id;
     int result_temp;
     Scope *scope;
+    FScope *fscope;
+    SharedState *shared;
+    DeclEntry *predeclared;
+    size_t predeclared_count;
+    size_t predeclared_capacity;
     IrLowerStatus status;
 } Lowerer;
 static char *copy_string(const char *text){
@@ -123,6 +145,89 @@ static void declare_variable(Lowerer *ctx, const char *name, int *id_out, int *c
     *id_out = id;
     *created_out = 1;
 }
+static void fscope_free_chain(FScope *scope){
+    while (scope){
+        FScope *parent = scope->parent;
+        for (size_t i = 0; i < scope->count; i++)
+            free(scope->bindings[i].name);
+        free(scope->bindings);
+        free(scope);
+        scope = parent;
+    }
+}
+static void fscope_enter(Lowerer *ctx){
+    if (ctx->status != IR_LOWER_OK)
+        return;
+    FScope *scope = calloc(1, sizeof(*scope));
+    if (!scope){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return;
+    }
+    scope->parent = ctx->fscope;
+    ctx->fscope = scope;
+}
+static void fscope_exit(Lowerer *ctx){
+    FScope *scope = ctx->fscope;
+    if (!scope)
+        return;
+    ctx->fscope = scope->parent;
+    scope->parent = NULL;
+    fscope_free_chain(scope);
+}
+static int fscope_resolve(const Lowerer *ctx, const char *name){
+    for (FScope *scope = ctx->fscope; scope; scope = scope->parent){
+        for (size_t i = 0; i < scope->count; i++){
+            if (strcmp(scope->bindings[i].name, name) == 0)
+                return scope->bindings[i].function_id;
+        }
+    }
+    return -1;
+}
+static void fscope_declare(Lowerer *ctx, const char *name, int function_id){
+    if (ctx->status != IR_LOWER_OK)
+        return;
+    if (!ctx->fscope){
+        ctx->status = IR_LOWER_INVALID_AST;
+        return;
+    }
+    for (size_t i = 0; i < ctx->fscope->count; i++){
+        if (strcmp(ctx->fscope->bindings[i].name, name) == 0){
+            ctx->fscope->bindings[i].function_id = function_id;
+            return;
+        }
+    }
+    if (ctx->fscope->count == ctx->fscope->capacity){
+        size_t next_capacity = ctx->fscope->capacity ? ctx->fscope->capacity * 2 : 8;
+        if (next_capacity < ctx->fscope->capacity || next_capacity > SIZE_MAX / sizeof(*ctx->fscope->bindings)){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return;
+        }
+        FuncBinding *next = realloc(ctx->fscope->bindings, next_capacity * sizeof(*next));
+        if (!next){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return;
+        }
+        ctx->fscope->bindings = next;
+        ctx->fscope->capacity = next_capacity;
+    }
+    char *copy = copy_string(name);
+    if (!copy){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return;
+    }
+    ctx->fscope->bindings[ctx->fscope->count].name = copy;
+    ctx->fscope->bindings[ctx->fscope->count].function_id = function_id;
+    ctx->fscope->count++;
+}
+static int alloc_function_id(Lowerer *ctx){
+    if (ctx->status != IR_LOWER_OK)
+        return -1;
+    if (!ctx->shared || ctx->shared->next_function_id == INT_MAX){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return -1;
+    }
+    return ctx->shared->next_function_id++;
+}
 static IrFunction *current_function(const Lowerer *ctx){
     return &ctx->module->functions[ctx->function_index];
 }
@@ -189,8 +294,8 @@ static void emit(Lowerer *ctx, IrInstruction *instruction){
     items[function->instruction_count++] = *instruction;
     free(instruction);
 }
-static IrLowerStatus add_function(IrModule *module, const char *name, char *const *parameters, size_t parameter_count, const int *parameter_ids, size_t *index){
-    if (!name || !name[0] || (parameter_count && (!parameters || !parameter_ids)))
+static IrLowerStatus add_function_with_id(IrModule *module, const char *name, char *const *parameters, size_t parameter_count, const int *parameter_ids, int function_id, size_t *index){
+    if (!name || !name[0] || function_id < 0 || (parameter_count && !parameters))
         return IR_LOWER_INVALID_AST;
     if (module->function_count == SIZE_MAX)
         return IR_LOWER_OUT_OF_MEMORY;
@@ -200,6 +305,7 @@ static IrLowerStatus add_function(IrModule *module, const char *name, char *cons
     module->functions = items;
     IrFunction *function = &items[module->function_count];
     memset(function, 0, sizeof(*function));
+    function->id = function_id;
     function->name = copy_string(name);
     if (!function->name)
         return IR_LOWER_OUT_OF_MEMORY;
@@ -211,14 +317,16 @@ static IrLowerStatus add_function(IrModule *module, const char *name, char *cons
             return IR_LOWER_OUT_OF_MEMORY;
         }
         function->parameter_count = parameter_count;
-        function->parameter_ids = malloc(parameter_count * sizeof(*function->parameter_ids));
-        if (!function->parameter_ids){
-            free(function->parameters);
-            free(function->name);
-            memset(function, 0, sizeof(*function));
-            return IR_LOWER_OUT_OF_MEMORY;
+        if (parameter_ids){
+            function->parameter_ids = malloc(parameter_count * sizeof(*function->parameter_ids));
+            if (!function->parameter_ids){
+                free(function->parameters);
+                free(function->name);
+                memset(function, 0, sizeof(*function));
+                return IR_LOWER_OUT_OF_MEMORY;
+            }
+            memcpy(function->parameter_ids, parameter_ids, parameter_count * sizeof(*function->parameter_ids));
         }
-        memcpy(function->parameter_ids, parameter_ids, parameter_count * sizeof(*function->parameter_ids));
         for (size_t i = 0; i < parameter_count; i++){
             function->parameters[i] = copy_string(parameters[i]);
             if (!function->parameters[i]){
@@ -392,6 +500,14 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
         ctx->status = IR_LOWER_INVALID_AST;
         return;
     }
+    int target_function_id = -1;
+    if (!eval_is_builtin_function(expr->as.call.name)){
+        target_function_id = fscope_resolve(ctx, expr->as.call.name);
+        if (target_function_id < 0){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+    }
     size_t count = expr->as.call.argument_count;
     int *arguments = NULL;
     if (count){
@@ -424,7 +540,7 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
         return;
     }
     instruction->destination = destination;
-    instruction->function_id = eval_is_builtin_function(expr->as.call.name) ? -1 : 0;
+    instruction->function_id = target_function_id;
     instruction->name = copy_string(expr->as.call.name);
     instruction->arguments = arguments;
     instruction->argument_count = count;
@@ -611,22 +727,75 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             ctx->status = IR_LOWER_INVALID_AST;
             return;
         }
+        DeclEntry *saved_entries = ctx->predeclared;
+        size_t saved_count = ctx->predeclared_count;
+        size_t saved_capacity = ctx->predeclared_capacity;
+        DeclEntry *map = NULL;
+        size_t map_count = 0;
+        size_t map_capacity = 0;
+        ctx->predeclared = NULL;
+        ctx->predeclared_count = 0;
+        ctx->predeclared_capacity = 0;
+        int var_entered = 0;
+        int func_entered = 0;
         scope_enter(ctx);
-        if (ctx->status != IR_LOWER_OK)
-            return;
-        emit_const(ctx, ctx->result_temp, 0.0);
-        if (ctx->status != IR_LOWER_OK){
-            scope_exit(ctx);
-            return;
+        if (ctx->status == IR_LOWER_OK){
+            var_entered = 1;
+            fscope_enter(ctx);
+            func_entered = ctx->status == IR_LOWER_OK;
         }
-        for (size_t i = 0; i < stmt->as.block.statement_count; i++){
-            lower_stmt(ctx, stmt->as.block.statements[i]);
-            if (ctx->status != IR_LOWER_OK){
-                scope_exit(ctx);
-                return;
+        if (ctx->status == IR_LOWER_OK)
+            emit_const(ctx, ctx->result_temp, 0.0);
+        for (size_t i = 0; ctx->status == IR_LOWER_OK && i < stmt->as.block.statement_count; i++){
+            const Stmt *child = stmt->as.block.statements[i];
+            if (!child || child->kind != STMT_FUNCTION)
+                continue;
+            if (!child->as.function.name || !child->as.function.name[0]){
+                ctx->status = IR_LOWER_INVALID_AST;
+                break;
             }
+            int function_id = alloc_function_id(ctx);
+            if (function_id < 0)
+                break;
+            size_t function_index = 0;
+            IrLowerStatus status = add_function_with_id(ctx->module, child->as.function.name,
+                child->as.function.parameters, child->as.function.parameter_count, NULL, function_id, &function_index);
+            if (status != IR_LOWER_OK){
+                ctx->status = status;
+                break;
+            }
+            if (map_count == map_capacity){
+                size_t next_capacity = map_capacity ? map_capacity * 2 : 8;
+                if (next_capacity < map_capacity || next_capacity > SIZE_MAX / sizeof(*map)){
+                    ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                    break;
+                }
+                DeclEntry *next = realloc(map, next_capacity * sizeof(*next));
+                if (!next){
+                    ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                    break;
+                }
+                map = next;
+                map_capacity = next_capacity;
+            }
+            map[map_count].stmt = child;
+            map[map_count].function_index = function_index;
+            map_count++;
+            ctx->predeclared = map;
+            ctx->predeclared_count = map_count;
+            ctx->predeclared_capacity = map_capacity;
+            fscope_declare(ctx, child->as.function.name, function_id);
         }
-        scope_exit(ctx);
+        for (size_t i = 0; ctx->status == IR_LOWER_OK && i < stmt->as.block.statement_count; i++)
+            lower_stmt(ctx, stmt->as.block.statements[i]);
+        if (func_entered)
+            fscope_exit(ctx);
+        if (var_entered)
+            scope_exit(ctx);
+        ctx->predeclared = saved_entries;
+        ctx->predeclared_count = saved_count;
+        ctx->predeclared_capacity = saved_capacity;
+        free(map);
         return;
     }
     case STMT_RETURN: {
@@ -722,18 +891,32 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             ctx->status = IR_LOWER_INVALID_AST;
             return;
         }
+        size_t index = 0;
+        int function_id = -1;
+        int found = 0;
+        for (size_t i = 0; i < ctx->predeclared_count; i++){
+            if (ctx->predeclared[i].stmt == stmt){
+                index = ctx->predeclared[i].function_index;
+                function_id = ctx->module->functions[index].id;
+                found = 1;
+                break;
+            }
+        }
         Lowerer child;
         memset(&child, 0, sizeof(child));
         child.module = ctx->module;
+        child.shared = ctx->shared;
+        child.fscope = ctx->fscope;
         child.result_temp = -1;
         scope_enter(&child);
-        if (child.status != IR_LOWER_OK){
-            ctx->status = child.status;
-            return;
+        int func_scope_entered = 0;
+        if (child.status == IR_LOWER_OK){
+            fscope_enter(&child);
+            func_scope_entered = child.status == IR_LOWER_OK;
         }
         size_t parameter_count = stmt->as.function.parameter_count;
         int *parameter_ids = NULL;
-        if (parameter_count){
+        if (child.status == IR_LOWER_OK && parameter_count){
             if (!stmt->as.function.parameters){
                 child.status = IR_LOWER_INVALID_AST;
             } else {
@@ -753,25 +936,36 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             if (child.status == IR_LOWER_OK && !created)
                 child.status = IR_LOWER_INVALID_AST;
         }
-        size_t index = 0;
         IrLowerStatus status = child.status;
-        if (status == IR_LOWER_OK){
-            status = add_function(ctx->module, stmt->as.function.name,
-                stmt->as.function.parameters, parameter_count, parameter_ids, &index);
+        if (status == IR_LOWER_OK && !found){
+            function_id = alloc_function_id(ctx);
+            if (function_id < 0){
+                status = ctx->status;
+            } else {
+                status = add_function_with_id(ctx->module, stmt->as.function.name,
+                    stmt->as.function.parameters, parameter_count, NULL, function_id, &index);
+                if (status == IR_LOWER_OK)
+                    fscope_declare(ctx, stmt->as.function.name, function_id);
+                status = ctx->status != IR_LOWER_OK ? ctx->status : status;
+            }
+        }
+        if (status == IR_LOWER_OK && parameter_count){
+            ctx->module->functions[index].parameter_ids = parameter_ids;
+            parameter_ids = NULL;
         }
         free(parameter_ids);
-        if (status != IR_LOWER_OK){
-            scope_free_chain(child.scope);
-            ctx->status = status;
-            return;
+        if (status == IR_LOWER_OK){
+            child.function_index = index;
+            init_result_temp(&child);
+            lower_stmt(&child, stmt->as.function.body);
+            finish_function(&child);
+            status = child.status;
         }
-        child.function_index = index;
-        init_result_temp(&child);
-        lower_stmt(&child, stmt->as.function.body);
-        finish_function(&child);
         scope_free_chain(child.scope);
-        if (child.status != IR_LOWER_OK)
-            ctx->status = child.status;
+        if (func_scope_entered)
+            fscope_exit(&child);
+        if (status != IR_LOWER_OK)
+            ctx->status = status;
         return;
     }
     default:
@@ -799,22 +993,33 @@ IrLowerStatus ir_lower_statement(const Stmt *statement, IrModule **result){
     IrModule *module = ir_module_new();
     if (!module)
         return IR_LOWER_OUT_OF_MEMORY;
+    SharedState *shared = calloc(1, sizeof(*shared));
+    if (!shared){
+        ir_module_free(module);
+        return IR_LOWER_OUT_OF_MEMORY;
+    }
     size_t index = 0;
-    IrLowerStatus status = add_function(module, "main", NULL, 0, NULL, &index);
+    int main_function_id = shared->next_function_id++;
+    IrLowerStatus status = add_function_with_id(module, "main", NULL, 0, NULL, main_function_id, &index);
     if (status != IR_LOWER_OK){
+        free(shared);
         ir_module_free(module);
         return status;
     }
     Lowerer ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.module = module;
+    ctx.shared = shared;
     ctx.function_index = index;
     ctx.result_temp = -1;
     scope_enter(&ctx);
+    fscope_enter(&ctx);
     init_result_temp(&ctx);
     lower_stmt(&ctx, statement);
     finish_function(&ctx);
     scope_free_chain(ctx.scope);
+    fscope_free_chain(ctx.fscope);
+    free(shared);
     if (ctx.status != IR_LOWER_OK){
         ir_module_free(module);
         return ctx.status;

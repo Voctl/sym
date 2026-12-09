@@ -394,12 +394,12 @@ static void test_label_ids_sequential(void){
     ir_module_free(module);
 }
 static void test_call_lowering_names(void){
-    IrModule *module = lower_ok("sqrt(4) + missing_fn(1)");
+    IrModule *module = lower_ok("sqrt(4) + sin(0)");
     const IrFunction *main_fn = find_function(module, "main");
     assert(count_op(main_fn, IR_CALL) == 2);
     char *text = printed(module);
     assert(strstr(text, "call sqrt(") != NULL);
-    assert(strstr(text, "call missing_fn#0(") != NULL);
+    assert(strstr(text, "call sin(") != NULL);
     free(text);
     ir_module_free(module);
 }

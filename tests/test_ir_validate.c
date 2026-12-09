@@ -389,6 +389,7 @@ static void test_same_label_in_different_functions(void){
         functions[1].instructions[i].source2 = -1;
         functions[1].instructions[i].label = -1;
     }
+    functions[1].id = 1;
     functions[1].instructions[0].op = IR_CONST;
     functions[1].instructions[0].destination = 0;
     functions[1].instructions[1].op = IR_LABEL;
