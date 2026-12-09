@@ -210,10 +210,8 @@ static void test_empty_and_explicit_control_returns(void){
     check_both("{ fn f() { 5; {} } }", 0);
     check_both("{ fn f(n) { while (true) { if (n > 0) { return 9 } } return 0 } f(1) }", 9);
 }
-static void test_shadowing_limitation(void){
-    const char *source = "{ let x = 1; { let x = 2 }; x }";
-    assert(eval_ok(source) == 1);
-    assert(interpret_ok(source) == 2);
+static void test_shadowing_matches_evaluator(void){
+    check_both("{ let x = 1; { let x = 2 }; x }", 1);
 }
 static void test_closure_limitation(void){
     const char *source = "{ let base = 100; fn addbase(x) { return x + base } addbase(1) }";
@@ -413,7 +411,7 @@ int main(void){
     test_result_slot_if_regressions();
     test_result_slot_while_regressions();
     test_empty_and_explicit_control_returns();
-    test_shadowing_limitation();
+    test_shadowing_matches_evaluator();
     test_closure_limitation();
     test_store_creates_variable();
     test_repeated_interpretation_deterministic();

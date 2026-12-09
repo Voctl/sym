@@ -17,19 +17,16 @@ typedef struct {
     size_t index;
 } LabelEntry;
 typedef struct {
-    char *name;
-    double value;
-} Variable;
-typedef struct {
     const IrFunction *function;
     int *temp_ids;
     size_t temp_count;
     double *temps;
     LabelEntry *labels;
     size_t label_count;
-    Variable *variables;
+    int *variable_ids;
     size_t variable_count;
-    size_t variable_capacity;
+    double *variable_values;
+    unsigned char *variable_defined;
 } Frame;
 typedef struct {
     const IrModule *module;
@@ -48,14 +45,6 @@ static int compare_labels(const void *a, const void *b){
     if (left->label > right->label)
         return 1;
     return 0;
-}
-static char *copy_string(const char *text){
-    size_t length = strlen(text);
-    char *copy = malloc(length + 1);
-    if (!copy)
-        return NULL;
-    memcpy(copy, text, length + 1);
-    return copy;
 }
 static IrInterpreterStatus push_temp(int **ids, size_t *count, size_t *capacity, int id){
     if (*count == *capacity){
@@ -184,44 +173,72 @@ static const LabelEntry *find_label(const Frame *frame, int label){
         return NULL;
     return bsearch(&key, frame->labels, frame->label_count, sizeof(*frame->labels), compare_labels);
 }
-static int variable_find(const Frame *frame, const char *name){
-    for (size_t i = 0; i < frame->variable_count; i++){
-        if (strcmp(frame->variables[i].name, name) == 0)
-            return (int)i;
+static IrInterpreterStatus collect_variable_ids(const IrFunction *function, int **ids_out, size_t *count_out){
+    int *ids = NULL;
+    size_t count = 0;
+    size_t capacity = 0;
+    IrInterpreterStatus status = IR_INTERPRETER_OK;
+    for (size_t i = 0; i < function->parameter_count && status == IR_INTERPRETER_OK; i++)
+        status = push_temp(&ids, &count, &capacity, function->parameter_ids[i]);
+    for (size_t i = 0; i < function->instruction_count && status == IR_INTERPRETER_OK; i++){
+        const IrInstruction *instruction = &function->instructions[i];
+        if (instruction->op == IR_LOAD || instruction->op == IR_STORE || instruction->op == IR_DECLARE)
+            status = push_temp(&ids, &count, &capacity, instruction->variable_id);
     }
-    return -1;
+    if (status != IR_INTERPRETER_OK){
+        free(ids);
+        return status;
+    }
+    if (count > 1)
+        qsort(ids, count, sizeof(*ids), compare_ints);
+    size_t unique = 0;
+    for (size_t i = 0; i < count; i++){
+        if (i == 0 || ids[i] != ids[i - 1])
+            ids[unique++] = ids[i];
+    }
+    *ids_out = ids;
+    *count_out = unique;
+    return IR_INTERPRETER_OK;
 }
-static IrInterpreterStatus variable_set(Frame *frame, const char *name, double value){
-    int existing = variable_find(frame, name);
-    if (existing >= 0){
-        frame->variables[existing].value = value;
-        return IR_INTERPRETER_OK;
-    }
-    if (frame->variable_count == frame->variable_capacity){
-        size_t next_capacity = frame->variable_capacity ? frame->variable_capacity * 2 : 8;
-        if (next_capacity < frame->variable_capacity || next_capacity > SIZE_MAX / sizeof(*frame->variables))
-            return IR_INTERPRETER_OUT_OF_MEMORY;
-        Variable *next = realloc(frame->variables, next_capacity * sizeof(*next));
-        if (!next)
-            return IR_INTERPRETER_OUT_OF_MEMORY;
-        frame->variables = next;
-        frame->variable_capacity = next_capacity;
-    }
-    char *copy = copy_string(name);
-    if (!copy)
-        return IR_INTERPRETER_OUT_OF_MEMORY;
-    frame->variables[frame->variable_count].name = copy;
-    frame->variables[frame->variable_count].value = value;
-    frame->variable_count++;
+static int variable_column(const Frame *frame, int id){
+    if (!frame->variable_count)
+        return -1;
+    const int *found = bsearch(&id, frame->variable_ids, frame->variable_count, sizeof(*frame->variable_ids), compare_ints);
+    return found ? (int)(found - frame->variable_ids) : -1;
+}
+static IrInterpreterStatus variable_define(Frame *frame, int id, double value){
+    int column = variable_column(frame, id);
+    if (column < 0)
+        return IR_INTERPRETER_INVALID_IR;
+    frame->variable_values[column] = value;
+    frame->variable_defined[column] = 1;
+    return IR_INTERPRETER_OK;
+}
+static IrInterpreterStatus variable_assign(Frame *frame, int id, double value){
+    int column = variable_column(frame, id);
+    if (column < 0)
+        return IR_INTERPRETER_INVALID_IR;
+    if (!frame->variable_defined[column])
+        return IR_INTERPRETER_UNDEFINED_VARIABLE;
+    frame->variable_values[column] = value;
+    return IR_INTERPRETER_OK;
+}
+static IrInterpreterStatus variable_load(const Frame *frame, int id, double *value){
+    int column = variable_column(frame, id);
+    if (column < 0)
+        return IR_INTERPRETER_INVALID_IR;
+    if (!frame->variable_defined[column])
+        return IR_INTERPRETER_UNDEFINED_VARIABLE;
+    *value = frame->variable_values[column];
     return IR_INTERPRETER_OK;
 }
 static void frame_free(Frame *frame){
     free(frame->temp_ids);
     free(frame->temps);
     free(frame->labels);
-    for (size_t i = 0; i < frame->variable_count; i++)
-        free(frame->variables[i].name);
-    free(frame->variables);
+    free(frame->variable_ids);
+    free(frame->variable_values);
+    free(frame->variable_defined);
 }
 static IrInterpreterStatus apply_unary(UnaryOp op, double value, double *result){
     switch (op){
@@ -353,8 +370,25 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
         frame_free(&frame);
         return status;
     }
+    status = collect_variable_ids(function, &frame.variable_ids, &frame.variable_count);
+    if (status != IR_INTERPRETER_OK){
+        frame_free(&frame);
+        return status;
+    }
+    if (frame.variable_count){
+        if (frame.variable_count > SIZE_MAX / sizeof(*frame.variable_values)){
+            frame_free(&frame);
+            return IR_INTERPRETER_OUT_OF_MEMORY;
+        }
+        frame.variable_values = calloc(frame.variable_count, sizeof(*frame.variable_values));
+        frame.variable_defined = calloc(frame.variable_count, sizeof(*frame.variable_defined));
+        if (!frame.variable_values || !frame.variable_defined){
+            frame_free(&frame);
+            return IR_INTERPRETER_OUT_OF_MEMORY;
+        }
+    }
     for (size_t i = 0; i < argument_count && status == IR_INTERPRETER_OK; i++)
-        status = variable_set(&frame, function->parameters[i], arguments[i]);
+        status = variable_define(&frame, function->parameter_ids[i], arguments[i]);
     size_t pc = 0;
     int returned = 0;
     while (status == IR_INTERPRETER_OK && pc < function->instruction_count){
@@ -373,18 +407,19 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
             pc++;
             break;
         case IR_LOAD: {
-            int index = variable_find(&frame, instruction->name);
-            if (index < 0){
-                status = IR_INTERPRETER_UNDEFINED_VARIABLE;
-                break;
-            }
-            temp_set(&frame, instruction->destination, frame.variables[index].value);
+            double value = 0.0;
+            status = variable_load(&frame, instruction->variable_id, &value);
+            if (status == IR_INTERPRETER_OK)
+                temp_set(&frame, instruction->destination, value);
             pc++;
             break;
         }
         case IR_STORE:
+            status = variable_assign(&frame, instruction->variable_id, temp_get(&frame, instruction->source1));
+            pc++;
+            break;
         case IR_DECLARE:
-            status = variable_set(&frame, instruction->name, temp_get(&frame, instruction->source1));
+            status = variable_define(&frame, instruction->variable_id, temp_get(&frame, instruction->source1));
             pc++;
             break;
         case IR_LABEL:
