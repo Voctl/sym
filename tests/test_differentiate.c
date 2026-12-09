@@ -163,6 +163,17 @@ static void test_simplified_examples(void){
     check_derivative("x * x + 5 * x", "x", 3, 0, 11);
     check_derivative("5 * x", "x", 3, 0, 5);
 }
+static void test_unsupported_expressions(void){
+    Expr *result = (Expr *)1;
+    const char *sources[] = {
+        "x < 1", "x == x", "x != y", "unknown(x)", "asin(x)", "abs(x)",
+        "log2(x)", "floor(x)", "pow(x, 2)", "sin()", "sin(x, y)", "exp(x, y)"
+    };
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++){
+        assert(differentiate(sources[i], "x", &result) == DIFF_UNSUPPORTED_EXPRESSION);
+        assert(result == NULL);
+    }
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -181,6 +192,7 @@ int main(void){
     test_log10();
     test_exp();
     test_simplified_examples();
+    test_unsupported_expressions();
     puts("differentiation passed");
     return 0;
 }
