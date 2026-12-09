@@ -267,6 +267,17 @@ static void test_inner_return_does_not_exit_outer(void){
     assert(run(&env, "outer()", &result) == EVAL_OK && result == 11);
     environment_free(&env);
 }
+static void test_return_scope_cleanup(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 1", &result) == EVAL_OK);
+    assert(run(&env, "fn f() { let x = 50; { let y = 60; return x + y } }", &result) == EVAL_OK);
+    assert(run(&env, "f()", &result) == EVAL_OK && result == 110);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 1);
+    assert(run(&env, "y", &result) == EVAL_UNDEFINED_SYMBOL);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -289,6 +300,7 @@ int main(void){
     test_manual_return_ownership();
     test_closure_in_block();
     test_inner_return_does_not_exit_outer();
+    test_return_scope_cleanup();
     puts("return tests passed");
     return 0;
 }
