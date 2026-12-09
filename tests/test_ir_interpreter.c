@@ -526,6 +526,24 @@ static void test_nested_recursion_shadowing(void){
 static void test_mutual_recursion_execution(void){
     check_both("{ fn even(n) { if (n == 0) { return true } return odd(n - 1) } fn odd(n) { if (n == 0) { return false } return even(n - 1) } even(10) }", 1);
 }
+static void test_debug_names_do_not_affect_calls(void){
+    Stmt *stmt = parse_stmt("{ fn value() = 1; let r = 0; { fn value() = 2; r = value() }; r * 10 + value() }");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    for (size_t i = 0; i < module->function_count; i++){
+        if (strcmp(module->functions[i].name, "value") == 0){
+            char *renamed = malloc(8);
+            assert(renamed != NULL);
+            memcpy(renamed, "renamed", 8);
+            free(module->functions[i].name);
+            module->functions[i].name = renamed;
+        }
+    }
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 21.0);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -577,6 +595,7 @@ int main(void){
     test_sibling_same_name_functions();
     test_nested_recursion_shadowing();
     test_mutual_recursion_execution();
+    test_debug_names_do_not_affect_calls();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
