@@ -868,6 +868,21 @@ static void test_assign_in_loop_writes_result(void){
     assert(count_op(fn, IR_MOV) >= 1);
     ir_module_free(module);
 }
+static void test_empty_nested_block_resets_result(void){
+    IrModule *module = lower_ok("fn f() { 5; {} }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    int mov = find_op_from(fn, IR_MOV, 0);
+    assert(mov >= 0);
+    bool reset_after = false;
+    for (size_t i = (size_t)mov + 1; i < fn->instruction_count; i++){
+        const IrInstruction *instruction = &fn->instructions[i];
+        if (instruction->op == IR_CONST && instruction->destination == 0)
+            reset_after = true;
+    }
+    assert(reset_after);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -939,6 +954,7 @@ int main(void){
     test_deep_block_result_resets();
     test_deep_nested_if_results();
     test_assign_in_loop_writes_result();
+    test_empty_nested_block_resets_result();
     puts("ir tests passed");
     return 0;
 }
