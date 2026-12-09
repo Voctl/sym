@@ -62,10 +62,17 @@ static void test_function_references(void){
     check_semantic("pow(2, 3)", SEMANTIC_OK);
     check_semantic("asin(0)", SEMANTIC_OK);
 }
+static void test_nested_scopes_and_shadowing(void){
+    check_semantic("{ let x = 1; { let y = 2; x + y } }", SEMANTIC_OK);
+    check_semantic("{ let x = 1; { let x = 2; x } }", SEMANTIC_OK);
+    check_semantic("{ let x = 1; { let y = x; y } }", SEMANTIC_OK);
+    check_semantic("{ { let y = 2 }; y }", SEMANTIC_UNDEFINED_VARIABLE);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
     test_function_references();
+    test_nested_scopes_and_shadowing();
     puts("semantic tests passed");
     return 0;
 }
