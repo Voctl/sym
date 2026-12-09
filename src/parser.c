@@ -425,6 +425,23 @@ Stmt *parser_parse_statement(Parser *parser){
     Expr *expr = parser_parse_expression(parser);
     if (!expr)
         return NULL;
+    /* Assignment statement: a bare symbol followed by =. */
+    if (expr->kind == EXPR_SYMBOL && check(parser, TOKEN_ASSIGN)){
+        advance(parser);
+        Expr *value = parser_parse_expression(parser);
+        if (!value){
+            expr_free(expr);
+            return NULL;
+        }
+        Stmt *assign = stmt_assign(expr->as.symbol.name, strlen(expr->as.symbol.name), value);
+        expr_free(expr);
+        if (!assign){
+            expr_free(value);
+            return NULL;
+        }
+        match(parser, TOKEN_SEMICOLON);
+        return assign;
+    }
     Stmt *stmt = stmt_expression(expr);
     if (!stmt)
         expr_free(expr);
