@@ -252,6 +252,19 @@ static void test_combined_rules(void){
     check_derivative("x ^ 2 - 3 * x + 7", "x", 4, 0, 5);
     check_derivative("-(x ^ 2)", "x", 3, 0, -6);
 }
+static void test_diff_call_shape(void){
+    Expr *expr = parse("diff(x ^ 2, x)");
+    assert(expr->kind == EXPR_CALL);
+    assert(strcmp(expr->as.call.name, "diff") == 0);
+    assert(expr->as.call.argument_count == 2);
+    assert(expr->as.call.arguments[1]->kind == EXPR_SYMBOL);
+    assert(strcmp(expr->as.call.arguments[1]->as.symbol.name, "x") == 0);
+    Expr *derivative = NULL;
+    assert(expr_differentiate(expr->as.call.arguments[0], expr->as.call.arguments[1]->as.symbol.name, &derivative) == DIFF_OK);
+    assert(derivative != NULL);
+    expr_free(derivative);
+    expr_free(expr);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -278,6 +291,7 @@ int main(void){
     test_status_strings();
     test_multiple_variables();
     test_combined_rules();
+    test_diff_call_shape();
     puts("differentiation passed");
     return 0;
 }
