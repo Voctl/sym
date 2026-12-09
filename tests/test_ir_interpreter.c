@@ -134,6 +134,46 @@ static void test_invalid_ir_rejected(void){
     assert(strcmp(ir_interpreter_status_string(IR_INTERPRETER_LOOP_LIMIT), "loop limit exceeded") == 0);
     assert(strcmp(ir_interpreter_status_string(IR_INTERPRETER_OK), "ok") == 0);
 }
+static IrModule *manual_module(size_t instruction_count){
+    IrModule *module = ir_module_new();
+    assert(module != NULL);
+    module->functions = calloc(1, sizeof(*module->functions));
+    assert(module->functions != NULL);
+    module->function_count = 1;
+    IrFunction *fn = &module->functions[0];
+    fn->name = malloc(5);
+    assert(fn->name != NULL);
+    memcpy(fn->name, "main", 5);
+    if (instruction_count){
+        fn->instructions = calloc(instruction_count, sizeof(*fn->instructions));
+        assert(fn->instructions != NULL);
+    }
+    fn->instruction_count = instruction_count;
+    for (size_t i = 0; i < instruction_count; i++){
+        fn->instructions[i].destination = -1;
+        fn->instructions[i].source1 = -1;
+        fn->instructions[i].source2 = -1;
+        fn->instructions[i].label = -1;
+    }
+    fn->instructions[0].op = IR_CONST;
+    fn->instructions[0].destination = 0;
+    return module;
+}
+static void test_manual_invalid_ir(void){
+    double result = 0.0;
+    IrModule *module = manual_module(3);
+    module->functions[0].instructions[1].op = IR_LABEL;
+    module->functions[0].instructions[1].label = 0;
+    module->functions[0].instructions[2].op = IR_LABEL;
+    module->functions[0].instructions[2].label = 0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_INVALID_IR);
+    ir_module_free(module);
+    module = manual_module(2);
+    module->functions[0].instructions[1].op = IR_RETURN;
+    module->functions[0].instructions[1].source1 = 7;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_INVALID_IR);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -148,6 +188,7 @@ int main(void){
     test_infinite_loop_limit();
     test_recursion_limit();
     test_invalid_ir_rejected();
+    test_manual_invalid_ir();
     puts("ir interpreter tests passed");
     return 0;
 }
