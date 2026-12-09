@@ -369,6 +369,9 @@ static void test_fractional_arithmetic_both(void){
 static void test_caller_frame_preserved(void){
     check_both("{ fn helper(x) { return x * 2 } fn f(x) { let y = helper(x); return x + y } f(10) }", 30);
 }
+static void test_else_if_execution(void){
+    check_both("{ fn classify(x) { if (x > 20) { return 3 } else if (x > 10) { return 2 } else { return 1 } } classify(15) }", 2);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -411,6 +414,7 @@ int main(void){
     test_manual_branch_execution();
     test_fractional_arithmetic_both();
     test_caller_frame_preserved();
+    test_else_if_execution();
     puts("ir interpreter tests passed");
     return 0;
 }
