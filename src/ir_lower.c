@@ -495,6 +495,9 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             ctx->status = IR_LOWER_INVALID_AST;
             return;
         }
+        emit_const(ctx, ctx->result_temp, 0.0);
+        if (ctx->status != IR_LOWER_OK)
+            return;
         for (size_t i = 0; i < stmt->as.block.statement_count; i++){
             lower_stmt(ctx, stmt->as.block.statements[i]);
             if (ctx->status != IR_LOWER_OK)

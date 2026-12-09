@@ -307,7 +307,7 @@ static void test_empty_block_and_function(void){
     module = lower_ok("fn f() { }");
     const IrFunction *fn = find_function(module, "f");
     assert(fn != NULL);
-    assert(count_op(fn, IR_CONST) == 1);
+    assert(count_op(fn, IR_CONST) == 2);
     assert(count_op(fn, IR_RETURN) == 1);
     ir_module_free(module);
 }
@@ -474,8 +474,8 @@ static void test_argument_evaluation_order(void){
 static void test_constant_values(void){
     IrModule *module = lower_ok("{ let a = 2.5; let b = -3; a }");
     const IrFunction *main_fn = find_function(module, "main");
-    assert(main_fn->instructions[1].op == IR_CONST);
-    assert(main_fn->instructions[1].constant_value == 2.5);
+    assert(main_fn->instructions[2].op == IR_CONST);
+    assert(main_fn->instructions[2].constant_value == 2.5);
     char *text = printed(module);
     assert(strstr(text, "const 2.5") != NULL);
     free(text);
