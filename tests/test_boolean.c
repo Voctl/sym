@@ -59,9 +59,20 @@ static void test_not(void){
     assert(expr->as.unary.op == UNARY_NOT);
     expr_free(expr);
 }
+static void test_and_or(void){
+    check("true && true", 1);
+    check("true && false", 0);
+    check("false && true", 0);
+    check("false && false", 0);
+    check("true || true", 1);
+    check("true || false", 1);
+    check("false || true", 1);
+    check("false || false", 0);
+}
 int main(void){
     test_literals();
     test_not();
+    test_and_or();
     puts("boolean tests passed");
     return 0;
 }
