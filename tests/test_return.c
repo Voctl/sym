@@ -107,6 +107,16 @@ static void test_return_in_if(void){
     assert(run(&env, "sign(-3)", &result) == EVAL_OK && result == -1);
     environment_free(&env);
 }
+static void test_return_in_while(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn find(n) { let i = 0; while (true) { if (i == n) { return i * 10 } i = i + 1 } return -1 }", &result) == EVAL_OK);
+    assert(run(&env, "find(4)", &result) == EVAL_OK && result == 40);
+    assert(run(&env, "fn never() { let i = 0; while (i < 3) { i = i + 1; return i } return 99 }", &result) == EVAL_OK);
+    assert(run(&env, "never()", &result) == EVAL_OK && result == 1);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -115,6 +125,7 @@ int main(void){
     test_after_return_not_executed();
     test_return_nested_blocks();
     test_return_in_if();
+    test_return_in_while();
     puts("return tests passed");
     return 0;
 }
