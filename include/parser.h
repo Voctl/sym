@@ -15,6 +15,9 @@
 typedef struct {
     Lexer *lexer;
     Token current;
+    size_t error_line;
+    size_t error_column;
+    const char *error_message;
 } Parser;
 
 void parser_init(Parser *parser, Lexer *lexer);

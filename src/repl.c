@@ -115,15 +115,18 @@ int repl(void){
         parser_init(&parser, &lexer);
         Stmt *stmt = parser_parse_statement(&parser);
         if (!stmt){
-            puts("error: invalid statement");
+            if (parser.error_message)
+                printf("error: %s at %zu:%zu\n", parser.error_message, parser.error_line, parser.error_column);
+            else
+                puts("error: invalid statement");
             linenoiseFree(input);
             continue;
         }
         if (parser.current.kind != TOKEN_EOF){
             if (parser.current.kind == TOKEN_INVALID)
-                puts("error: invalid token");
+                printf("error: invalid token at %zu:%zu\n", parser.current.line, parser.current.column);
             else
-                printf("error: unexpected token '%.*s'\n", (int)parser.current.length, parser.current.start);
+                printf("error: unexpected token '%.*s' at %zu:%zu\n", (int)parser.current.length, parser.current.start, parser.current.line, parser.current.column);
             stmt_free(stmt);
             linenoiseFree(input);
             continue;
