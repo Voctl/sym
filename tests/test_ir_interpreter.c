@@ -320,6 +320,10 @@ static void test_missing_main_function(void){
 static void test_builtin_shadows_user_function(void){
     check_both("{ fn sin(x) { return 99 } sin(0) }", 0);
 }
+static void test_power_forms_execute(void){
+    check_both("{ 2 ^ 10 }", 1024);
+    check_both("pow(2, 10)", 1024);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -354,6 +358,7 @@ int main(void){
     test_duplicate_functions_invalid_ir();
     test_missing_main_function();
     test_builtin_shadows_user_function();
+    test_power_forms_execute();
     puts("ir interpreter tests passed");
     return 0;
 }
