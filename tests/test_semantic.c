@@ -292,6 +292,13 @@ static void test_multiline_program(void){
     check_semantic("{\nfn f(n) {\nlet r = 1\nreturn r\n}\nf(3)\n}", SEMANTIC_OK);
     check_semantic("{\nlet x = 1\nwhile (x) {\nx = x - 1\n}\n}", SEMANTIC_OK);
 }
+static void test_repeated_parse_analyze_free(void){
+    for (int i = 0; i < 100; i++){
+        Stmt *stmt = parse_stmt("{ let x = 1; fn f(v) { return v + x } f(x) }");
+        assert(semantic_analyze(stmt) == SEMANTIC_OK);
+        stmt_free(stmt);
+    }
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -322,6 +329,7 @@ int main(void){
     test_boolean_expressions();
     test_analyze_in_parent_chain();
     test_multiline_program();
+    test_repeated_parse_analyze_free();
     puts("semantic tests passed");
     return 0;
 }
