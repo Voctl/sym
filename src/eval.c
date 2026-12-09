@@ -123,6 +123,8 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
             return status;
         if (expr->as.unary.op == UNARY_NEGATIVE)
             value = -value;
+        else if (expr->as.unary.op == UNARY_NOT)
+            value = value == 0.0 ? 1.0 : 0.0;
         if (!isfinite(value))
             return EVAL_MATH_ERROR;
         *result = value;
