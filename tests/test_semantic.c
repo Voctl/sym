@@ -392,6 +392,11 @@ static void test_all_builtin_names(void){
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         assert(eval_is_builtin_function(names[i]));
 }
+static void test_analyze_in_null_environment(void){
+    Stmt *stmt = parse_stmt("{ let x = 1; x }");
+    assert(semantic_analyze_in(stmt, NULL) == SEMANTIC_OK);
+    stmt_free(stmt);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -437,6 +442,7 @@ int main(void){
     test_repl_sequence_definition_order();
     test_null_call_arguments();
     test_all_builtin_names();
+    test_analyze_in_null_environment();
     puts("semantic tests passed");
     return 0;
 }
