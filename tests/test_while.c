@@ -137,6 +137,11 @@ static void test_while_result_value(void){
     assert(run(&env, "i", &result) == EVAL_OK && result == 3);
     environment_free(&env);
 }
+static void test_while_logical_conditions(void){
+    check("{ let i = 0; while (i < 3 && true) { i = i + 1 } i }", 3);
+    check("{ let i = 0; while (!false && i < 2) { i = i + 1 } i }", 2);
+    check("{ let i = 5; while (i > 10 || false) { i = i + 1 } i }", 5);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -146,6 +151,7 @@ int main(void){
     test_while_zero_iterations();
     test_while_iterations();
     test_while_result_value();
+    test_while_logical_conditions();
     puts("while tests passed");
     return 0;
 }
