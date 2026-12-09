@@ -293,6 +293,11 @@ static void test_unknown_function_in_block(void){
     assert(run(&env, "one()", &result) == EVAL_OK && result == 1);
     environment_free(&env);
 }
+static void test_blocks_are_statements(void){
+    check_status("sin({ 1 })", EVAL_INVALID_EXPRESSION);
+    check_status("let x = { 1 }", EVAL_INVALID_EXPRESSION);
+    check_status("1 + { 1 }", EVAL_INVALID_EXPRESSION);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -322,6 +327,7 @@ int main(void){
     test_block_trailing_semicolon();
     test_symbolic_features_unaffected();
     test_unknown_function_in_block();
+    test_blocks_are_statements();
     puts("block tests passed");
     return 0;
 }
