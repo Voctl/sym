@@ -111,6 +111,11 @@ static void test_recursive_and_nested_functions(void){
     check_semantic("{ fn outer() { fn inner(x) { return x } return inner(1) } outer() }", SEMANTIC_OK);
     check_semantic("fn f() { return g() }", SEMANTIC_UNDEFINED_FUNCTION);
 }
+static void test_closures(void){
+    check_semantic("{ let base = 100; fn addbase(x) { return x + base } addbase(1) }", SEMANTIC_OK);
+    check_semantic("fn outer() { let y = 5; fn inner() { return y } return inner() }", SEMANTIC_OK);
+    check_semantic("{ fn f() { return missing } f() }", SEMANTIC_UNDEFINED_VARIABLE);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -121,6 +126,7 @@ int main(void){
     test_return_validation();
     test_function_parameters();
     test_recursive_and_nested_functions();
+    test_closures();
     puts("semantic tests passed");
     return 0;
 }
