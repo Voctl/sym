@@ -1009,6 +1009,18 @@ static void test_shadow_load_ids(void){
     free(text);
     ir_module_free(module);
 }
+static void test_assignment_resolves_nearest_id(void){
+    IrModule *module = lower_ok("{ let x = 1; { x = 5 } }");
+    char *text = printed(module);
+    assert(strstr(text, "store x#0") != NULL);
+    free(text);
+    ir_module_free(module);
+    module = lower_ok("{ let x = 1; { let x = 2; x = 5 } }");
+    text = printed(module);
+    assert(strstr(text, "store x#1") != NULL);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1095,6 +1107,7 @@ int main(void){
     test_nested_control_flow_structure();
     test_variable_ids_deterministic();
     test_shadow_load_ids();
+    test_assignment_resolves_nearest_id();
     puts("ir tests passed");
     return 0;
 }
