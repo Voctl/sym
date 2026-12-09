@@ -24,6 +24,22 @@ static int number_value(const Expr *expr, double *value){
     *value = number;
     return 1;
 }
+static Expr *make_binary(BinaryOp op, Expr *left, Expr *right, DiffStatus *status){
+    if (!left || !right){
+        expr_free(left);
+        expr_free(right);
+        if (*status == DIFF_OK)
+            *status = DIFF_OUT_OF_MEMORY;
+        return NULL;
+    }
+    Expr *result = expr_binary(op, left, right);
+    if (!result){
+        expr_free(left);
+        expr_free(right);
+        *status = DIFF_OUT_OF_MEMORY;
+    }
+    return result;
+}
 static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, DiffStatus *status){
     if (!expr){
         *status = DIFF_INVALID_EXPRESSION;
@@ -66,6 +82,21 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
             *status = DIFF_OUT_OF_MEMORY;
         }
         return result;
+    }
+    case EXPR_BINARY: {
+        if (expr->as.binary.op != BINARY_ADD && expr->as.binary.op != BINARY_SUB){
+            *status = DIFF_UNSUPPORTED_EXPRESSION;
+            return NULL;
+        }
+        Expr *left = diff_node(expr->as.binary.left, variable, depth + 1, status);
+        if (!left)
+            return NULL;
+        Expr *right = diff_node(expr->as.binary.right, variable, depth + 1, status);
+        if (!right){
+            expr_free(left);
+            return NULL;
+        }
+        return make_binary(expr->as.binary.op, left, right, status);
     }
     default:
         *status = DIFF_UNSUPPORTED_EXPRESSION;
