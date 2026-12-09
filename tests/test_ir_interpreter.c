@@ -461,6 +461,19 @@ static void test_full_pipeline_shadowing(void){
     ir_module_free(module);
     stmt_free(stmt);
 }
+static void test_deep_shadowing_execution(void){
+    char source[2048];
+    strcpy(source, "");
+    for (int i = 0; i < 20; i++){
+        char part[64];
+        snprintf(part, sizeof(part), "{ let x = %d; ", i);
+        strcat(source, part);
+    }
+    strcat(source, "x");
+    for (int i = 0; i < 20; i++)
+        strcat(source, " }");
+    check_both(source, 19);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -521,6 +534,7 @@ int main(void){
     test_store_undeclared_manual_invalid();
     test_shadow_initializer_uses_outer();
     test_full_pipeline_shadowing();
+    test_deep_shadowing_execution();
     puts("ir interpreter tests passed");
     return 0;
 }
