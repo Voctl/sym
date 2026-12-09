@@ -119,6 +119,10 @@ static void test_infinite_loop_limit(void){
     check_status("while (true) { }", IR_INTERPRETER_LOOP_LIMIT);
     check_status("{ let i = 0; while (true) { i = i + 1 } }", IR_INTERPRETER_LOOP_LIMIT);
 }
+static void test_recursion_limit(void){
+    check_status("{ fn loop(x) { return loop(x) } loop(1) }", IR_INTERPRETER_RECURSION_LIMIT);
+    check_status("{ fn loop(x) = loop(x); loop(1) }", IR_INTERPRETER_RECURSION_LIMIT);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -131,6 +135,7 @@ int main(void){
     test_builtin_execution();
     test_runtime_errors();
     test_infinite_loop_limit();
+    test_recursion_limit();
     puts("ir interpreter tests passed");
     return 0;
 }
