@@ -877,6 +877,11 @@ static void test_sparse_function_id_valid(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_lowered_nested_functions_valid(void){
+    IrModule *module = lower_ok("fn outer() { fn inner(x) { return x + 1 } return inner(41) }");
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -948,6 +953,7 @@ int main(void){
     test_lowered_mutual_recursion_valid();
     test_user_call_debug_name_ignored();
     test_sparse_function_id_valid();
+    test_lowered_nested_functions_valid();
     puts("ir validation tests passed");
     return 0;
 }
