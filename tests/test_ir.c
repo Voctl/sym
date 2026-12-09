@@ -498,6 +498,19 @@ static void test_semantic_pipeline_before_lowering(void){
     ir_module_free(module);
     stmt_free(stmt);
 }
+static void test_temporary_ids_increase(void){
+    IrModule *module = lower_ok("{ let x = 1; ((x + 2) * (3 - x)) / 4 }");
+    const IrFunction *main_fn = find_function(module, "main");
+    int previous = -1;
+    for (size_t i = 0; i < main_fn->instruction_count; i++){
+        int d = main_fn->instructions[i].destination;
+        if (d >= 0){
+            assert(d > previous);
+            previous = d;
+        }
+    }
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -535,6 +548,7 @@ int main(void){
     test_constant_values();
     test_repeated_lower_and_free();
     test_semantic_pipeline_before_lowering();
+    test_temporary_ids_increase();
     puts("ir tests passed");
     return 0;
 }
