@@ -915,6 +915,14 @@ static void test_main_single_expression_result(void){
     assert(last_return_source(main_fn) == 0);
     ir_module_free(module);
 }
+static void test_main_single_let_result(void){
+    IrModule *module = lower_ok("let x = 42");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(count_op(main_fn, IR_MOV) == 0);
+    assert(count_op(main_fn, IR_STORE) == 1);
+    assert(last_return_source(main_fn) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -990,6 +998,7 @@ int main(void){
     test_if_else_assign_branches();
     test_while_body_label_resets_result();
     test_main_single_expression_result();
+    test_main_single_let_result();
     puts("ir tests passed");
     return 0;
 }
