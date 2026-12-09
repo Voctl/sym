@@ -73,12 +73,19 @@ static void test_nonzero_conditions(void){
     check("if (0.5) { 1 } else { 0 }", 1);
     check("if (1 - 1) { 1 } else { 0 }", 0);
 }
+static void test_short_circuit_conditions(void){
+    check("if (false && undefined_symbol) { 1 } else { 2 }", 2);
+    check("if (true || undefined_symbol) { 1 } else { 2 }", 1);
+    check("if (true || (1 / 0)) { 1 }", 1);
+    check("if (false && (1 / 0)) { 1 }", 0);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
     test_comparison_conditions();
     test_logical_conditions();
     test_nonzero_conditions();
+    test_short_circuit_conditions();
     puts("if tests passed");
     return 0;
 }
