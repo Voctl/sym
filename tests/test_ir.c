@@ -908,6 +908,13 @@ static void test_while_body_label_resets_result(void){
     assert(reset->op == IR_CONST && reset->destination == 0);
     ir_module_free(module);
 }
+static void test_main_single_expression_result(void){
+    IrModule *module = lower_ok("42");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(count_op(main_fn, IR_MOV) == 1);
+    assert(last_return_source(main_fn) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -982,6 +989,7 @@ int main(void){
     test_empty_nested_block_resets_result();
     test_if_else_assign_branches();
     test_while_body_label_resets_result();
+    test_main_single_expression_result();
     puts("ir tests passed");
     return 0;
 }
