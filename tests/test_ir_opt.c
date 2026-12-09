@@ -225,6 +225,18 @@ static void test_optimize_function_api(void){
 static void test_loop_program_optimized_equivalence(void){
     check_equiv("{ let i = 0; let total = 0; while (i < 6) { if (i == 0 || i == 2 || i == 4) { total = total + 1 } i = i + 1 } total }", 3);
 }
+static void test_short_circuit_and_errors_preserved(void){
+    check_equiv("{ false && (1 / 0) }", 0);
+    check_equiv("{ true || (1 / 0) }", 1);
+    IrModule *module = lower_ok("1 / 0");
+    IrModule *optimized = NULL;
+    assert(ir_optimize_module(module, NULL, &optimized) == IR_OPT_OK);
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_RUNTIME_ERROR);
+    assert(ir_interpret(optimized, &result) == IR_INTERPRETER_RUNTIME_ERROR);
+    ir_module_free(module);
+    ir_module_free(optimized);
+}
 int main(void){
     test_constant_folding_execution();
     test_constant_propagation_execution();
@@ -234,6 +246,7 @@ int main(void){
     test_dead_code_elimination();
     test_optimize_function_api();
     test_loop_program_optimized_equivalence();
+    test_short_circuit_and_errors_preserved();
     puts("ir optimizer tests passed");
     return 0;
 }
