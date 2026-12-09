@@ -614,6 +614,9 @@ static void test_function_order_does_not_matter(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 42.0);
     ir_module_free(module);
 }
+static void test_sibling_functions_execution(void){
+    check_both("{ fn a() { fn inner() { return 1 } return inner() } fn b() { return 2 } a() + b() }", 3);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -673,6 +676,7 @@ int main(void){
     test_function_in_if_branch();
     test_full_pipeline_function_shadowing();
     test_function_order_does_not_matter();
+    test_sibling_functions_execution();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
