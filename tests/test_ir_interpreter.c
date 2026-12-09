@@ -317,6 +317,9 @@ static void test_missing_main_function(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_UNDEFINED_FUNCTION);
     ir_module_free(module);
 }
+static void test_builtin_shadows_user_function(void){
+    check_both("{ fn sin(x) { return 99 } sin(0) }", 0);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -350,6 +353,7 @@ int main(void){
     test_manual_loop_execution();
     test_duplicate_functions_invalid_ir();
     test_missing_main_function();
+    test_builtin_shadows_user_function();
     puts("ir interpreter tests passed");
     return 0;
 }
