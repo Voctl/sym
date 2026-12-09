@@ -340,6 +340,9 @@ static void test_parameter_assignment_and_shadowing(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 100);
     environment_free(&env);
 }
+static void test_return_through_loop_and_if(void){
+    check("{ fn f(n) { let i = 0; while (i < 100) { if (i == n) { return i } i = i + 1 } return -1 } f(7) }", 7);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -372,6 +375,7 @@ int main(void){
     test_return_builtin_calls();
     test_function_inside_function_body();
     test_parameter_assignment_and_shadowing();
+    test_return_through_loop_and_if();
     puts("return tests passed");
     return 0;
 }
