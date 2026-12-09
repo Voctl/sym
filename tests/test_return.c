@@ -417,6 +417,11 @@ static void test_cloned_body_outlives_definition_stmt(void){
     assert(run(&env, "f(1)", &result) == EVAL_OK && result == 0);
     environment_free(&env);
 }
+static void test_return_semicolons(void){
+    check("{ fn f() { return 5; } f() }", 5);
+    check("{ fn f() { return 5 } f() }", 5);
+    check("{ fn f() { return } f() }", 0);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -458,6 +463,7 @@ int main(void){
     test_top_level_return_in_loop();
     test_return_not_in_expression_body();
     test_cloned_body_outlives_definition_stmt();
+    test_return_semicolons();
     puts("return tests passed");
     return 0;
 }
