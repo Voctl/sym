@@ -99,6 +99,19 @@ static void test_error_propagation(void){
     check_status("if (true) { 1 / 0 }", EVAL_DIVISION_BY_ZERO);
     check_status("if (false) { 1 } else { undefined_symbol }", EVAL_UNDEFINED_SYMBOL);
 }
+static void test_nested_conditionals(void){
+    const char *source = "if (x > 10) { if (x > 20) { 3 } else { 2 } } else { 1 }";
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(environment_set(&env, "x", 25));
+    assert(run(&env, source, &result) == EVAL_OK && result == 3);
+    assert(environment_set(&env, "x", 15));
+    assert(run(&env, source, &result) == EVAL_OK && result == 2);
+    assert(environment_set(&env, "x", 5));
+    assert(run(&env, source, &result) == EVAL_OK && result == 1);
+    environment_free(&env);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -108,6 +121,7 @@ int main(void){
     test_short_circuit_conditions();
     test_unselected_branch_not_evaluated();
     test_error_propagation();
+    test_nested_conditionals();
     puts("if tests passed");
     return 0;
 }
