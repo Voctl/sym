@@ -54,7 +54,9 @@ typedef enum {
     STMT_LET,
     STMT_FUNCTION,
     STMT_BLOCK,
-    STMT_IF
+    STMT_IF,
+    STMT_ASSIGN,
+    STMT_WHILE
 } StmtKind;
 typedef struct Stmt Stmt;
 struct Stmt {
@@ -80,6 +82,14 @@ struct Stmt {
             Stmt *then_branch;
             Stmt *else_branch;
         } if_statement;
+        struct {
+            char *name;
+            Expr *value;
+        } assign;
+        struct {
+            Expr *condition;
+            Stmt *body;
+        } while_statement;
     } as;
 };
 Expr *expr_number(const char *lexeme, size_t length);
