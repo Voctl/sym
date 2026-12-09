@@ -89,7 +89,7 @@ static void test_arithmetic_lowering(void){
     IrModule *module = lower_ok("let z = x + y * 2");
     const IrFunction *main_fn = find_function(module, "main");
     assert(main_fn != NULL);
-    assert(count_op(main_fn, IR_CONST) == 1);
+    assert(count_op(main_fn, IR_CONST) == 2);
     assert(count_op(main_fn, IR_BINARY) == 2);
     assert(main_fn->instructions[0].op == IR_LOAD);
     assert(strcmp(main_fn->instructions[0].name, "x") == 0);
@@ -102,10 +102,22 @@ static void test_arithmetic_lowering(void){
     free(text);
     ir_module_free(module);
 }
+static void test_task_example_program(void){
+    IrModule *module = lower_ok("{ let x = 10; let y = 20; let z = x + y * 2; z }");
+    char *text = printed(module);
+    assert(strstr(text, "function main():") != NULL);
+    assert(strstr(text, "%0 = const 10") != NULL);
+    assert(strstr(text, "%1 = const 20") != NULL);
+    assert(strstr(text, "store z, %") != NULL);
+    assert(strstr(text, "return %") != NULL);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
     test_arithmetic_lowering();
+    test_task_example_program();
     puts("ir tests passed");
     return 0;
 }
