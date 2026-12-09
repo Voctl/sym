@@ -379,6 +379,16 @@ static void test_comparison_with_boolean_results(void){
     check("(true && true) == true", 1);
     check("(true && false) == false", 1);
 }
+static void test_boolean_prefixed_identifiers(void){
+    check_status("truex", EVAL_UNDEFINED_SYMBOL);
+    check_status("falsey", EVAL_UNDEFINED_SYMBOL);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let truex = 3", &result) == EVAL_OK);
+    assert(run(&env, "truex == 3 && true", &result) == EVAL_OK && result == 1);
+    environment_free(&env);
+}
 int main(void){
     test_literals();
     test_not();
@@ -411,6 +421,7 @@ int main(void){
     test_de_morgan();
     test_not_precedence_over_and();
     test_comparison_with_boolean_results();
+    test_boolean_prefixed_identifiers();
     puts("boolean tests passed");
     return 0;
 }
