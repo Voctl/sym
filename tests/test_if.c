@@ -112,6 +112,10 @@ static void test_nested_conditionals(void){
     assert(run(&env, source, &result) == EVAL_OK && result == 1);
     environment_free(&env);
 }
+static void test_else_binds_to_nearest_if(void){
+    check("if (true) { if (false) { 1 } else { 2 } } else { 3 }", 2);
+    check("if (false) { if (true) { 1 } else { 2 } } else { 3 }", 3);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -122,6 +126,7 @@ int main(void){
     test_unselected_branch_not_evaluated();
     test_error_propagation();
     test_nested_conditionals();
+    test_else_binds_to_nearest_if();
     puts("if tests passed");
     return 0;
 }
