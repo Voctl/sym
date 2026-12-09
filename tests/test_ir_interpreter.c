@@ -84,12 +84,19 @@ static void test_while_execution(void){
     check_both("{ let i = 10; while (i < 5) { i = i + 1 } i }", 10);
     check_both("{ let i = 0; let s = 0; while (i < 4) { s = s + i; i = i + 1 } s }", 6);
 }
+static void test_short_circuit_execution(void){
+    check_ir("{ false && (1 / 0) }", 0);
+    check_ir("{ true || (1 / 0) }", 1);
+    check_ir("{ false && missing_variable }", 0);
+    check_both("{ let x = 0; x != 0 && 10 / x > 1 }", 0);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
     test_load_store_assignment();
     test_if_else_execution();
     test_while_execution();
+    test_short_circuit_execution();
     puts("ir interpreter tests passed");
     return 0;
 }
