@@ -41,10 +41,16 @@ static void test_multiple_statements(void){
     check("{ let x = 10; let y = 20; x + y }", 30);
     check("{ let x = 10 let y = 20 x + y }", 30);
 }
+static void test_nested_blocks(void){
+    check("{ { 7 } }", 7);
+    check("{ let x = 1; { let y = 2; { x + y } } }", 3);
+    check("{ { { 9 } } }", 9);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
     test_multiple_statements();
+    test_nested_blocks();
     puts("block tests passed");
     return 0;
 }
