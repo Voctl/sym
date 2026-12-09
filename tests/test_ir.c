@@ -1120,6 +1120,18 @@ static void test_undefined_call_lowering_fails(void){
     assert(module == NULL);
     stmt_free(stmt);
 }
+static void test_recursive_call_id_matches_self(void){
+    IrModule *module = lower_ok("fn fact(n) { if (n <= 1) { return 1 } return n * fact(n - 1) }");
+    const IrFunction *fn = find_function(module, "fact");
+    assert(fn != NULL);
+    int found = 0;
+    for (size_t i = 0; i < fn->instruction_count; i++){
+        if (fn->instructions[i].op == IR_CALL && fn->instructions[i].function_id == fn->id)
+            found = 1;
+    }
+    assert(found);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1216,6 +1228,7 @@ int main(void){
     test_call_target_ids_sequence();
     test_forward_call_resolves_predeclared();
     test_undefined_call_lowering_fails();
+    test_recursive_call_id_matches_self();
     puts("ir tests passed");
     return 0;
 }
