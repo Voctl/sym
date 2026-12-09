@@ -540,6 +540,31 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         emit_label(ctx, label_end);
         return;
     }
+    case STMT_WHILE: {
+        if (!stmt->as.while_statement.body){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        int label_condition = new_label(ctx);
+        int label_body = new_label(ctx);
+        int label_exit = new_label(ctx);
+        if (label_condition < 0 || label_body < 0 || label_exit < 0)
+            return;
+        emit_label(ctx, label_condition);
+        int condition = -1;
+        lower_expr(ctx, stmt->as.while_statement.condition, &condition);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        emit_branch(ctx, condition, label_body);
+        emit_jump(ctx, label_exit);
+        emit_label(ctx, label_body);
+        lower_stmt(ctx, stmt->as.while_statement.body);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        emit_jump(ctx, label_condition);
+        emit_label(ctx, label_exit);
+        return;
+    }
     default:
         ctx->status = IR_LOWER_UNSUPPORTED;
         return;
