@@ -326,6 +326,13 @@ static void test_simplify_nested(void){
         expr_free(result);
     }
 }
+static void test_more_invalid_expressions(void){
+    const char *sources[] = {
+        "true &&&false", "!!!", "true && (false", "!)", "true ||| false", "&&", "||"
+    };
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
+        check_status(sources[i], EVAL_INVALID_EXPRESSION);
+}
 int main(void){
     test_literals();
     test_not();
@@ -352,6 +359,7 @@ int main(void){
     test_boolean_arguments();
     test_boolean_arithmetic();
     test_simplify_nested();
+    test_more_invalid_expressions();
     puts("boolean tests passed");
     return 0;
 }
