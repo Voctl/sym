@@ -577,6 +577,15 @@ static void test_nested_control_flow_validates(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_duplicate_declare_id(void){
+    IrModule *module = manual_module(4);
+    init_result_slot(module);
+    at(module, 1)->op = IR_DECLARE; at(module, 1)->variable_id = 0; at(module, 1)->name = dup_text("x"); at(module, 1)->source1 = 0;
+    at(module, 2)->op = IR_DECLARE; at(module, 2)->variable_id = 0; at(module, 2)->name = dup_text("x"); at(module, 2)->source1 = 0;
+    at(module, 3)->op = IR_RETURN; at(module, 3)->source1 = 0;
+    assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -622,6 +631,7 @@ int main(void){
     test_sparse_temporary_ids();
     test_unreachable_code_tolerated();
     test_nested_control_flow_validates();
+    test_duplicate_declare_id();
     puts("ir validation tests passed");
     return 0;
 }
