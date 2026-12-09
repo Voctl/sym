@@ -1,0 +1,57 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "parser.h"
+#include "eval.h"
+#include "environment.h"
+#include "tokenizer.h"
+static EvalStatus run(Environment *env, const char *source, double *result){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    if (!stmt)
+        return EVAL_INVALID_EXPRESSION;
+    if (parser.current.kind != TOKEN_EOF){
+        stmt_free(stmt);
+        return EVAL_INVALID_EXPRESSION;
+    }
+    EvalStatus status = eval_statement(stmt, env, result);
+    stmt_free(stmt);
+    return status;
+}
+static Stmt *parse_stmt(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    return stmt;
+}
+static void check(const char *source, double expected){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, source, &result) == EVAL_OK);
+    assert(result == expected);
+    environment_free(&env);
+}
+static void test_true_false_conditions(void){
+    check("if (true) { 42 }", 42);
+    check("if (false) { 42 }", 0);
+    Stmt *stmt = parse_stmt("if (true) { 42 }");
+    assert(stmt->kind == STMT_IF);
+    assert(stmt->as.if_statement.condition != NULL);
+    assert(stmt->as.if_statement.then_branch != NULL);
+    assert(stmt->as.if_statement.else_branch == NULL);
+    stmt_free(stmt);
+}
+int main(void){
+    test_true_false_conditions();
+    puts("if tests passed");
+    return 0;
+}
