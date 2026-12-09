@@ -278,6 +278,11 @@ static void test_return_scope_cleanup(void){
     assert(run(&env, "y", &result) == EVAL_UNDEFINED_SYMBOL);
     environment_free(&env);
 }
+static void test_return_expression_precedence(void){
+    check("{ fn f() { return 1 + 2 * 3 } f() }", 7);
+    check("{ fn f(x) { return x > 10 && x < 20 } f(15) }", 1);
+    check("{ fn f() { return !false } f() }", 1);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -301,6 +306,7 @@ int main(void){
     test_closure_in_block();
     test_inner_return_does_not_exit_outer();
     test_return_scope_cleanup();
+    test_return_expression_precedence();
     puts("return tests passed");
     return 0;
 }
