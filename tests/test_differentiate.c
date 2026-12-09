@@ -91,6 +91,15 @@ static void test_quotient_rule(void){
     check_derivative("x / (x + 1)", "x", 1, 4, 0.25);
     check_derivative("y / x", "x", 2, 8, -2);
 }
+static void test_power_rule(void){
+    check_derivative("x ^ 2", "x", 3, 4, 6);
+    check_derivative("x ^ 3", "x", 2, 4, 12);
+    check_derivative("x ^ 1", "x", 3, 4, 1);
+    check_derivative("x ^ 0", "x", 3, 4, 0);
+    check_derivative("x ^ -1", "x", 2, 4, -0.25);
+    check_derivative("x ^ 0.5", "x", 4, 4, 0.25);
+    check_derivative("(x + 1) ^ 2", "x", 3, 4, 8);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -99,6 +108,7 @@ int main(void){
     test_addition_and_subtraction();
     test_product_rule();
     test_quotient_rule();
+    test_power_rule();
     puts("differentiation passed");
     return 0;
 }
