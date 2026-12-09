@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ir_lower.h"
@@ -307,11 +308,114 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
     }
     ctx->status = IR_LOWER_UNSUPPORTED;
 }
+static void emit_store(Lowerer *ctx, const char *name, int source){
+    if (!name || !name[0]){
+        ctx->status = IR_LOWER_INVALID_AST;
+        return;
+    }
+    IrInstruction *instruction = make_instruction(IR_STORE);
+    if (!instruction){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return;
+    }
+    instruction->source1 = source;
+    instruction->name = copy_string(name);
+    if (!instruction->name){
+        instruction_free(instruction);
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return;
+    }
+    emit(ctx, instruction);
+}
 static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
-    (void)ctx;
-    (void)stmt;
-    if (ctx->status == IR_LOWER_OK)
+    if (ctx->status != IR_LOWER_OK)
+        return;
+    if (!stmt){
+        ctx->status = IR_LOWER_INVALID_AST;
+        return;
+    }
+    switch (stmt->kind){
+    case STMT_EXPRESSION: {
+        int value = -1;
+        lower_expr(ctx, stmt->as.expression, &value);
+        if (ctx->status == IR_LOWER_OK){
+            ctx->last_temp = value;
+            ctx->has_last = 1;
+        }
+        return;
+    }
+    case STMT_LET: {
+        if (!stmt->as.let.name || !stmt->as.let.name[0]){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        int value = -1;
+        lower_expr(ctx, stmt->as.let.initializer, &value);
+        if (ctx->status == IR_LOWER_OK)
+            emit_store(ctx, stmt->as.let.name, value);
+        return;
+    }
+    case STMT_ASSIGN: {
+        if (!stmt->as.assign.name || !stmt->as.assign.name[0]){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        int value = -1;
+        lower_expr(ctx, stmt->as.assign.value, &value);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        emit_store(ctx, stmt->as.assign.name, value);
+        if (ctx->status == IR_LOWER_OK){
+            ctx->last_temp = value;
+            ctx->has_last = 1;
+        }
+        return;
+    }
+    case STMT_BLOCK: {
+        if (stmt->as.block.statement_count && !stmt->as.block.statements){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        for (size_t i = 0; i < stmt->as.block.statement_count; i++){
+            lower_stmt(ctx, stmt->as.block.statements[i]);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+        }
+        return;
+    }
+    case STMT_RETURN: {
+        int value = -1;
+        if (stmt->as.return_statement.value){
+            lower_expr(ctx, stmt->as.return_statement.value, &value);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+        } else {
+            value = new_temp(ctx);
+            if (value < 0)
+                return;
+            IrInstruction *constant = make_instruction(IR_CONST);
+            if (!constant){
+                ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                return;
+            }
+            constant->destination = value;
+            emit(ctx, constant);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+        }
+        IrInstruction *instruction = make_instruction(IR_RETURN);
+        if (!instruction){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return;
+        }
+        instruction->source1 = value;
+        emit(ctx, instruction);
+        return;
+    }
+    default:
         ctx->status = IR_LOWER_UNSUPPORTED;
+        return;
+    }
 }
 static void finish_function(Lowerer *ctx){
     if (ctx->status != IR_LOWER_OK)
