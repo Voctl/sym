@@ -306,6 +306,16 @@ static void test_else_if_analysis(void){
     check_semantic("{ let x = 1; if (x > 2) { 1 } else if (x > 0) { 2 } else { 3 } }", SEMANTIC_OK);
     check_semantic("{ let x = 1; if (x > 2) { 1 } else if (missing) { 2 } }", SEMANTIC_UNDEFINED_VARIABLE);
 }
+static void test_analysis_does_not_mutate_environment(void){
+    Environment env;
+    environment_init(&env);
+    Stmt *stmt = parse_stmt("fn f(x) { let y = x; return y }");
+    assert(semantic_analyze_in(stmt, &env) == SEMANTIC_OK);
+    assert(env.count == 0);
+    assert(env.function_count == 0);
+    stmt_free(stmt);
+    environment_free(&env);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -339,6 +349,7 @@ int main(void){
     test_repeated_parse_analyze_free();
     test_block_function_forward_reference();
     test_else_if_analysis();
+    test_analysis_does_not_mutate_environment();
     puts("semantic tests passed");
     return 0;
 }
