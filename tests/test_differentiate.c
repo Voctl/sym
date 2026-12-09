@@ -23,6 +23,26 @@ static DiffStatus differentiate(const char *source, const char *variable, Expr *
     expr_free(expr);
     return status;
 }
+static double derivative_value(const char *source, const char *variable, double x, double y){
+    Expr *expr = parse(source);
+    Expr *derivative = NULL;
+    assert(expr_differentiate(expr, variable, &derivative) == DIFF_OK);
+    assert(derivative != NULL);
+    Environment env;
+    environment_init(&env);
+    assert(environment_set(&env, "x", x));
+    assert(environment_set(&env, "y", y));
+    double value = 0;
+    assert(eval_expression(derivative, &env, &value) == EVAL_OK);
+    environment_free(&env);
+    expr_free(expr);
+    expr_free(derivative);
+    return value;
+}
+static void check_derivative(const char *source, const char *variable, double x, double y, double expected){
+    double value = derivative_value(source, variable, x, y);
+    assert(fabs(value - expected) < 1e-9);
+}
 static void test_invalid_arguments(void){
     Expr *result = (Expr *)1;
     assert(expr_differentiate(NULL, "x", &result) == DIFF_INVALID_EXPRESSION);
@@ -34,8 +54,21 @@ static void test_invalid_arguments(void){
     assert(expr_differentiate(expr, "x", NULL) == DIFF_INVALID_EXPRESSION);
     expr_free(expr);
 }
+static void test_constants(void){
+    check_derivative("5", "x", 3, 4, 0);
+    check_derivative("2.5", "x", 3, 4, 0);
+    check_derivative("5", "y", 3, 4, 0);
+}
+static void test_variables(void){
+    check_derivative("x", "x", 3, 4, 1);
+    check_derivative("y", "x", 3, 4, 0);
+    check_derivative("y", "y", 3, 4, 1);
+    check_derivative("x", "y", 3, 4, 0);
+}
 int main(void){
     test_invalid_arguments();
+    test_constants();
+    test_variables();
     puts("differentiation passed");
     return 0;
 }
