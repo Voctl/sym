@@ -17,7 +17,8 @@ typedef enum {
     EVAL_UNKNOWN_FUNCTION,
     EVAL_ARGUMENT_COUNT,
     EVAL_RECURSION_LIMIT,
-    EVAL_LOOP_LIMIT
+    EVAL_LOOP_LIMIT,
+    EVAL_RETURN
 } EvalStatus;
 EvalStatus eval_expression(const Expr *expr, const Environment *env, double *result);
 EvalStatus eval_statement(const Stmt *stmt, Environment *env, double *result);
