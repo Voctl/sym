@@ -637,6 +637,19 @@ static void test_sparse_function_id_execution(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 7.0);
     ir_module_free(module);
 }
+static void test_forward_call_hoisting_divergence(void){
+    Stmt *stmt = parse_stmt("{ let r = f(); fn f() { return 7 } r }");
+    Environment env;
+    double result = 0.0;
+    environment_init(&env);
+    assert(eval_statement(stmt, &env, &result) == EVAL_UNKNOWN_FUNCTION);
+    environment_free(&env);
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 7.0);
+    ir_module_free(module);
+    stmt_free(stmt);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -700,6 +713,7 @@ int main(void){
     test_function_redefinition_execution();
     test_function_after_branch_lower_fails();
     test_sparse_function_id_execution();
+    test_forward_call_hoisting_divergence();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
