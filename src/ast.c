@@ -132,6 +132,15 @@ Stmt *stmt_function(const char *name, size_t length, char **parameters, size_t p
     stmt->as.function.body = body;
     return stmt;
 }
+Stmt *stmt_block(Stmt **statements, size_t statement_count){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->kind = STMT_BLOCK;
+    stmt->as.block.statements = statements;
+    stmt->as.block.statement_count = statement_count;
+    return stmt;
+}
 void stmt_free(Stmt *stmt){
     if (!stmt)
         return;
