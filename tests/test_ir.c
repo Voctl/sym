@@ -1001,6 +1001,14 @@ static void test_variable_ids_deterministic(void){
     ir_module_free(a);
     ir_module_free(b);
 }
+static void test_shadow_load_ids(void){
+    IrModule *module = lower_ok("{ let x = 1; { let x = 2; x }; x }");
+    char *text = printed(module);
+    assert(strstr(text, "load x#0") != NULL);
+    assert(strstr(text, "load x#1") != NULL);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1086,6 +1094,7 @@ int main(void){
     test_comparison_expression_result();
     test_nested_control_flow_structure();
     test_variable_ids_deterministic();
+    test_shadow_load_ids();
     puts("ir tests passed");
     return 0;
 }
