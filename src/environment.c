@@ -147,6 +147,19 @@ int environment_set(Environment *env, const char *name, double value){
     env->count++;
     return 1;
 }
+int environment_assign(Environment *env, const char *name, double value){
+    if (!env || !name)
+        return 0;
+    for (Environment *scope = env; scope; scope = scope->parent){
+        for (size_t i = 0; i < scope->count; i++){
+            if (strcmp(scope->entries[i].name, name) == 0){
+                scope->entries[i].value = value;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
 int environment_get(const Environment *env, const char *name, double *value){
     if (!env || !name || !value)
         return 0;
