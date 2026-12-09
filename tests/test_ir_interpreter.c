@@ -216,6 +216,17 @@ static void test_closure_limitation(void){
 static void test_store_creates_variable(void){
     assert(interpret_ok("y = 10") == 10);
 }
+static void test_repeated_interpretation_deterministic(void){
+    Stmt *stmt = parse_stmt("{ let i = 0; let s = 0; while (i < 4) { s = s + i; i = i + 1 } s }");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    for (int i = 0; i < 20; i++){
+        double result = 0.0;
+        assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 6.0);
+    }
+    ir_module_free(module);
+    stmt_free(stmt);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -239,6 +250,7 @@ int main(void){
     test_shadowing_limitation();
     test_closure_limitation();
     test_store_creates_variable();
+    test_repeated_interpretation_deterministic();
     puts("ir interpreter tests passed");
     return 0;
 }
