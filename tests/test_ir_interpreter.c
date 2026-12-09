@@ -363,6 +363,9 @@ static void test_manual_branch_execution(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 42.0);
     ir_module_free(module);
 }
+static void test_fractional_arithmetic_both(void){
+    check_both("{ let x = 2.5; x * 4 + 0.5 }", 10.5);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -403,6 +406,7 @@ int main(void){
     test_interpret_without_ast();
     test_gcd_both_engines();
     test_manual_branch_execution();
+    test_fractional_arithmetic_both();
     puts("ir interpreter tests passed");
     return 0;
 }
