@@ -526,6 +526,10 @@ static void test_multiline_factorial_module(void){
     assert(strcmp(module->functions[1].name, "fact") == 0);
     ir_module_free(module);
 }
+static void test_print_null_safe(void){
+    ir_print(stdout, NULL);
+    ir_print(NULL, NULL);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -566,6 +570,7 @@ int main(void){
     test_temporary_ids_increase();
     test_return_inside_while_lowering();
     test_multiline_factorial_module();
+    test_print_null_safe();
     puts("ir tests passed");
     return 0;
 }
