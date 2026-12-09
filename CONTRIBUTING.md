@@ -1,19 +1,18 @@
-### contributing to sym
 thanks for your interest in sym!
 sym is a small math-oriented programming language written in C, focused on symbolic and numerical mathematics. the project is still in its early stages, and contributions, ideas and discussions are welcome.
-### getting started
+```getting started```
 clone the repository:
 ``` 
 git clone https://github.com/Voctl/sym.git
 cd sym 
 ```
-### building
+```building```
 build sym using make:```make```
-### running tests
+```running tests```
 sym has a simple test setup that automatically discovers test_*.c files.
 run all tests: ```make -C tests test```
 clean test binaries: ```make -C tests clean```
-### where to contribute
+```where to contribute```
 there are several areas where contributions are welcome, including lexer development, parsing, AST design, numerical evaluation, expression simplification, symbolic differentiation, testing and documentation.
 feel free to explore the codebase and open an issue to discuss an idea or report a problem.
 code guidelines
@@ -26,6 +25,6 @@ keep pull requests focused on a specific change and include a short description 
 make sure existing tests pass before submitting a pull request.
 communication
 questions, suggestions, bug reports and discussions are welcome through GitHub Issues and Discussions.
-### license
+```license```
 by contributing to sym, you agree that your contributions will be distributed under the BSD 2-Clause License, the same license used by the project.
 thanks for helping make sym better!
