@@ -675,6 +675,9 @@ static void test_three_level_capture(void){
 static void test_shadowed_capture_binding(void){
     check_both("{ let x = 1; fn read_outer() { return x } let r = 0; { let x = 2; fn read_inner() { return x } r = read_inner() * 10 + read_outer() } r }", 21);
 }
+static void test_recursive_nested_capture(void){
+    check_both("{ fn outer(n) { fn down(k) { if (k == 0) { return n } return down(k - 1) } return down(3) } outer(42) }", 42);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -751,6 +754,7 @@ int main(void){
     test_two_closures_share_binding();
     test_three_level_capture();
     test_shadowed_capture_binding();
+    test_recursive_nested_capture();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
