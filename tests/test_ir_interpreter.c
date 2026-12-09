@@ -623,6 +623,20 @@ static void test_function_redefinition_execution(void){
 static void test_function_after_branch_lower_fails(void){
     check_lower_invalid("{ if (true) { fn f() = 1 }; f() }");
 }
+static void test_sparse_function_id_execution(void){
+    Stmt *stmt = parse_stmt("{ fn value() = 7; value() }");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    module->functions[1].id = 42;
+    for (size_t i = 0; i < module->functions[0].instruction_count; i++){
+        if (module->functions[0].instructions[i].op == IR_CALL)
+            module->functions[0].instructions[i].function_id = 42;
+    }
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 7.0);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -685,6 +699,7 @@ int main(void){
     test_sibling_functions_execution();
     test_function_redefinition_execution();
     test_function_after_branch_lower_fails();
+    test_sparse_function_id_execution();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
