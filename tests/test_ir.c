@@ -699,6 +699,14 @@ static void test_let_final_no_result_update(void){
     assert(last_return_source(fn) == 0);
     ir_module_free(module);
 }
+static void test_function_decl_no_result_update(void){
+    IrModule *module = lower_ok("{ 7; fn g() { return 1 } }");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(main_fn != NULL);
+    assert(count_op(main_fn, IR_MOV) == 1);
+    assert(last_return_source(main_fn) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -754,6 +762,7 @@ int main(void){
     test_main_final_while_zero();
     test_assignment_final_result();
     test_let_final_no_result_update();
+    test_function_decl_no_result_update();
     puts("ir tests passed");
     return 0;
 }
