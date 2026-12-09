@@ -296,6 +296,16 @@ static void test_repeated_parse_and_free(void){
         stmt_free(stmt);
     }
 }
+static void test_condition_uses_outer_scope(void){
+    check_status("if (y > 0) { let y = 5; y }", EVAL_UNDEFINED_SYMBOL);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 10", &result) == EVAL_OK);
+    assert(run(&env, "if (x > 5) { let x = 1; x } else { 0 }", &result) == EVAL_OK && result == 1);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 10);
+    environment_free(&env);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -328,6 +338,7 @@ int main(void){
     test_else_if_without_final_else();
     test_null_condition_if();
     test_repeated_parse_and_free();
+    test_condition_uses_outer_scope();
     puts("if tests passed");
     return 0;
 }
