@@ -141,6 +141,16 @@ Stmt *stmt_block(Stmt **statements, size_t statement_count){
     stmt->as.block.statement_count = statement_count;
     return stmt;
 }
+Stmt *stmt_if(Expr *condition, Stmt *then_branch, Stmt *else_branch){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->kind = STMT_IF;
+    stmt->as.if_statement.condition = condition;
+    stmt->as.if_statement.then_branch = then_branch;
+    stmt->as.if_statement.else_branch = else_branch;
+    return stmt;
+}
 void stmt_free(Stmt *stmt){
     if (!stmt)
         return;

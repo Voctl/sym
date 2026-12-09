@@ -92,5 +92,6 @@ Stmt *stmt_expression(Expr *expression);
 Stmt *stmt_let(const char *name, size_t length, Expr *initializer);
 Stmt *stmt_function(const char *name, size_t length, char **parameters, size_t parameter_count, Expr *body);
 Stmt *stmt_block(Stmt **statements, size_t statement_count);
+Stmt *stmt_if(Expr *condition, Stmt *then_branch, Stmt *else_branch);
 void stmt_free(Stmt *stmt);
 #endif
