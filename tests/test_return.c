@@ -283,6 +283,18 @@ static void test_return_expression_precedence(void){
     check("{ fn f(x) { return x > 10 && x < 20 } f(15) }", 1);
     check("{ fn f() { return !false } f() }", 1);
 }
+static void test_function_redefinition(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn f(x) = x + 1", &result) == EVAL_OK);
+    assert(run(&env, "f(1)", &result) == EVAL_OK && result == 2);
+    assert(run(&env, "fn f(x) { return x + 100 }", &result) == EVAL_OK);
+    assert(run(&env, "f(1)", &result) == EVAL_OK && result == 101);
+    assert(run(&env, "fn f(x) = x * 10", &result) == EVAL_OK);
+    assert(run(&env, "f(2)", &result) == EVAL_OK && result == 20);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -307,6 +319,7 @@ int main(void){
     test_inner_return_does_not_exit_outer();
     test_return_scope_cleanup();
     test_return_expression_precedence();
+    test_function_redefinition();
     puts("return tests passed");
     return 0;
 }
