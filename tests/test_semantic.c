@@ -363,6 +363,19 @@ static void test_dead_branch_still_checked(void){
     check_semantic("if (false) { missing } else { 1 }", SEMANTIC_UNDEFINED_VARIABLE);
     check_semantic("if (true) { 1 } else { missing_function() }", SEMANTIC_UNDEFINED_FUNCTION);
 }
+static void test_repl_sequence_definition_order(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    Stmt *stmt = parse_stmt("later(1)");
+    assert(semantic_analyze_in(stmt, &env) == SEMANTIC_UNDEFINED_FUNCTION);
+    stmt_free(stmt);
+    assert(run(&env, "fn later(x) { return x }", &result) == EVAL_OK);
+    stmt = parse_stmt("later(1)");
+    assert(semantic_analyze_in(stmt, &env) == SEMANTIC_OK);
+    stmt_free(stmt);
+    environment_free(&env);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -405,6 +418,7 @@ int main(void){
     test_parameter_shadows_outer();
     test_combined_control_flow();
     test_dead_branch_still_checked();
+    test_repl_sequence_definition_order();
     puts("semantic tests passed");
     return 0;
 }
