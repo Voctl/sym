@@ -563,6 +563,15 @@ static void test_sparse_temporary_ids(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_unreachable_code_tolerated(void){
+    IrModule *module = manual_module(4);
+    init_result_slot(module);
+    at(module, 1)->op = IR_RETURN; at(module, 1)->source1 = 0;
+    at(module, 2)->op = IR_CONST; at(module, 2)->destination = 1; at(module, 2)->constant_value = 5.0;
+    at(module, 3)->op = IR_RETURN; at(module, 3)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -606,6 +615,7 @@ int main(void){
     test_null_instructions_array();
     test_negative_jump_label();
     test_sparse_temporary_ids();
+    test_unreachable_code_tolerated();
     puts("ir validation tests passed");
     return 0;
 }
