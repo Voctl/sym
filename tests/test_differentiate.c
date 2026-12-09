@@ -110,6 +110,12 @@ static void test_power_rule_constant_exponents(void){
     assert(differentiate("2 ^ x", "x", &result) == DIFF_UNSUPPORTED_EXPRESSION);
     assert(differentiate("x ^ (x + 1)", "x", &result) == DIFF_UNSUPPORTED_EXPRESSION);
 }
+static void test_sin(void){
+    check_derivative("sin(x)", "x", 0, 0, 1);
+    check_derivative("sin(x)", "x", 1, 0, cos(1));
+    check_derivative("sin(2 * x)", "x", 0.5, 0, 2 * cos(1));
+    check_derivative("sin(y)", "x", 3, 4, 0);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -120,6 +126,7 @@ int main(void){
     test_quotient_rule();
     test_power_rule();
     test_power_rule_constant_exponents();
+    test_sin();
     puts("differentiation passed");
     return 0;
 }
