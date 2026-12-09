@@ -883,6 +883,14 @@ static void test_empty_nested_block_resets_result(void){
     assert(reset_after);
     ir_module_free(module);
 }
+static void test_if_else_assign_branches(void){
+    IrModule *module = lower_ok("fn f(c) { let x = 0; if (c) { x = 1 } else { x = 2 } }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_STORE) == 3);
+    assert(count_op(fn, IR_MOV) == 2);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -955,6 +963,7 @@ int main(void){
     test_deep_nested_if_results();
     test_assign_in_loop_writes_result();
     test_empty_nested_block_resets_result();
+    test_if_else_assign_branches();
     puts("ir tests passed");
     return 0;
 }
