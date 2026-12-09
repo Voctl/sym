@@ -280,6 +280,13 @@ static void test_printing(void){
         expr_free(expr);
     }
 }
+static void test_short_circuit_nested(void){
+    check("false && (true || undefined_symbol)", 0);
+    check("true || (false && undefined_symbol)", 1);
+    check("(false && undefined_symbol) || true", 1);
+    check("(true || undefined_symbol) && false", 0);
+    check("false && undefined_symbol || true", 1);
+}
 int main(void){
     test_literals();
     test_not();
@@ -300,6 +307,7 @@ int main(void){
     test_differentiation_interaction();
     test_lexer_tokens();
     test_printing();
+    test_short_circuit_nested();
     puts("boolean tests passed");
     return 0;
 }
