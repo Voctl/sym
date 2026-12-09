@@ -52,7 +52,8 @@ struct Expr {
 typedef enum {
     STMT_EXPRESSION,
     STMT_LET,
-    STMT_FUNCTION
+    STMT_FUNCTION,
+    STMT_BLOCK
 } StmtKind;
 typedef struct Stmt Stmt;
 struct Stmt {
@@ -69,6 +70,10 @@ struct Stmt {
             size_t parameter_count;
             Expr *body;
         } function;
+        struct {
+            Stmt **statements;
+            size_t statement_count;
+        } block;
     } as;
 };
 Expr *expr_number(const char *lexeme, size_t length);
