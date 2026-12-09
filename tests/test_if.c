@@ -319,6 +319,16 @@ static void test_else_if_short_circuit(void){
     check("if (false) { 1 } else if (true || undefined_symbol) { 2 } else { 3 }", 2);
     check("if (false) { 1 } else if (false && undefined_symbol) { 2 } else { 3 }", 3);
 }
+static void test_deep_nesting_recursion_limit(void){
+    char source[8192];
+    strcpy(source, "");
+    for (int i = 0; i < 300; i++)
+        strcat(source, "if (true) { ");
+    strcat(source, "42");
+    for (int i = 0; i < 300; i++)
+        strcat(source, " }");
+    check_status(source, EVAL_RECURSION_LIMIT);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -355,6 +365,7 @@ int main(void){
     test_sequential_ifs_in_block();
     test_comments_and_whitespace();
     test_else_if_short_circuit();
+    test_deep_nesting_recursion_limit();
     puts("if tests passed");
     return 0;
 }
