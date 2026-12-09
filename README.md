@@ -18,12 +18,10 @@ the lexer and initial test infrastructure are implemented. the parser, ast and m
 ***building***
 ```
 cc -o nob nob.c
-./nob
-
 ```
 ***running tests***
 ```
-make -C tests test
+./nob
 ```
 ***contributing***
 sym is open source and contributions are welcome. i'm interested in working with people who enjoy c, programming languages, compilers and mathematics. ideas, code reviews, bug reports and improvements are appreciated.
