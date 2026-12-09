@@ -4,6 +4,85 @@
  */
 #include <stdlib.h>
 #include "ir.h"
+static const char *unary_symbol(UnaryOp op){
+    switch (op){
+    case UNARY_POSITIVE: return "+";
+    case UNARY_NEGATIVE: return "-";
+    case UNARY_NOT: return "!";
+    }
+    return "?";
+}
+static const char *binary_symbol(BinaryOp op){
+    switch (op){
+    case BINARY_ADD: return "+";
+    case BINARY_SUB: return "-";
+    case BINARY_MUL: return "*";
+    case BINARY_DIV: return "/";
+    case BINARY_POW: return "^";
+    case BINARY_EQ: return "==";
+    case BINARY_NE: return "!=";
+    case BINARY_LT: return "<";
+    case BINARY_LE: return "<=";
+    case BINARY_GT: return ">";
+    case BINARY_GE: return ">=";
+    case BINARY_AND: return "&&";
+    case BINARY_OR: return "||";
+    }
+    return "?";
+}
+static void print_instruction(FILE *stream, const IrInstruction *instruction){
+    switch (instruction->op){
+    case IR_CONST:
+        fprintf(stream, "    %%%d = const %.17g\n", instruction->destination, instruction->constant_value);
+        break;
+    case IR_LOAD:
+        fprintf(stream, "    %%%d = load %s\n", instruction->destination, instruction->name ? instruction->name : "?");
+        break;
+    case IR_STORE:
+        fprintf(stream, "    store %s, %%%d\n", instruction->name ? instruction->name : "?", instruction->source1);
+        break;
+    case IR_UNARY:
+        fprintf(stream, "    %%%d = %s %%%d\n", instruction->destination, unary_symbol(instruction->unary_op), instruction->source1);
+        break;
+    case IR_BINARY:
+        fprintf(stream, "    %%%d = %s %%%d, %%%d\n", instruction->destination, binary_symbol(instruction->binary_op), instruction->source1, instruction->source2);
+        break;
+    case IR_CALL: {
+        fprintf(stream, "    %%%d = call %s(", instruction->destination, instruction->name ? instruction->name : "?");
+        for (size_t i = 0; i < instruction->argument_count; i++)
+            fprintf(stream, "%s%%%d", i ? ", " : "", instruction->arguments ? instruction->arguments[i] : -1);
+        fputs(")\n", stream);
+        break;
+    }
+    case IR_LABEL:
+        fprintf(stream, "L%d:\n", instruction->label);
+        break;
+    case IR_JUMP:
+        fprintf(stream, "    jump L%d\n", instruction->label);
+        break;
+    case IR_BRANCH:
+        fprintf(stream, "    branch %%%d, L%d\n", instruction->source1, instruction->label);
+        break;
+    case IR_RETURN:
+        fprintf(stream, "    return %%%d\n", instruction->source1);
+        break;
+    }
+}
+void ir_print(FILE *stream, const IrModule *module){
+    if (!stream || !module)
+        return;
+    for (size_t f = 0; f < module->function_count; f++){
+        const IrFunction *function = &module->functions[f];
+        fprintf(stream, "function %s(", function->name ? function->name : "?");
+        if (function->parameters){
+            for (size_t i = 0; i < function->parameter_count; i++)
+                fprintf(stream, "%s%s", i ? ", " : "", function->parameters[i] ? function->parameters[i] : "?");
+        }
+        fputs("):\n", stream);
+        for (size_t i = 0; i < function->instruction_count; i++)
+            print_instruction(stream, &function->instructions[i]);
+    }
+}
 static void instruction_free(IrInstruction *instruction){
     free(instruction->name);
     free(instruction->arguments);
