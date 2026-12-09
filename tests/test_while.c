@@ -313,6 +313,16 @@ static void test_loop_budget_resets_between_statements(void){
     assert(run(&env, "while (i < 3) { i = i + 1 }", &result) == EVAL_OK && result == 3);
     environment_free(&env);
 }
+static void test_deep_nested_while_limit(void){
+    char source[8192];
+    strcpy(source, "");
+    for (int i = 0; i < 150; i++)
+        strcat(source, "while (true) { ");
+    strcat(source, "42");
+    for (int i = 0; i < 150; i++)
+        strcat(source, " }");
+    check_status(source, EVAL_RECURSION_LIMIT);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -342,6 +352,7 @@ int main(void){
     test_symbolic_features_unaffected();
     test_large_loop_under_limit();
     test_loop_budget_resets_between_statements();
+    test_deep_nested_while_limit();
     puts("while tests passed");
     return 0;
 }
