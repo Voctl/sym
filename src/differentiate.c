@@ -159,7 +159,7 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
     }
     case EXPR_BINARY: {
         BinaryOp op = expr->as.binary.op;
-        if (op != BINARY_ADD && op != BINARY_SUB && op != BINARY_MUL){
+        if (op != BINARY_ADD && op != BINARY_SUB && op != BINARY_MUL && op != BINARY_DIV){
             *status = DIFF_UNSUPPORTED_EXPRESSION;
             return NULL;
         }
@@ -173,6 +173,33 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
         }
         if (op == BINARY_ADD || op == BINARY_SUB)
             return make_binary(op, left, right, status);
+        if (op == BINARY_DIV){
+            Expr *first = make_binary(BINARY_MUL, left, clone_expr(expr->as.binary.right, status), status);
+            if (!first){
+                expr_free(right);
+                return NULL;
+            }
+            Expr *second = make_binary(BINARY_MUL, clone_expr(expr->as.binary.left, status), right, status);
+            if (!second){
+                expr_free(first);
+                return NULL;
+            }
+            Expr *numerator = make_binary(BINARY_SUB, first, second, status);
+            if (!numerator)
+                return NULL;
+            Expr *two = make_number(2.0);
+            if (!two){
+                expr_free(numerator);
+                *status = DIFF_OUT_OF_MEMORY;
+                return NULL;
+            }
+            Expr *denominator = make_binary(BINARY_POW, clone_expr(expr->as.binary.right, status), two, status);
+            if (!denominator){
+                expr_free(numerator);
+                return NULL;
+            }
+            return make_binary(BINARY_DIV, numerator, denominator, status);
+        }
         Expr *right_clone = clone_expr(expr->as.binary.right, status);
         Expr *first = make_binary(BINARY_MUL, left, right_clone, status);
         if (!first){
