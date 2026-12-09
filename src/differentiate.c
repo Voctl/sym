@@ -24,6 +24,80 @@ static int number_value(const Expr *expr, double *value){
     *value = number;
     return 1;
 }
+static Expr *clone_expr(const Expr *expr, DiffStatus *status){
+    if (!expr){
+        *status = DIFF_INVALID_EXPRESSION;
+        return NULL;
+    }
+    Expr *result = NULL;
+    switch (expr->kind){
+    case EXPR_NUMBER:
+        result = expr_number(expr->as.number.lexeme, strlen(expr->as.number.lexeme));
+        break;
+    case EXPR_SYMBOL:
+        result = expr_symbol(expr->as.symbol.name, strlen(expr->as.symbol.name));
+        break;
+    case EXPR_UNARY: {
+        Expr *operand = clone_expr(expr->as.unary.operand, status);
+        if (!operand)
+            return NULL;
+        result = expr_unary(expr->as.unary.op, operand);
+        if (!result)
+            expr_free(operand);
+        break;
+    }
+    case EXPR_BINARY: {
+        Expr *left = clone_expr(expr->as.binary.left, status);
+        if (!left)
+            return NULL;
+        Expr *right = clone_expr(expr->as.binary.right, status);
+        if (!right){
+            expr_free(left);
+            return NULL;
+        }
+        result = expr_binary(expr->as.binary.op, left, right);
+        if (!result){
+            expr_free(left);
+            expr_free(right);
+        }
+        break;
+    }
+    case EXPR_CALL: {
+        size_t count = expr->as.call.argument_count;
+        Expr **arguments = NULL;
+        if (count){
+            arguments = calloc(count, sizeof(*arguments));
+            if (!arguments){
+                *status = DIFF_OUT_OF_MEMORY;
+                return NULL;
+            }
+        }
+        size_t done = 0;
+        while (done < count){
+            arguments[done] = clone_expr(expr->as.call.arguments[done], status);
+            if (!arguments[done])
+                break;
+            done++;
+        }
+        if (done < count){
+            for (size_t i = 0; i < done; i++)
+                expr_free(arguments[i]);
+            free(arguments);
+            return NULL;
+        }
+        result = expr_call(expr->as.call.name, strlen(expr->as.call.name), arguments, count);
+        if (!result){
+            for (size_t i = 0; i < count; i++)
+                expr_free(arguments[i]);
+            free(arguments);
+        }
+        break;
+    }
+    }
+    if (!result && *status == DIFF_OK)
+        *status = DIFF_OUT_OF_MEMORY;
+    return result;
+}
 static Expr *make_binary(BinaryOp op, Expr *left, Expr *right, DiffStatus *status){
     if (!left || !right){
         expr_free(left);
@@ -84,7 +158,8 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
         return result;
     }
     case EXPR_BINARY: {
-        if (expr->as.binary.op != BINARY_ADD && expr->as.binary.op != BINARY_SUB){
+        BinaryOp op = expr->as.binary.op;
+        if (op != BINARY_ADD && op != BINARY_SUB && op != BINARY_MUL){
             *status = DIFF_UNSUPPORTED_EXPRESSION;
             return NULL;
         }
@@ -96,7 +171,21 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
             expr_free(left);
             return NULL;
         }
-        return make_binary(expr->as.binary.op, left, right, status);
+        if (op == BINARY_ADD || op == BINARY_SUB)
+            return make_binary(op, left, right, status);
+        Expr *right_clone = clone_expr(expr->as.binary.right, status);
+        Expr *first = make_binary(BINARY_MUL, left, right_clone, status);
+        if (!first){
+            expr_free(right);
+            return NULL;
+        }
+        Expr *left_clone = clone_expr(expr->as.binary.left, status);
+        Expr *second = make_binary(BINARY_MUL, left_clone, right, status);
+        if (!second){
+            expr_free(first);
+            return NULL;
+        }
+        return make_binary(BINARY_ADD, first, second, status);
     }
     default:
         *status = DIFF_UNSUPPORTED_EXPRESSION;
