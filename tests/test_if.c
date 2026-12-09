@@ -373,6 +373,9 @@ static void test_sequential_ifs_share_outer_env(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 15);
     environment_free(&env);
 }
+static void test_if_in_deep_scopes(void){
+    check("{ let a = 1; { let b = 2; if (a < b) { a + b * 10 } else { 0 } } }", 21);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -414,6 +417,7 @@ int main(void){
     test_symbolic_features_unaffected();
     test_more_syntax_errors();
     test_sequential_ifs_share_outer_env();
+    test_if_in_deep_scopes();
     puts("if tests passed");
     return 0;
 }
