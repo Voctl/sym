@@ -107,11 +107,33 @@ static void test_invalid_function_metadata(void){
     assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
     ir_module_free(module);
 }
+static void test_duplicate_function_names(void){
+    IrModule *module = manual_module(2);
+    init_result_slot(module);
+    at(module, 1)->op = IR_RETURN;
+    at(module, 1)->source1 = 0;
+    IrFunction *functions = calloc(2, sizeof(*functions));
+    assert(functions != NULL);
+    functions[0] = module->functions[0];
+    functions[1] = module->functions[0];
+    functions[1].name = dup_text("main");
+    functions[1].instructions = calloc(2, sizeof(IrInstruction));
+    assert(functions[1].instructions != NULL);
+    functions[1].instructions[0].op = IR_CONST;
+    functions[1].instructions[0].destination = 0;
+    functions[1].instructions[1].op = IR_RETURN;
+    free(module->functions);
+    module->functions = functions;
+    module->function_count = 2;
+    assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
     test_null_module_and_status_strings();
     test_invalid_function_metadata();
+    test_duplicate_function_names();
     puts("ir validation tests passed");
     return 0;
 }
