@@ -357,6 +357,11 @@ static void test_symbolic_features_unaffected(void){
     expr_free(simplified);
     check("{ let x = 3; if (x == 3) { x * x } }", 9);
 }
+static void test_more_syntax_errors(void){
+    check_status("if (true) { 1 } else if (true) 2", EVAL_INVALID_EXPRESSION);
+    check_status("if (true) { 1 } }", EVAL_INVALID_EXPRESSION);
+    check_status("if true { 1 } else { 2 }", EVAL_INVALID_EXPRESSION);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -396,6 +401,7 @@ int main(void){
     test_deep_nesting_recursion_limit();
     test_if_inside_else_block();
     test_symbolic_features_unaffected();
+    test_more_syntax_errors();
     puts("if tests passed");
     return 0;
 }
