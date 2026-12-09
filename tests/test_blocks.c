@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "parser.h"
+#include "tokenizer.h"
 #include "eval.h"
 #include "environment.h"
 static EvalStatus run(Environment *env, const char *source, double *result){
@@ -228,6 +229,12 @@ static void test_arithmetic_precedence(void){
     check("{ 2 ^ 3 ^ 2 }", 512);
     check("{ -2 ^ 2 }", -4);
 }
+static void test_brace_tokens(void){
+    Lexer lexer;
+    lexer_init(&lexer, "{ }");
+    assert(lexer_next_token(&lexer).kind == TOKEN_LBRACE);
+    assert(lexer_next_token(&lexer).kind == TOKEN_RBRACE);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -250,6 +257,7 @@ int main(void){
     test_deep_nesting();
     test_many_statements();
     test_arithmetic_precedence();
+    test_brace_tokens();
     puts("block tests passed");
     return 0;
 }
