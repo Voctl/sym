@@ -12,6 +12,7 @@
 #include "linenoise.h"
 #include "simplify.h"
 #include "differentiate.h"
+#include "semantic.h"
 #include "ast_print.h"
 static int get_history_path(char *path, size_t size){
     const char *home = getenv("HOME");
@@ -135,6 +136,12 @@ int repl(void){
         }
         if (is_diff_call(stmt)){
             handle_diff(stmt);
+            stmt_free(stmt);
+            continue;
+        }
+        SemanticStatus semantic = semantic_analyze_in(stmt, &env);
+        if (semantic != SEMANTIC_OK){
+            printf("error: %s\n", semantic_status_string(semantic));
             stmt_free(stmt);
             continue;
         }
