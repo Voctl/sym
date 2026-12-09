@@ -510,6 +510,36 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         emit(ctx, instruction);
         return;
     }
+    case STMT_IF: {
+        if (!stmt->as.if_statement.then_branch){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        int condition = -1;
+        lower_expr(ctx, stmt->as.if_statement.condition, &condition);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        int label_then = new_label(ctx);
+        int label_else = new_label(ctx);
+        int label_end = new_label(ctx);
+        if (label_then < 0 || label_else < 0 || label_end < 0)
+            return;
+        emit_branch(ctx, condition, label_then);
+        emit_jump(ctx, stmt->as.if_statement.else_branch ? label_else : label_end);
+        emit_label(ctx, label_then);
+        lower_stmt(ctx, stmt->as.if_statement.then_branch);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        if (stmt->as.if_statement.else_branch){
+            emit_jump(ctx, label_end);
+            emit_label(ctx, label_else);
+            lower_stmt(ctx, stmt->as.if_statement.else_branch);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+        }
+        emit_label(ctx, label_end);
+        return;
+    }
     default:
         ctx->status = IR_LOWER_UNSUPPORTED;
         return;
