@@ -285,6 +285,14 @@ static void test_builtin_combinations(void){
     check_derivative("log(x) * x", "x", 1, 0, 1);
     check_derivative("sqrt(x) + x ^ 2", "x", 4, 0, 8.25);
 }
+static void test_failure_clears_result(void){
+    const char *sources[] = {"x ^ x", "unknown(x)", "x < 2"};
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++){
+        Expr *result = (Expr *)1;
+        assert(differentiate(sources[i], "x", &result) != DIFF_OK);
+        assert(result == NULL);
+    }
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -314,6 +322,7 @@ int main(void){
     test_diff_call_shape();
     test_power_edge_cases();
     test_builtin_combinations();
+    test_failure_clears_result();
     puts("differentiation passed");
     return 0;
 }
