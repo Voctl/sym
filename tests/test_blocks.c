@@ -105,6 +105,29 @@ static void test_evaluation_errors(void){
     assert(run(&env, "y", &result) == EVAL_UNDEFINED_SYMBOL);
     environment_free(&env);
 }
+static Stmt *parse_stmt(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    return stmt;
+}
+static void test_block_ast(void){
+    Stmt *stmt = parse_stmt("{ let x = 10; { x } }");
+    assert(stmt->kind == STMT_BLOCK);
+    assert(stmt->as.block.statement_count == 2);
+    assert(stmt->as.block.statements[0]->kind == STMT_LET);
+    assert(stmt->as.block.statements[1]->kind == STMT_BLOCK);
+    assert(stmt->as.block.statements[1]->as.block.statement_count == 1);
+    assert(stmt->as.block.statements[1]->as.block.statements[0]->kind == STMT_EXPRESSION);
+    stmt_free(stmt);
+    Stmt *empty = parse_stmt("{}");
+    assert(empty->kind == STMT_BLOCK && empty->as.block.statement_count == 0);
+    stmt_free(empty);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -116,6 +139,7 @@ int main(void){
     test_block_result_selection();
     test_syntax_errors();
     test_evaluation_errors();
+    test_block_ast();
     puts("block tests passed");
     return 0;
 }
