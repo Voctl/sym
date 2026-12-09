@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "parser.h"
+#include "tokenizer.h"
 #include "eval.h"
 #include "environment.h"
 #include "simplify.h"
@@ -242,6 +243,21 @@ static void test_differentiation_interaction(void){
         expr_free(expr);
     }
 }
+static void test_lexer_tokens(void){
+    Lexer lexer;
+    lexer_init(&lexer, "! && || != true false truex");
+    assert(lexer_next_token(&lexer).kind == TOKEN_NOT);
+    assert(lexer_next_token(&lexer).kind == TOKEN_AND);
+    assert(lexer_next_token(&lexer).kind == TOKEN_OR);
+    assert(lexer_next_token(&lexer).kind == TOKEN_NEQ);
+    assert(lexer_next_token(&lexer).kind == TOKEN_TRUE);
+    assert(lexer_next_token(&lexer).kind == TOKEN_FALSE);
+    assert(lexer_next_token(&lexer).kind == TOKEN_IDENT);
+    lexer_init(&lexer, "&");
+    assert(lexer_next_token(&lexer).kind == TOKEN_INVALID);
+    lexer_init(&lexer, "|");
+    assert(lexer_next_token(&lexer).kind == TOKEN_INVALID);
+}
 int main(void){
     test_literals();
     test_not();
@@ -260,6 +276,7 @@ int main(void){
     test_simplify_boolean();
     test_simplify_preserves_symbolic_logical();
     test_differentiation_interaction();
+    test_lexer_tokens();
     puts("boolean tests passed");
     return 0;
 }
