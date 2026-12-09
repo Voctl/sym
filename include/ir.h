@@ -41,6 +41,8 @@ typedef enum {
 } IrOp;
 typedef struct {
     IrOp op;
+    size_t line;
+    size_t column;
     int destination;
     int source1;
     int source2;

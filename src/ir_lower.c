@@ -53,6 +53,10 @@ typedef struct {
     Scope *scope;
     FScope *fscope;
     SharedState *shared;
+    const Stmt *cur_stmt;
+    const Expr *cur_expr;
+    size_t cur_line;
+    size_t cur_column;
     DeclEntry *predeclared;
     size_t predeclared_count;
     size_t predeclared_capacity;
@@ -316,6 +320,10 @@ static void emit(Lowerer *ctx, IrInstruction *instruction){
     if (ctx->status != IR_LOWER_OK){
         instruction_free(instruction);
         return;
+    }
+    if (!instruction->line){
+        instruction->line = ctx->cur_line;
+        instruction->column = ctx->cur_column;
     }
     IrFunction *function = current_function(ctx);
     if (function->instruction_count == SIZE_MAX){
@@ -600,6 +608,9 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
         ctx->status = IR_LOWER_INVALID_AST;
         return;
     }
+    ctx->cur_expr = expr;
+    ctx->cur_line = expr->line;
+    ctx->cur_column = expr->column;
     switch (expr->kind){
     case EXPR_NUMBER: {
         double value = 0.0;
@@ -719,6 +730,9 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         ctx->status = IR_LOWER_INVALID_AST;
         return;
     }
+    ctx->cur_stmt = stmt;
+    ctx->cur_line = stmt->line;
+    ctx->cur_column = stmt->column;
     switch (stmt->kind){
     case STMT_EXPRESSION: {
         int value = -1;
@@ -1037,14 +1051,22 @@ static void finish_function(Lowerer *ctx){
     instruction->source1 = returned;
     emit(ctx, instruction);
 }
-IrLowerStatus ir_lower_statement(const Stmt *statement, IrModule **result){
+IrLowerStatus ir_lower_statement_diag(const Stmt *statement, IrModule **result, IrLowerDiagnostic *diagnostic){
+    if (diagnostic)
+        memset(diagnostic, 0, sizeof(*diagnostic));
     if (result)
         *result = NULL;
-    if (!statement || !result)
+    if (!statement || !result){
+        if (diagnostic)
+            diagnostic->status = IR_LOWER_INVALID_AST;
         return IR_LOWER_INVALID_AST;
+    }
     IrModule *module = ir_module_new();
-    if (!module)
+    if (!module){
+        if (diagnostic)
+            diagnostic->status = IR_LOWER_OUT_OF_MEMORY;
         return IR_LOWER_OUT_OF_MEMORY;
+    }
     SharedState *shared = calloc(1, sizeof(*shared));
     if (!shared){
         ir_module_free(module);
@@ -1056,6 +1078,8 @@ IrLowerStatus ir_lower_statement(const Stmt *statement, IrModule **result){
     if (status != IR_LOWER_OK){
         free(shared);
         ir_module_free(module);
+        if (diagnostic)
+            diagnostic->status = status;
         return status;
     }
     Lowerer ctx;
@@ -1074,11 +1098,28 @@ IrLowerStatus ir_lower_statement(const Stmt *statement, IrModule **result){
     fscope_free_chain(ctx.fscope);
     free(shared);
     if (ctx.status != IR_LOWER_OK){
+        if (diagnostic){
+            diagnostic->status = ctx.status;
+            diagnostic->statement = ctx.cur_stmt;
+            diagnostic->expression = ctx.cur_expr;
+            if (ctx.cur_expr && ctx.cur_expr->line){
+                diagnostic->line = ctx.cur_expr->line;
+                diagnostic->column = ctx.cur_expr->column;
+            } else if (ctx.cur_stmt){
+                diagnostic->line = ctx.cur_stmt->line;
+                diagnostic->column = ctx.cur_stmt->column;
+            }
+        }
         ir_module_free(module);
         return ctx.status;
     }
+    if (diagnostic)
+        diagnostic->status = IR_LOWER_OK;
     *result = module;
     return IR_LOWER_OK;
+}
+IrLowerStatus ir_lower_statement(const Stmt *statement, IrModule **result){
+    return ir_lower_statement_diag(statement, result, NULL);
 }
 const char *ir_lower_status_string(IrLowerStatus status){
     switch (status){
