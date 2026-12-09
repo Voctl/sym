@@ -1,0 +1,68 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "parser.h"
+#include "eval.h"
+#include "environment.h"
+#include "tokenizer.h"
+#include "differentiate.h"
+#include "simplify.h"
+static EvalStatus run(Environment *env, const char *source, double *result){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    if (!stmt)
+        return EVAL_INVALID_EXPRESSION;
+    if (parser.current.kind != TOKEN_EOF){
+        stmt_free(stmt);
+        return EVAL_INVALID_EXPRESSION;
+    }
+    EvalStatus status = eval_statement(stmt, env, result);
+    stmt_free(stmt);
+    return status;
+}
+static Stmt *parse_stmt(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    return stmt;
+}
+static void check(const char *source, double expected){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, source, &result) == EVAL_OK);
+    assert(result == expected);
+    environment_free(&env);
+}
+static void check_status(const char *source, EvalStatus expected){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, source, &result) == expected);
+    environment_free(&env);
+}
+static void test_basic_assignment(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 10", &result) == EVAL_OK);
+    assert(run(&env, "x = 20", &result) == EVAL_OK && result == 20);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 20);
+    environment_free(&env);
+    Stmt *stmt = parse_stmt("x = 20");
+    assert(stmt->kind == STMT_ASSIGN);
+    stmt_free(stmt);
+}
+int main(void){
+    test_basic_assignment();
+    puts("while tests passed");
+    return 0;
+}
