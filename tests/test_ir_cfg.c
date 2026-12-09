@@ -129,6 +129,32 @@ static void test_malformed_cfg_rejected(void){
     assert(cfg == NULL);
     ir_module_free(module);
 }
+static void test_cfg_input_unchanged(void){
+    IrModule *module = lower_ok("{ let i = 0; while (i < 3) { i = i + 1 } i }");
+    char before[8192];
+    FILE *file = tmpfile();
+    assert(file != NULL);
+    ir_print(file, module);
+    rewind(file);
+    size_t length = fread(before, 1, sizeof(before) - 1, file);
+    before[length] = '\0';
+    fclose(file);
+    IrCfg *a = build_ok(module);
+    IrCfg *b = build_ok(module);
+    assert(a->functions[0].block_count == b->functions[0].block_count);
+    ir_cfg_free(a);
+    ir_cfg_free(b);
+    char after[8192];
+    file = tmpfile();
+    assert(file != NULL);
+    ir_print(file, module);
+    rewind(file);
+    length = fread(after, 1, sizeof(after) - 1, file);
+    after[length] = '\0';
+    fclose(file);
+    assert(strcmp(before, after) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_straight_line();
     test_if_else_cfg();
@@ -136,6 +162,7 @@ int main(void){
     test_nested_loops_and_dominators();
     test_unreachable_blocks();
     test_malformed_cfg_rejected();
+    test_cfg_input_unchanged();
     puts("ir cfg tests passed");
     return 0;
 }
