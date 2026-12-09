@@ -128,6 +128,29 @@ static void test_block_ast(void){
     assert(empty->kind == STMT_BLOCK && empty->as.block.statement_count == 0);
     stmt_free(empty);
 }
+static void test_manual_block_ownership(void){
+    Stmt **statements = calloc(2, sizeof(*statements));
+    assert(statements != NULL);
+    statements[0] = stmt_let("x", 1, expr_number("3", 1));
+    statements[1] = stmt_expression(expr_symbol("x", 1));
+    assert(statements[0] != NULL && statements[1] != NULL);
+    Stmt *block = stmt_block(statements, 2);
+    assert(block != NULL);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(eval_statement(block, &env, &result) == EVAL_OK && result == 3);
+    assert(run(&env, "x", &result) == EVAL_UNDEFINED_SYMBOL);
+    environment_free(&env);
+    stmt_free(block);
+    Stmt *empty = stmt_block(NULL, 0);
+    assert(empty != NULL);
+    environment_init(&env);
+    assert(eval_statement(empty, &env, &result) == EVAL_OK && result == 0);
+    environment_free(&env);
+    stmt_free(empty);
+    stmt_free(NULL);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -140,6 +163,7 @@ int main(void){
     test_syntax_errors();
     test_evaluation_errors();
     test_block_ast();
+    test_manual_block_ownership();
     puts("block tests passed");
     return 0;
 }
