@@ -95,11 +95,26 @@ static void test_nested_loops_and_dominators(void){
     ir_cfg_free(cfg);
     ir_module_free(module);
 }
+static void test_unreachable_blocks(void){
+    IrModule *module = lower_ok("fn f() { return 1; { 2 } }");
+    IrCfg *cfg = build_ok(module);
+    const IrCfgFunction *fn = cfg_fn(cfg, 1);
+    int has_unreachable = 0;
+    for (size_t i = 0; i < fn->block_count; i++){
+        if (!fn->blocks[i].reachable)
+            has_unreachable = 1;
+    }
+    assert(has_unreachable);
+    assert(ir_cfg_is_reachable(cfg, 1, 0) == 1);
+    ir_cfg_free(cfg);
+    ir_module_free(module);
+}
 int main(void){
     test_straight_line();
     test_if_else_cfg();
     test_while_cfg_and_loop();
     test_nested_loops_and_dominators();
+    test_unreachable_blocks();
     puts("ir cfg tests passed");
     return 0;
 }
