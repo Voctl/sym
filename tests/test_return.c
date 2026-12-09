@@ -129,6 +129,17 @@ static void test_no_explicit_return(void){
     assert(run(&env, "h()", &result) == EVAL_OK && result == 0);
     environment_free(&env);
 }
+static void test_bare_return(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn f() { return; 42 }", &result) == EVAL_OK);
+    assert(run(&env, "f()", &result) == EVAL_OK && result == 0);
+    assert(run(&env, "fn g(cond) { if (cond) { return } return 7 }", &result) == EVAL_OK);
+    assert(run(&env, "g(true)", &result) == EVAL_OK && result == 0);
+    assert(run(&env, "g(false)", &result) == EVAL_OK && result == 7);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -139,6 +150,7 @@ int main(void){
     test_return_in_if();
     test_return_in_while();
     test_no_explicit_return();
+    test_bare_return();
     puts("return tests passed");
     return 0;
 }
