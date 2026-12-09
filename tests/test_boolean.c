@@ -372,6 +372,13 @@ static void test_not_precedence_over_and(void){
     check("!true || true", 1);
     check("!(false && false)", 1);
 }
+static void test_comparison_with_boolean_results(void){
+    check("1 < 2 == true", 1);
+    check("1 == 1 == true", 1);
+    check("(1 < 2) == true", 1);
+    check("(true && true) == true", 1);
+    check("(true && false) == false", 1);
+}
 int main(void){
     test_literals();
     test_not();
@@ -403,6 +410,7 @@ int main(void){
     test_short_circuit_function_calls();
     test_de_morgan();
     test_not_precedence_over_and();
+    test_comparison_with_boolean_results();
     puts("boolean tests passed");
     return 0;
 }
