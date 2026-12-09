@@ -408,6 +408,15 @@ static void test_top_level_return_in_loop(void){
 static void test_return_not_in_expression_body(void){
     check_status("fn f() = return 1", EVAL_INVALID_EXPRESSION);
 }
+static void test_cloned_body_outlives_definition_stmt(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn f(x) { let y = x + 1; if (y > 5) { return y } return 0 }", &result) == EVAL_OK);
+    assert(run(&env, "f(10)", &result) == EVAL_OK && result == 11);
+    assert(run(&env, "f(1)", &result) == EVAL_OK && result == 0);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -448,6 +457,7 @@ int main(void){
     test_function_without_return_uses_last_value();
     test_top_level_return_in_loop();
     test_return_not_in_expression_body();
+    test_cloned_body_outlives_definition_stmt();
     puts("return tests passed");
     return 0;
 }
