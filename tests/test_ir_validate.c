@@ -457,6 +457,13 @@ static void test_invalid_parameter_metadata(void){
     assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
     ir_module_free(module);
 }
+static void test_result_slot_wrong_first_op(void){
+    IrModule *module = manual_module(2);
+    at(module, 0)->op = IR_LOAD; at(module, 0)->destination = 0; at(module, 0)->name = dup_text("x");
+    at(module, 1)->op = IR_RETURN; at(module, 1)->source1 = 0;
+    assert(ir_validate(module) == IR_VALID_INVALID_RESULT_SLOT);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -488,6 +495,7 @@ int main(void){
     test_empty_module();
     test_null_functions_array();
     test_invalid_parameter_metadata();
+    test_result_slot_wrong_first_op();
     puts("ir validation tests passed");
     return 0;
 }
