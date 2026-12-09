@@ -287,6 +287,16 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         *result = 0.0;
         return EVAL_OK;
     }
+    case STMT_RETURN: {
+        if (!stmt->as.return_statement.value){
+            *result = 0.0;
+            return EVAL_RETURN;
+        }
+        EvalStatus status = eval_node(stmt->as.return_statement.value, env, result, 0);
+        if (status != EVAL_OK)
+            return status;
+        return EVAL_RETURN;
+    }
     case STMT_WHILE: {
         double last = 0.0;
         for (;;){
