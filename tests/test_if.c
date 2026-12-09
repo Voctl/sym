@@ -182,6 +182,29 @@ static void test_empty_branches(void){
     check("if (false) { 1 } else {}", 0);
     check("if (true) {}", 0);
 }
+static void test_manual_if_ownership(void){
+    Stmt **then_stmts = calloc(1, sizeof(*then_stmts));
+    assert(then_stmts != NULL);
+    then_stmts[0] = stmt_expression(expr_number("5", 1));
+    assert(then_stmts[0] != NULL);
+    Stmt *then_block = stmt_block(then_stmts, 1);
+    Stmt *else_block = stmt_block(NULL, 0);
+    assert(then_block != NULL && else_block != NULL);
+    Stmt *stmt = stmt_if(expr_number("1", 1), then_block, else_block);
+    assert(stmt != NULL);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(eval_statement(stmt, &env, &result) == EVAL_OK && result == 5);
+    environment_free(&env);
+    stmt_free(stmt);
+    Stmt *no_else = stmt_if(expr_number("0", 1), stmt_block(NULL, 0), NULL);
+    assert(no_else != NULL);
+    environment_init(&env);
+    assert(eval_statement(no_else, &env, &result) == EVAL_OK && result == 0);
+    environment_free(&env);
+    stmt_free(no_else);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -200,6 +223,7 @@ int main(void){
     test_if_inside_block();
     test_syntax_errors();
     test_empty_branches();
+    test_manual_if_ownership();
     puts("if tests passed");
     return 0;
 }
