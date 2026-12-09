@@ -294,6 +294,13 @@ static void test_not_with_other_unary(void){
     check("!2 ^ 2", 0);
     check("!true == false", 1);
 }
+static void test_arithmetic_operands(void){
+    check("1 + 2 - 3 && true", 0);
+    check("(1 + 2 - 3) || true", 1);
+    check("2 * 0 || 3 + 4 == 7", 1);
+    check("10 / 2 == 5 && !(10 / 2 == 6)", 1);
+    check("2 ^ 3 == 8 && true", 1);
+}
 int main(void){
     test_literals();
     test_not();
@@ -316,6 +323,7 @@ int main(void){
     test_printing();
     test_short_circuit_nested();
     test_not_with_other_unary();
+    test_arithmetic_operands();
     puts("boolean tests passed");
     return 0;
 }
