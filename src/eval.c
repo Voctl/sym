@@ -10,6 +10,8 @@
 
 #define MAX_EVAL_DEPTH 256
 #define MAX_STMT_DEPTH 256
+#define MAX_LOOP_ITERATIONS 100000ul
+static unsigned long loop_iterations;
 
 typedef double (*MathFunction)(double);
 
@@ -215,6 +217,7 @@ EvalStatus eval_expression(const Expr *expr, const Environment *env, double *res
 
 static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double *result, unsigned depth);
 EvalStatus eval_statement(const Stmt *stmt, Environment *env, double *result){
+    loop_iterations = 0;
     return eval_statement_node(stmt, env, result, 0);
 }
 static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double *result, unsigned depth){
@@ -281,6 +284,24 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         if (stmt->as.if_statement.else_branch)
             return eval_statement_node(stmt->as.if_statement.else_branch, env, result, depth + 1);
         *result = 0.0;
+        return EVAL_OK;
+    }
+    case STMT_WHILE: {
+        double last = 0.0;
+        for (;;){
+            double condition = 0.0;
+            EvalStatus status = eval_node(stmt->as.while_statement.condition, env, &condition, 0);
+            if (status != EVAL_OK)
+                return status;
+            if (condition == 0.0)
+                break;
+            if (++loop_iterations > MAX_LOOP_ITERATIONS)
+                return EVAL_LOOP_LIMIT;
+            status = eval_statement_node(stmt->as.while_statement.body, env, &last, depth + 1);
+            if (status != EVAL_OK)
+                return status;
+        }
+        *result = last;
         return EVAL_OK;
     }
     }
