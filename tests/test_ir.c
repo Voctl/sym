@@ -336,6 +336,33 @@ static void test_status_strings(void){
     assert(strcmp(ir_lower_status_string(IR_LOWER_UNSUPPORTED), "unsupported construct") == 0);
     assert(strcmp(ir_lower_status_string(IR_LOWER_OUT_OF_MEMORY), "out of memory") == 0);
 }
+static void test_manual_ir_construction(void){
+    IrModule *module = ir_module_new();
+    assert(module != NULL);
+    IrFunction *fn = calloc(1, sizeof(*fn));
+    IrInstruction *instructions = calloc(2, sizeof(*instructions));
+    assert(fn != NULL && instructions != NULL);
+    fn->name = malloc(5);
+    assert(fn->name != NULL);
+    memcpy(fn->name, "main", 5);
+    fn->instructions = instructions;
+    fn->instruction_count = 2;
+    instructions[0].op = IR_CONST;
+    instructions[0].destination = 0;
+    instructions[0].constant_value = 7.0;
+    instructions[1].op = IR_RETURN;
+    instructions[1].source1 = 0;
+    IrFunction *functions = calloc(1, sizeof(*functions));
+    assert(functions != NULL);
+    functions[0] = *fn;
+    free(fn);
+    module->functions = functions;
+    module->function_count = 1;
+    char *text = printed(module);
+    assert(strstr(text, "%0 = const 7") != NULL);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -360,6 +387,7 @@ int main(void){
     test_expression_bodied_function();
     test_printer_format();
     test_status_strings();
+    test_manual_ir_construction();
     puts("ir tests passed");
     return 0;
 }
