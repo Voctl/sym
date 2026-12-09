@@ -161,6 +161,17 @@ static void test_null_and_invalid_nodes(void){
     assert(semantic_analyze(ret) == SEMANTIC_INVALID_RETURN);
     stmt_free(ret);
 }
+static void test_status_strings(void){
+    assert(strcmp(semantic_status_string(SEMANTIC_OK), "ok") == 0);
+    assert(strcmp(semantic_status_string(SEMANTIC_UNDEFINED_VARIABLE), "undefined variable") == 0);
+    assert(strcmp(semantic_status_string(SEMANTIC_UNDEFINED_FUNCTION), "undefined function") == 0);
+    assert(strcmp(semantic_status_string(SEMANTIC_DUPLICATE_PARAMETER), "duplicate parameter") == 0);
+    assert(strcmp(semantic_status_string(SEMANTIC_INVALID_RETURN), "return outside function") == 0);
+    assert(strcmp(semantic_status_string(SEMANTIC_INVALID_ASSIGNMENT), "invalid assignment") == 0);
+    assert(strcmp(semantic_status_string(SEMANTIC_INVALID_EXPRESSION), "invalid expression") == 0);
+    assert(strcmp(semantic_status_string(SEMANTIC_OUT_OF_MEMORY), "out of memory") == 0);
+    assert(semantic_status_string((SemanticStatus)999) != NULL);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -176,6 +187,7 @@ int main(void){
     test_if_and_while_analysis();
     test_incremental_environment();
     test_null_and_invalid_nodes();
+    test_status_strings();
     puts("semantic tests passed");
     return 0;
 }
