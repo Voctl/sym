@@ -233,6 +233,27 @@ EvalStatus eval_statement(const Stmt *stmt, Environment *env, double *result){
             return EVAL_OUT_OF_MEMORY;
         *result = 0.0;
         return EVAL_OK;
+    case STMT_BLOCK: {
+        /* Child scope: let bindings stay in this scope and shadow outer names. */
+        Environment local;
+        environment_init_scope(&local, env);
+        double block_result = 0.0;
+        EvalStatus status = EVAL_OK;
+        for (size_t i = 0; i < stmt->as.block.statement_count; i++){
+            const Stmt *child = stmt->as.block.statements[i];
+            double child_result = 0.0;
+            status = eval_statement(child, &local, &child_result);
+            if (status != EVAL_OK)
+                break;
+            if (child->kind == STMT_EXPRESSION || child->kind == STMT_BLOCK)
+                block_result = child_result;
+        }
+        environment_free(&local);
+        if (status != EVAL_OK)
+            return status;
+        *result = block_result;
+        return EVAL_OK;
+    }
     }
     return EVAL_INVALID_EXPRESSION;
 }
