@@ -255,6 +255,9 @@ static void test_nested_call_arguments(void){
 static void test_deep_recursion_below_limit(void){
     check_ir("{ fn down(n) { if (n == 0) { return 0 } return down(n - 1) } down(100) }", 0);
 }
+static void test_large_loop_below_step_limit(void){
+    check_both("{ let i = 0; while (i < 10000) { i = i + 1 } i }", 10000);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -284,6 +287,7 @@ int main(void){
     test_math_overflow_errors();
     test_nested_call_arguments();
     test_deep_recursion_below_limit();
+    test_large_loop_below_step_limit();
     puts("ir interpreter tests passed");
     return 0;
 }
