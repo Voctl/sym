@@ -1186,6 +1186,13 @@ static void test_redefinition_predeclared_ids(void){
     assert(ids[0] == 2 && ids[1] == 2);
     ir_module_free(module);
 }
+static void test_function_in_loop_id(void){
+    IrModule *module = lower_ok("{ let i = 0; while (i < 1) { fn pick() { return 5 } i = pick() } }");
+    assert(module->function_count == 2);
+    assert(strcmp(module->functions[1].name, "pick") == 0);
+    assert(module->functions[1].id == 1);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1287,6 +1294,7 @@ int main(void){
     test_builtin_call_id_minus_one();
     test_function_id_allocation_order();
     test_redefinition_predeclared_ids();
+    test_function_in_loop_id();
     puts("ir tests passed");
     return 0;
 }
