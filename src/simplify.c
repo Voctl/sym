@@ -104,6 +104,21 @@ static Expr *simplify_binary(const Expr *expr){
         expr_free(right);
         return make_number(0.0);
     }
+    if (op == BINARY_ADD && expr_equal(left, right)){
+        Expr *two = make_number(2.0);
+        if (!two){
+            expr_free(left);
+            expr_free(right);
+            return NULL;
+        }
+        expr_free(right);
+        Expr *result = expr_binary(BINARY_MUL, two, left);
+        if (!result){
+            expr_free(two);
+            expr_free(left);
+        }
+        return result;
+    }
     if (op == BINARY_ADD){
         if (right_is_number && b == 0.0){
             expr_free(right);
