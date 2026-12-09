@@ -632,6 +632,14 @@ static void test_empty_blocks_result(void){
     assert(count_op(fn, IR_MOV) == 0);
     ir_module_free(module);
 }
+static void test_function_final_while(void){
+    IrModule *module = lower_ok("fn f() { let i = 0; while (i < 2) { i = i + 1 } }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_LABEL) == 3);
+    assert(last_return_source(fn) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -680,6 +688,7 @@ int main(void){
     test_while_zero_result();
     test_while_multiple_result();
     test_empty_blocks_result();
+    test_function_final_while();
     puts("ir tests passed");
     return 0;
 }
