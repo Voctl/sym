@@ -198,6 +198,14 @@ static void test_short_circuit_still_checked_statically(void){
     check_semantic("true || missing_function(1)", SEMANTIC_UNDEFINED_FUNCTION);
     check_semantic("{ let x = 1; x > 0 || missing }", SEMANTIC_UNDEFINED_VARIABLE);
 }
+static void test_builtin_arity_left_to_evaluator(void){
+    check_semantic("sin()", SEMANTIC_OK);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "sin()", &result) == EVAL_ARGUMENT_COUNT);
+    environment_free(&env);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -217,6 +225,7 @@ int main(void){
     test_valid_program_analyzes_and_evaluates();
     test_repeated_analysis();
     test_short_circuit_still_checked_statically();
+    test_builtin_arity_left_to_evaluator();
     puts("semantic tests passed");
     return 0;
 }
