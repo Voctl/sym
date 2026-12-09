@@ -353,6 +353,18 @@ static void test_unreachable_return_only(void){
     assert(ir_validate(module) == IR_VALID_INVALID_RETURN);
     ir_module_free(module);
 }
+static void test_valid_lowered_programs(void){
+    const char *sources[] = {
+        "fn fact(n) { let r = 1; let i = 1; while (i <= n) { r = r * i; i = i + 1 } return r }",
+        "{ let x = 1; if (x > 0 && x < 10 || false) { x } else { 0 } }",
+        "{ let i = 0; while (i < 3) { if (i == 1) { i = 9 } i = i + 1 } i }"
+    };
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++){
+        IrModule *module = lower_ok(sources[i]);
+        assert(ir_validate(module) == IR_VALID_OK);
+        ir_module_free(module);
+    }
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -377,6 +389,7 @@ int main(void){
     test_jump_to_self_without_return();
     test_branch_as_last_instruction();
     test_unreachable_return_only();
+    test_valid_lowered_programs();
     puts("ir validation tests passed");
     return 0;
 }
