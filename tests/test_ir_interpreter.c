@@ -198,6 +198,11 @@ static void test_result_slot_while_regressions(void){
     check_both("{ fn f() { 7; while (false) { 9 } } f() }", 0);
     check_both("{ fn f() { let i = 0; while (i < 3) { i = i + 1; i * 10 } } f() }", 30);
 }
+static void test_empty_and_explicit_control_returns(void){
+    check_both("{ fn f() { {} } f() }", 0);
+    check_both("{ fn f() { 5; {} } }", 0);
+    check_both("{ fn f(n) { while (true) { if (n > 0) { return 9 } } return 0 } f(1) }", 9);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -217,6 +222,7 @@ int main(void){
     test_independent_call_frames();
     test_result_slot_if_regressions();
     test_result_slot_while_regressions();
+    test_empty_and_explicit_control_returns();
     puts("ir interpreter tests passed");
     return 0;
 }
