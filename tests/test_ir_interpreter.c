@@ -383,6 +383,9 @@ static void test_null_result_pointer(void){
     assert(ir_interpret(module, NULL) == IR_INTERPRETER_INVALID_MODULE);
     ir_module_free(module);
 }
+static void test_undefined_variable_in_function(void){
+    check_status("{ fn f() { return missing } f() }", IR_INTERPRETER_UNDEFINED_VARIABLE);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -428,6 +431,7 @@ int main(void){
     test_else_if_execution();
     test_while_if_execution();
     test_null_result_pointer();
+    test_undefined_variable_in_function();
     puts("ir interpreter tests passed");
     return 0;
 }
