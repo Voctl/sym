@@ -160,6 +160,16 @@ static void test_function_inside_block(void){
     check("{ fn f(x) = x + 1; fn g(x) = f(x) * 10; g(4) }", 50);
     environment_free(&env);
 }
+static void test_outer_function_called_in_block(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 10", &result) == EVAL_OK);
+    assert(run(&env, "fn getx() = x", &result) == EVAL_OK);
+    assert(run(&env, "{ let y = 5; getx() + y }", &result) == EVAL_OK && result == 15);
+    assert(run(&env, "{ let x = 20; getx() }", &result) == EVAL_OK && result == 10);
+    environment_free(&env);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -174,6 +184,7 @@ int main(void){
     test_block_ast();
     test_manual_block_ownership();
     test_function_inside_block();
+    test_outer_function_called_in_block();
     puts("block tests passed");
     return 0;
 }
