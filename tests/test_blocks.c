@@ -191,6 +191,11 @@ static void test_shadow_chains(void){
     check("{ let x = 1; { let x = 2; { x } } }", 2);
     check("{ let x = 1; { let y = 2; { let z = 3; x + y + z } } }", 6);
 }
+static void test_let_initializers(void){
+    check("{ let x = 5; let y = x + 1; y }", 6);
+    check("{ let x = 10; { let x = x + 1; x } }", 11);
+    check_status("{ let x = x }", EVAL_UNDEFINED_SYMBOL);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -209,6 +214,7 @@ int main(void){
     test_sibling_blocks();
     test_boolean_inside_blocks();
     test_shadow_chains();
+    test_let_initializers();
     puts("block tests passed");
     return 0;
 }
