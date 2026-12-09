@@ -95,6 +95,18 @@ static void test_return_nested_blocks(void){
     assert(run(&env, "f(41)", &result) == EVAL_OK && result == 42);
     environment_free(&env);
 }
+static void test_return_in_if(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn classify(x) { if (x > 0) { return 1 } else { return 2 } return 3 }", &result) == EVAL_OK);
+    assert(run(&env, "classify(5)", &result) == EVAL_OK && result == 1);
+    assert(run(&env, "classify(-5)", &result) == EVAL_OK && result == 2);
+    assert(run(&env, "fn sign(x) { if (x > 0) { return 1 } else if (x < 0) { return -1 } return 0 }", &result) == EVAL_OK);
+    assert(run(&env, "sign(0)", &result) == EVAL_OK && result == 0);
+    assert(run(&env, "sign(-3)", &result) == EVAL_OK && result == -1);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -102,6 +114,7 @@ int main(void){
     test_factorial_example();
     test_after_return_not_executed();
     test_return_nested_blocks();
+    test_return_in_if();
     puts("return tests passed");
     return 0;
 }
