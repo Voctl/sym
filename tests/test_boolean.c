@@ -69,10 +69,20 @@ static void test_and_or(void){
     check("false || true", 1);
     check("false || false", 0);
 }
+static void test_truthiness(void){
+    check("2 && 3", 1);
+    check("2 && 0", 0);
+    check("0 || -5", 1);
+    check("-1 || 0", 1);
+    check("0.5 && true", 1);
+    check("!0.5", 0);
+    check("!(-2)", 0);
+}
 int main(void){
     test_literals();
     test_not();
     test_and_or();
+    test_truthiness();
     puts("boolean tests passed");
     return 0;
 }
