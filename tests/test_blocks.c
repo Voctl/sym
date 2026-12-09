@@ -46,11 +46,22 @@ static void test_nested_blocks(void){
     check("{ let x = 1; { let y = 2; { x + y } } }", 3);
     check("{ { { 9 } } }", 9);
 }
+static void test_parent_scope_and_no_leak(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 10", &result) == EVAL_OK);
+    assert(run(&env, "{ let y = 20; x + y }", &result) == EVAL_OK && result == 30);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 10);
+    assert(run(&env, "y", &result) == EVAL_UNDEFINED_SYMBOL);
+    environment_free(&env);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
     test_multiple_statements();
     test_nested_blocks();
+    test_parent_scope_and_no_leak();
     puts("block tests passed");
     return 0;
 }
