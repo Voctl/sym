@@ -239,6 +239,12 @@ static void test_error_cleanup_and_reuse(void){
     stmt_free(stmt);
     check_both("40 + 2", 42);
 }
+static void test_status_strings(void){
+    assert(strcmp(ir_interpreter_status_string(IR_INTERPRETER_OK), "ok") == 0);
+    assert(strcmp(ir_interpreter_status_string(IR_INTERPRETER_LOOP_LIMIT), "loop limit exceeded") == 0);
+    assert(strcmp(ir_interpreter_status_string(IR_INTERPRETER_RECURSION_LIMIT), "recursion limit exceeded") == 0);
+    assert(ir_interpreter_status_string((IrInterpreterStatus)999) != NULL);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -264,6 +270,7 @@ int main(void){
     test_store_creates_variable();
     test_repeated_interpretation_deterministic();
     test_error_cleanup_and_reuse();
+    test_status_strings();
     puts("ir interpreter tests passed");
     return 0;
 }
