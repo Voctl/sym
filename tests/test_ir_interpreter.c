@@ -517,6 +517,9 @@ static void test_function_shadowing_execution(void){
 static void test_inner_calls_outer_function(void){
     check_both("{ fn helper(x) { return x + 1 } fn outer() { fn inner() { return helper(41) } return inner() } outer() }", 42);
 }
+static void test_sibling_same_name_functions(void){
+    check_both("{ let total = 0; { fn value() = 10; total = total + value() } { fn value() = 20; total = total + value() } total }", 30);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -565,6 +568,7 @@ int main(void){
     test_undefined_variable_in_function();
     test_function_shadowing_execution();
     test_inner_calls_outer_function();
+    test_sibling_same_name_functions();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
