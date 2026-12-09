@@ -79,9 +79,17 @@ static void test_valid_manual_ir(void){
     assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_null_module_and_status_strings(void){
+    assert(ir_validate(NULL) == IR_VALID_INVALID_MODULE);
+    assert(strcmp(ir_validate_status_string(IR_VALID_OK), "ok") == 0);
+    assert(strcmp(ir_validate_status_string(IR_VALID_UNDEFINED_TEMPORARY), "undefined temporary") == 0);
+    assert(strcmp(ir_validate_status_string(IR_VALID_DUPLICATE_LABEL), "duplicate label") == 0);
+    assert(ir_validate_status_string((IrValidateStatus)999) != NULL);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
+    test_null_module_and_status_strings();
     puts("ir validation tests passed");
     return 0;
 }
