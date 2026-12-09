@@ -245,6 +245,13 @@ static void test_multiple_variables(void){
     check_derivative("x ^ 2 * y ^ 2", "x", 3, 2, 24);
     check_derivative("x ^ 2 * y ^ 2", "y", 3, 2, 36);
 }
+static void test_combined_rules(void){
+    check_derivative("x * x * x", "x", 2, 0, 12);
+    check_derivative("(x ^ 2 + 1) ^ 3", "x", 1, 0, 24);
+    check_derivative("(x + 1) / (x - 1)", "x", 2, 0, -2);
+    check_derivative("x ^ 2 - 3 * x + 7", "x", 4, 0, 5);
+    check_derivative("-(x ^ 2)", "x", 3, 0, -6);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -270,6 +277,7 @@ int main(void){
     test_depth_limit();
     test_status_strings();
     test_multiple_variables();
+    test_combined_rules();
     puts("differentiation passed");
     return 0;
 }
