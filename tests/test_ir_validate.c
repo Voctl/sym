@@ -541,6 +541,13 @@ static void test_repeated_validation(void){
         assert(ir_validate(module) == IR_VALID_OK);
     ir_module_free(module);
 }
+static void test_null_instructions_array(void){
+    IrModule *module = manual_module(0);
+    module->functions[0].instruction_count = 2;
+    assert(ir_validate(module) == IR_VALID_INVALID_FUNCTION);
+    module->functions[0].instruction_count = 0;
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -581,6 +588,7 @@ int main(void){
     test_lowered_short_circuit_validates();
     test_loop_carried_temporary_valid();
     test_repeated_validation();
+    test_null_instructions_array();
     puts("ir validation tests passed");
     return 0;
 }
