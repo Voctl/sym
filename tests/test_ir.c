@@ -657,6 +657,14 @@ static void test_nested_block_result_propagation(void){
     assert(last_return_source(fn) == 0);
     ir_module_free(module);
 }
+static void test_main_final_if_without_else(void){
+    IrModule *module = lower_ok("if (false) { 42 }");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(main_fn != NULL);
+    assert(last_return_source(main_fn) == 0);
+    assert(count_result_writes(main_fn) >= 2);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -708,6 +716,7 @@ int main(void){
     test_function_final_while();
     test_explicit_return_source();
     test_nested_block_result_propagation();
+    test_main_final_if_without_else();
     puts("ir tests passed");
     return 0;
 }
