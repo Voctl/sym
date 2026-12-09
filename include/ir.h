@@ -1,0 +1,61 @@
+/*
+ * Copyright (c) 2026, Voctl
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#ifndef IR_H
+#define IR_H
+#include <stddef.h>
+#include <stdio.h>
+#include "ast.h"
+/*
+ * Operand fields by opcode:
+ *  CONST: destination, constant_value
+ *  LOAD: destination, name        STORE: name, source1
+ *  UNARY: destination, source1, unary_op
+ *  BINARY: destination, source1, source2, binary_op
+ *  CALL: destination, name, arguments[]
+ *  LABEL: label                   JUMP: label
+ *  BRANCH: source1, label (jump when source1 != 0)
+ *  RETURN: source1
+ * Temporary and label ids are unique within one function.
+ */
+typedef enum {
+    IR_CONST,
+    IR_LOAD,
+    IR_STORE,
+    IR_UNARY,
+    IR_BINARY,
+    IR_CALL,
+    IR_LABEL,
+    IR_JUMP,
+    IR_BRANCH,
+    IR_RETURN
+} IrOp;
+typedef struct {
+    IrOp op;
+    int destination;
+    int source1;
+    int source2;
+    int label;
+    double constant_value;
+    char *name;
+    UnaryOp unary_op;
+    BinaryOp binary_op;
+    int *arguments;
+    size_t argument_count;
+} IrInstruction;
+typedef struct {
+    char *name;
+    char **parameters;
+    size_t parameter_count;
+    IrInstruction *instructions;
+    size_t instruction_count;
+} IrFunction;
+typedef struct {
+    IrFunction *functions;
+    size_t function_count;
+} IrModule;
+IrModule *ir_module_new(void);
+void ir_module_free(IrModule *module);
+void ir_print(FILE *stream, const IrModule *module);
+#endif
