@@ -544,6 +544,20 @@ static void test_debug_names_do_not_affect_calls(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 21.0);
     ir_module_free(module);
 }
+static void test_manual_builtin_execution(void){
+    IrModule *module = manual_module(4);
+    IrInstruction *ins = module->functions[0].instructions;
+    ins[1].op = IR_CONST; ins[1].destination = 1; ins[1].constant_value = 0.0;
+    ins[2].op = IR_CALL; ins[2].destination = 2; ins[2].function_id = -1;
+    ins[2].name = malloc(4); assert(ins[2].name != NULL); memcpy(ins[2].name, "sin", 4);
+    ins[2].arguments = calloc(1, sizeof(int)); assert(ins[2].arguments != NULL);
+    ins[2].arguments[0] = 1;
+    ins[2].argument_count = 1;
+    ins[3].op = IR_RETURN; ins[3].source1 = 2;
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 0.0);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -596,6 +610,7 @@ int main(void){
     test_nested_recursion_shadowing();
     test_mutual_recursion_execution();
     test_debug_names_do_not_affect_calls();
+    test_manual_builtin_execution();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
