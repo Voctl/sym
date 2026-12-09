@@ -1,4 +1,5 @@
 # Build artifacts
 /sym
-/tests/.build/
 /nob
+/build/
+/tests/.build/

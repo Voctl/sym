@@ -14,7 +14,8 @@
 #define MAX_INPUT 1024
 
 void takeInput(char *input) {
-    printf("\nλ> ");
+    printf("λ> ");
+    fflush(stdout);
     if (fgets(input, MAX_INPUT, stdin) == NULL) {
         printf("\nexiting :3\n");
         exit(0);
@@ -28,7 +29,7 @@ int repl(void) {
   printf("\n\n\n");
   printf("Welcome to sym programming language REPL\nA lightweight language for symbolic and numerical mathematics\n");
   printf("Copyright (c) 2026, Voctl\n");
-  printf("SPDX-License-Identifier: BSD-2-Clause");
+  printf("SPDX-License-Identifier: BSD-2-Clause\n");
   while (1){
     takeInput(input);
     if (strlen(input) == 0) continue;
