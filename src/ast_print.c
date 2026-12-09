@@ -4,6 +4,7 @@
  */
 #include <stdio.h>
 #include "ast_print.h"
+
 static int precedence(const Expr *expr){
     if (!expr) return 0;
     switch (expr->kind){
@@ -15,6 +16,13 @@ static int precedence(const Expr *expr){
         return 3;
     case EXPR_BINARY:
         switch (expr->as.binary.op){
+        case BINARY_EQ:
+        case BINARY_NE:
+        case BINARY_LT:
+        case BINARY_LE:
+        case BINARY_GT:
+        case BINARY_GE:
+            return 0;
         case BINARY_ADD:
         case BINARY_SUB:
             return 1;
@@ -27,6 +35,7 @@ static int precedence(const Expr *expr){
     }
     return 0;
 }
+
 static const char *binary_operator(BinaryOp op){
     switch (op){
     case BINARY_ADD: return "+";
@@ -34,9 +43,16 @@ static const char *binary_operator(BinaryOp op){
     case BINARY_MUL: return "*";
     case BINARY_DIV: return "/";
     case BINARY_POW: return "^";
+    case BINARY_EQ: return "==";
+    case BINARY_NE: return "!=";
+    case BINARY_LT: return "<";
+    case BINARY_LE: return "<=";
+    case BINARY_GT: return ">";
+    case BINARY_GE: return ">=";
     }
     return "?";
 }
+
 static void print_node(FILE *stream, const Expr *expr, int parent_precedence, int right_child, BinaryOp parent_op){
     if (!expr) return;
     int current_precedence = precedence(expr);
@@ -76,6 +92,7 @@ static void print_node(FILE *stream, const Expr *expr, int parent_precedence, in
     }
     if (parentheses) fputc(')', stream);
 }
+
 void expr_print(FILE *stream, const Expr *expr){
     if (!stream || !expr) return;
     print_node(stream, expr, 0, 0, BINARY_ADD);
