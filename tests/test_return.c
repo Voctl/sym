@@ -6,6 +6,8 @@
 #include "eval.h"
 #include "environment.h"
 #include "tokenizer.h"
+#include "differentiate.h"
+#include "simplify.h"
 static EvalStatus run(Environment *env, const char *source, double *result){
     Lexer lexer;
     Parser parser;
@@ -343,6 +345,27 @@ static void test_parameter_assignment_and_shadowing(void){
 static void test_return_through_loop_and_if(void){
     check("{ fn f(n) { let i = 0; while (i < 100) { if (i == n) { return i } i = i + 1 } return -1 } f(7) }", 7);
 }
+static void test_symbolic_features_unaffected(void){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, "sin(x)");
+    parser_init(&parser, &lexer);
+    Expr *expr = parser_parse_expression(&parser);
+    assert(expr != NULL);
+    Expr *derivative = NULL;
+    assert(expr_differentiate(expr, "x", &derivative) == DIFF_OK);
+    Expr *simplified = expr_simplify(expr);
+    assert(simplified != NULL);
+    Environment env;
+    environment_init(&env);
+    assert(environment_set(&env, "x", 0));
+    double value = 0;
+    assert(eval_expression(derivative, &env, &value) == EVAL_OK && value == 1);
+    environment_free(&env);
+    expr_free(expr);
+    expr_free(derivative);
+    expr_free(simplified);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -376,6 +399,7 @@ int main(void){
     test_function_inside_function_body();
     test_parameter_assignment_and_shadowing();
     test_return_through_loop_and_if();
+    test_symbolic_features_unaffected();
     puts("return tests passed");
     return 0;
 }
