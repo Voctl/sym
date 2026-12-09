@@ -314,6 +314,10 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
             if (++loop_iterations > MAX_LOOP_ITERATIONS)
                 return EVAL_LOOP_LIMIT;
             status = eval_statement_node(stmt->as.while_statement.body, env, &last, depth + 1);
+            if (status == EVAL_RETURN){
+                *result = last;
+                return status;
+            }
             if (status != EVAL_OK)
                 return status;
         }
