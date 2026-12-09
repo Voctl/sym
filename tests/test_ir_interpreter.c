@@ -305,6 +305,18 @@ static void test_duplicate_functions_invalid_ir(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_INVALID_IR);
     ir_module_free(module);
 }
+static void test_missing_main_function(void){
+    IrModule *module = manual_module(2);
+    module->functions[0].instructions[1].op = IR_RETURN;
+    module->functions[0].instructions[1].source1 = 0;
+    free(module->functions[0].name);
+    module->functions[0].name = malloc(6);
+    assert(module->functions[0].name != NULL);
+    memcpy(module->functions[0].name, "other", 6);
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_UNDEFINED_FUNCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -337,6 +349,7 @@ int main(void){
     test_large_loop_below_step_limit();
     test_manual_loop_execution();
     test_duplicate_functions_invalid_ir();
+    test_missing_main_function();
     puts("ir interpreter tests passed");
     return 0;
 }
