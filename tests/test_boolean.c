@@ -340,6 +340,17 @@ static void test_without_spaces(void){
     check("1<2&&2<3", 1);
     check("!(1==2)", 1);
 }
+static void test_short_circuit_function_calls(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "fn explode() = undefined_symbol", &result) == EVAL_OK);
+    assert(run(&env, "false && explode()", &result) == EVAL_OK && result == 0);
+    assert(run(&env, "true || explode()", &result) == EVAL_OK && result == 1);
+    assert(run(&env, "true && explode()", &result) == EVAL_UNDEFINED_SYMBOL);
+    assert(run(&env, "let skipped = false && explode()", &result) == EVAL_OK && result == 0);
+    environment_free(&env);
+}
 int main(void){
     test_literals();
     test_not();
@@ -368,6 +379,7 @@ int main(void){
     test_simplify_nested();
     test_more_invalid_expressions();
     test_without_spaces();
+    test_short_circuit_function_calls();
     puts("boolean tests passed");
     return 0;
 }
