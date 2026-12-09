@@ -74,10 +74,16 @@ static void test_load_store_assignment(void){
     check_both("{ let x = 1; x = x + 41; x }", 42);
     check_both("{ let x = 10; { x = 20 } x }", 20);
 }
+static void test_if_else_execution(void){
+    check_both("{ let x = 15; if (x > 10) { x + 1 } else { x - 1 } }", 16);
+    check_both("{ let x = 5; if (x > 10) { x + 1 } else { x - 1 } }", 4);
+    check_both("if (false) { 42 }", 0);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
     test_load_store_assignment();
+    test_if_else_execution();
     puts("ir interpreter tests passed");
     return 0;
 }
