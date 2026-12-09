@@ -511,6 +511,9 @@ static void test_relet_execution(void){
 static void test_inner_assignment_preserves_outer(void){
     check_both("{ let x = 1; { let x = 2; x = 3 }; x }", 1);
 }
+static void test_function_shadowing_execution(void){
+    check_both("{ fn value() = 1; let r = 0; { fn value() = 2; r = value() }; r * 10 + value() }", 21);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -557,6 +560,7 @@ int main(void){
     test_while_if_execution();
     test_null_result_pointer();
     test_undefined_variable_in_function();
+    test_function_shadowing_execution();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
