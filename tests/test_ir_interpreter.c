@@ -422,6 +422,9 @@ static void test_sibling_block_variables(void){
 static void test_assign_to_parameter_in_block(void){
     check_both("{ fn f(x) { { x = x + 1 } return x } f(41) }", 42);
 }
+static void test_loop_local_after_loop_lower_fails(void){
+    check_lower_invalid("{ let i = 0; while (i < 1) { let t = 5; i = i + 1 } t }");
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -477,6 +480,7 @@ int main(void){
     test_invalid_assignment_pipeline();
     test_sibling_block_variables();
     test_assign_to_parameter_in_block();
+    test_loop_local_after_loop_lower_fails();
     puts("ir interpreter tests passed");
     return 0;
 }
