@@ -519,6 +519,13 @@ static void test_return_inside_while_lowering(void){
     assert(count_op(fn, IR_JUMP) >= 2);
     ir_module_free(module);
 }
+static void test_multiline_factorial_module(void){
+    IrModule *module = lower_ok("{\nfn fact(n) {\nlet r = 1\nlet i = 1\nwhile (i <= n) {\nr = r * i\ni = i + 1\n}\nreturn r\n}\nfact(5)\n}");
+    assert(module->function_count == 2);
+    assert(strcmp(module->functions[0].name, "main") == 0);
+    assert(strcmp(module->functions[1].name, "fact") == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -558,6 +565,7 @@ int main(void){
     test_semantic_pipeline_before_lowering();
     test_temporary_ids_increase();
     test_return_inside_while_lowering();
+    test_multiline_factorial_module();
     puts("ir tests passed");
     return 0;
 }
