@@ -396,6 +396,15 @@ static void test_function_without_return_uses_last_value(void){
     check("{ fn count() { let i = 0; while (i < 3) { i = i + 1; i * 2 } } count() }", 6);
     check("{ fn f() { if (true) { 11 } } f() }", 11);
 }
+static void test_top_level_return_in_loop(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let i = 0", &result) == EVAL_OK);
+    assert(run(&env, "while (true) { i = i + 1; return i }", &result) == EVAL_RETURN && result == 1);
+    assert(run(&env, "i", &result) == EVAL_OK && result == 1);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -434,6 +443,7 @@ int main(void){
     test_return_prefixed_identifier();
     test_return_in_deep_blocks();
     test_function_without_return_uses_last_value();
+    test_top_level_return_in_loop();
     puts("return tests passed");
     return 0;
 }
