@@ -51,7 +51,11 @@ typedef enum {
     TOKEN_ELSE,     /* else */
     TOKEN_WHILE,    /* while */
     TOKEN_TRUE,     /* true */
-    TOKEN_FALSE     /* false */
+    TOKEN_FALSE,    /* false */
+
+    TOKEN_NOT,      /* ! */
+    TOKEN_AND,      /* && */
+    TOKEN_OR        /* || */
 } TokenKind;
 
 // Struct of a Token
