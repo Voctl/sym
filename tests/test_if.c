@@ -261,6 +261,16 @@ static void test_parenthesized_conditions(void){
     check("if ((1 + 2) == 3) { 1 } else { 0 }", 1);
     check_status("if (true)) { 1 }", EVAL_INVALID_EXPRESSION);
 }
+static void test_branch_error_cleanup(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 3", &result) == EVAL_OK);
+    assert(run(&env, "if (true) { let y = 9; 1 / 0 }", &result) == EVAL_DIVISION_BY_ZERO);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 3);
+    assert(run(&env, "y", &result) == EVAL_UNDEFINED_SYMBOL);
+    environment_free(&env);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -288,6 +298,7 @@ int main(void){
     test_if_tokens();
     test_if_semicolons();
     test_parenthesized_conditions();
+    test_branch_error_cleanup();
     puts("if tests passed");
     return 0;
 }
