@@ -25,7 +25,11 @@ static int number_value(const Expr *expr, double *value){
     *value = number;
     return 1;
 }
-static Expr *clone_expr(const Expr *expr, DiffStatus *status){
+static Expr *clone_expr(const Expr *expr, DiffStatus *status, unsigned depth){
+    if (depth > MAX_DIFF_DEPTH){
+        *status = DIFF_INVALID_EXPRESSION;
+        return NULL;
+    }
     if (!expr){
         *status = DIFF_INVALID_EXPRESSION;
         return NULL;
@@ -39,7 +43,7 @@ static Expr *clone_expr(const Expr *expr, DiffStatus *status){
         result = expr_symbol(expr->as.symbol.name, strlen(expr->as.symbol.name));
         break;
     case EXPR_UNARY: {
-        Expr *operand = clone_expr(expr->as.unary.operand, status);
+        Expr *operand = clone_expr(expr->as.unary.operand, status, depth + 1);
         if (!operand)
             return NULL;
         result = expr_unary(expr->as.unary.op, operand);
@@ -48,10 +52,10 @@ static Expr *clone_expr(const Expr *expr, DiffStatus *status){
         break;
     }
     case EXPR_BINARY: {
-        Expr *left = clone_expr(expr->as.binary.left, status);
+        Expr *left = clone_expr(expr->as.binary.left, status, depth + 1);
         if (!left)
             return NULL;
-        Expr *right = clone_expr(expr->as.binary.right, status);
+        Expr *right = clone_expr(expr->as.binary.right, status, depth + 1);
         if (!right){
             expr_free(left);
             return NULL;
@@ -75,7 +79,7 @@ static Expr *clone_expr(const Expr *expr, DiffStatus *status){
         }
         size_t done = 0;
         while (done < count){
-            arguments[done] = clone_expr(expr->as.call.arguments[done], status);
+            arguments[done] = clone_expr(expr->as.call.arguments[done], status, depth + 1);
             if (!arguments[done])
                 break;
             done++;
@@ -115,7 +119,9 @@ static Expr *make_binary(BinaryOp op, Expr *left, Expr *right, DiffStatus *statu
     }
     return result;
 }
-static int depends_on(const Expr *expr, const char *variable){
+static int depends_on(const Expr *expr, const char *variable, unsigned depth){
+    if (depth > MAX_DIFF_DEPTH)
+        return 0;
     if (!expr)
         return 0;
     switch (expr->kind){
@@ -124,12 +130,12 @@ static int depends_on(const Expr *expr, const char *variable){
     case EXPR_SYMBOL:
         return strcmp(expr->as.symbol.name, variable) == 0;
     case EXPR_UNARY:
-        return depends_on(expr->as.unary.operand, variable);
+        return depends_on(expr->as.unary.operand, variable, depth + 1);
     case EXPR_BINARY:
-        return depends_on(expr->as.binary.left, variable) || depends_on(expr->as.binary.right, variable);
+        return depends_on(expr->as.binary.left, variable, depth + 1) || depends_on(expr->as.binary.right, variable, depth + 1);
     case EXPR_CALL:
         for (size_t i = 0; i < expr->as.call.argument_count; i++){
-            if (depends_on(expr->as.call.arguments[i], variable))
+            if (depends_on(expr->as.call.arguments[i], variable, depth + 1))
                 return 1;
         }
         return 0;
@@ -208,7 +214,7 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
             return NULL;
         }
         if (op == BINARY_POW){
-            if (depends_on(expr->as.binary.right, variable)){
+            if (depends_on(expr->as.binary.right, variable, depth + 1)){
                 *status = DIFF_UNSUPPORTED_EXPRESSION;
                 return NULL;
             }
@@ -216,17 +222,17 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
             if (!base_diff)
                 return NULL;
             Expr *one = make_number(1.0);
-            Expr *reduced = make_binary(BINARY_SUB, clone_expr(expr->as.binary.right, status), one, status);
+            Expr *reduced = make_binary(BINARY_SUB, clone_expr(expr->as.binary.right, status, depth + 1), one, status);
             if (!reduced){
                 expr_free(base_diff);
                 return NULL;
             }
-            Expr *power = make_binary(BINARY_POW, clone_expr(expr->as.binary.left, status), reduced, status);
+            Expr *power = make_binary(BINARY_POW, clone_expr(expr->as.binary.left, status, depth + 1), reduced, status);
             if (!power){
                 expr_free(base_diff);
                 return NULL;
             }
-            Expr *coefficient = clone_expr(expr->as.binary.right, status);
+            Expr *coefficient = clone_expr(expr->as.binary.right, status, depth + 1);
             if (!coefficient){
                 expr_free(power);
                 expr_free(base_diff);
@@ -250,12 +256,12 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
         if (op == BINARY_ADD || op == BINARY_SUB)
             return make_binary(op, left, right, status);
         if (op == BINARY_DIV){
-            Expr *first = make_binary(BINARY_MUL, left, clone_expr(expr->as.binary.right, status), status);
+            Expr *first = make_binary(BINARY_MUL, left, clone_expr(expr->as.binary.right, status, depth + 1), status);
             if (!first){
                 expr_free(right);
                 return NULL;
             }
-            Expr *second = make_binary(BINARY_MUL, clone_expr(expr->as.binary.left, status), right, status);
+            Expr *second = make_binary(BINARY_MUL, clone_expr(expr->as.binary.left, status, depth + 1), right, status);
             if (!second){
                 expr_free(first);
                 return NULL;
@@ -269,20 +275,20 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
                 *status = DIFF_OUT_OF_MEMORY;
                 return NULL;
             }
-            Expr *denominator = make_binary(BINARY_POW, clone_expr(expr->as.binary.right, status), two, status);
+            Expr *denominator = make_binary(BINARY_POW, clone_expr(expr->as.binary.right, status, depth + 1), two, status);
             if (!denominator){
                 expr_free(numerator);
                 return NULL;
             }
             return make_binary(BINARY_DIV, numerator, denominator, status);
         }
-        Expr *right_clone = clone_expr(expr->as.binary.right, status);
+        Expr *right_clone = clone_expr(expr->as.binary.right, status, depth + 1);
         Expr *first = make_binary(BINARY_MUL, left, right_clone, status);
         if (!first){
             expr_free(right);
             return NULL;
         }
-        Expr *left_clone = clone_expr(expr->as.binary.left, status);
+        Expr *left_clone = clone_expr(expr->as.binary.left, status, depth + 1);
         Expr *second = make_binary(BINARY_MUL, left_clone, right, status);
         if (!second){
             expr_free(first);
@@ -306,7 +312,7 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
         if (!argument_diff)
             return NULL;
         if (is_sin){
-            Expr *cosine = make_call1("cos", clone_expr(expr->as.call.arguments[0], status), status);
+            Expr *cosine = make_call1("cos", clone_expr(expr->as.call.arguments[0], status, depth + 1), status);
             if (!cosine){
                 expr_free(argument_diff);
                 return NULL;
@@ -314,7 +320,7 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
             return make_binary(BINARY_MUL, cosine, argument_diff, status);
         }
         if (is_tan){
-            Expr *cosine = make_call1("cos", clone_expr(expr->as.call.arguments[0], status), status);
+            Expr *cosine = make_call1("cos", clone_expr(expr->as.call.arguments[0], status, depth + 1), status);
             if (!cosine){
                 expr_free(argument_diff);
                 return NULL;
@@ -327,7 +333,7 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
             return make_binary(BINARY_DIV, argument_diff, denominator, status);
         }
         if (is_sqrt){
-            Expr *root = make_call1("sqrt", clone_expr(expr->as.call.arguments[0], status), status);
+            Expr *root = make_call1("sqrt", clone_expr(expr->as.call.arguments[0], status, depth + 1), status);
             if (!root){
                 expr_free(argument_diff);
                 return NULL;
@@ -340,14 +346,14 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
             return make_binary(BINARY_DIV, argument_diff, denominator, status);
         }
         if (is_log)
-            return make_binary(BINARY_DIV, argument_diff, clone_expr(expr->as.call.arguments[0], status), status);
+            return make_binary(BINARY_DIV, argument_diff, clone_expr(expr->as.call.arguments[0], status, depth + 1), status);
         if (is_log10){
             Expr *natural = make_call1("log", make_number(10.0), status);
             if (!natural){
                 expr_free(argument_diff);
                 return NULL;
             }
-            Expr *denominator = make_binary(BINARY_MUL, clone_expr(expr->as.call.arguments[0], status), natural, status);
+            Expr *denominator = make_binary(BINARY_MUL, clone_expr(expr->as.call.arguments[0], status, depth + 1), natural, status);
             if (!denominator){
                 expr_free(argument_diff);
                 return NULL;
@@ -355,14 +361,14 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
             return make_binary(BINARY_DIV, argument_diff, denominator, status);
         }
         if (is_exp){
-            Expr *exponential = make_call1("exp", clone_expr(expr->as.call.arguments[0], status), status);
+            Expr *exponential = make_call1("exp", clone_expr(expr->as.call.arguments[0], status, depth + 1), status);
             if (!exponential){
                 expr_free(argument_diff);
                 return NULL;
             }
             return make_binary(BINARY_MUL, exponential, argument_diff, status);
         }
-        Expr *sine = make_call1("sin", clone_expr(expr->as.call.arguments[0], status), status);
+        Expr *sine = make_call1("sin", clone_expr(expr->as.call.arguments[0], status, depth + 1), status);
         if (!sine){
             expr_free(argument_diff);
             return NULL;
