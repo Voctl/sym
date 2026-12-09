@@ -10,12 +10,11 @@
 #include "eval.h"
 #include "environment.h"
 #include "linenoise.h"
-
-
+#include "simplify.h"
+#include "ast_print.h"
 static int get_history_path(char *path, size_t size){
     const char *home = getenv("HOME");
-    if (!home || !home[0])
-        return 0;
+    if (!home || !home[0]) return 0;
     int len = snprintf(path, size, "%s/.sym_history", home);
     return len > 0 && (size_t)len < size;
 }
@@ -33,12 +32,31 @@ static void print_eval_error(EvalStatus status){
     case EVAL_OK: break;
     }
 }
+static int is_simplify_call(const Stmt *stmt){
+    if (!stmt || stmt->kind != STMT_EXPRESSION) return 0;
+    const Expr *expr = stmt->as.expression;
+    return expr && expr->kind == EXPR_CALL && strcmp(expr->as.call.name, "simplify") == 0;
+}
+static void handle_simplify(const Stmt *stmt){
+    const Expr *call = stmt->as.expression;
+    if (call->as.call.argument_count != 1){
+        puts("error: simplify expects exactly one argument");
+        return;
+    }
+    Expr *result = expr_simplify(call->as.call.arguments[0]);
+    if (!result){
+        puts("error: out of memory");
+        return;
+    }
+    expr_print(stdout, result);
+    putchar('\n');
+    expr_free(result);
+}
 int repl(void){
     char history_path[4096];
     int save_history = get_history_path(history_path, sizeof(history_path));
     linenoiseHistorySetMaxLen(1000);
-    if (save_history)
-        linenoiseHistoryLoad(history_path);
+    if (save_history) linenoiseHistoryLoad(history_path);
     Environment env;
     environment_init(&env);
     puts("Welcome to sym programming language REPL");
@@ -80,8 +98,13 @@ int repl(void){
             linenoiseFree(input);
             continue;
         }
-        StmtKind kind = stmt->kind;
         linenoiseFree(input);
+        if (is_simplify_call(stmt)){
+            handle_simplify(stmt);
+            stmt_free(stmt);
+            continue;
+        }
+        StmtKind kind = stmt->kind;
         double result;
         EvalStatus status = eval_statement(stmt, &env, &result);
         stmt_free(stmt);
@@ -93,8 +116,7 @@ int repl(void){
             printf("%.15g\n", result);
     }
     environment_free(&env);
-    if (save_history)
-        linenoiseHistorySave(history_path);
+    if (save_history) linenoiseHistorySave(history_path);
     puts("goodbye!");
     return 0;
 }
