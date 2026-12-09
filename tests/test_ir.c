@@ -751,6 +751,14 @@ static void test_if_branch_ending_with_let(void){
     assert(last_return_source(fn) == 0);
     ir_module_free(module);
 }
+static void test_while_body_ending_with_let(void){
+    IrModule *module = lower_ok("fn f() { let i = 0; while (i < 1) { let t = 5; i = t } }");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_MOV) >= 1);
+    assert(last_return_source(fn) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -811,6 +819,7 @@ int main(void){
     test_while_zero_overwrites_previous_result();
     test_else_if_final_result();
     test_if_branch_ending_with_let();
+    test_while_body_ending_with_let();
     puts("ir tests passed");
     return 0;
 }
