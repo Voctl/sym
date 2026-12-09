@@ -186,6 +186,10 @@ static void test_infinite_loop_limit(void){
     assert(run(&env, "i > 7", &result) == EVAL_OK && result == 1);
     environment_free(&env);
 }
+static void test_nested_loop_total_limit(void){
+    check_status("{ let i = 0; while (i < 400) { let j = 0; while (j < 400) { j = j + 1 } i = i + 1 } }", EVAL_LOOP_LIMIT);
+    check("{ let i = 0; while (i < 100) { let j = 0; while (j < 100) { j = j + 1 } i = i + 1 } i }", 100);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -202,6 +206,7 @@ int main(void){
     test_loop_body_scope();
     test_loop_error_propagation();
     test_infinite_loop_limit();
+    test_nested_loop_total_limit();
     puts("while tests passed");
     return 0;
 }
