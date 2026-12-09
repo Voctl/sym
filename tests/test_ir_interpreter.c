@@ -523,6 +523,9 @@ static void test_sibling_same_name_functions(void){
 static void test_nested_recursion_shadowing(void){
     check_both("{ fn f(n) { return 99 } let r = 0; { fn f(n) { if (n == 0) { return 0 } return f(n - 1) + 1 } r = f(3) } r * 1000 + f(0) }", 3099);
 }
+static void test_mutual_recursion_execution(void){
+    check_both("{ fn even(n) { if (n == 0) { return true } return odd(n - 1) } fn odd(n) { if (n == 0) { return false } return even(n - 1) } even(10) }", 1);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -573,6 +576,7 @@ int main(void){
     test_inner_calls_outer_function();
     test_sibling_same_name_functions();
     test_nested_recursion_shadowing();
+    test_mutual_recursion_execution();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
