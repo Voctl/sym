@@ -140,6 +140,11 @@ static void test_log10(void){
     check_derivative("log10(x)", "x", 10, 0, 1 / (10 * log(10)));
     check_derivative("log10(x)", "x", 1, 0, 1 / log(10));
 }
+static void test_exp(void){
+    check_derivative("exp(x)", "x", 0, 0, 1);
+    check_derivative("exp(x)", "x", 1, 0, exp(1));
+    check_derivative("exp(2 * x)", "x", 0.5, 0, 2 * exp(1));
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -156,6 +161,7 @@ int main(void){
     test_sqrt();
     test_log();
     test_log10();
+    test_exp();
     puts("differentiation passed");
     return 0;
 }
