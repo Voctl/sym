@@ -5,6 +5,8 @@
 #include "parser.h"
 #include "eval.h"
 #include "environment.h"
+#include "differentiate.h"
+#include "simplify.h"
 #include "tokenizer.h"
 static EvalStatus run(Environment *env, const char *source, double *result){
     Lexer lexer;
@@ -333,6 +335,28 @@ static void test_if_inside_else_block(void){
     check("if (false) { 1 } else { if (true) { 2 } else { 3 } }", 2);
     check("if (false) { 1 } else { if (false) { 2 } }", 0);
 }
+static void test_symbolic_features_unaffected(void){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, "x * x");
+    parser_init(&parser, &lexer);
+    Expr *expr = parser_parse_expression(&parser);
+    assert(expr != NULL);
+    Expr *derivative = NULL;
+    assert(expr_differentiate(expr, "x", &derivative) == DIFF_OK);
+    Expr *simplified = expr_simplify(expr);
+    assert(simplified != NULL);
+    Environment env;
+    environment_init(&env);
+    assert(environment_set(&env, "x", 3));
+    double value = 0;
+    assert(eval_expression(derivative, &env, &value) == EVAL_OK && value == 6);
+    environment_free(&env);
+    expr_free(expr);
+    expr_free(derivative);
+    expr_free(simplified);
+    check("{ let x = 3; if (x == 3) { x * x } }", 9);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -371,6 +395,7 @@ int main(void){
     test_else_if_short_circuit();
     test_deep_nesting_recursion_limit();
     test_if_inside_else_block();
+    test_symbolic_features_unaffected();
     puts("if tests passed");
     return 0;
 }
