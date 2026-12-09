@@ -271,6 +271,13 @@ static void test_invalid_call_arguments(void){
     assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
     ir_module_free(module);
 }
+static void test_unknown_opcode(void){
+    IrModule *module = manual_module(2);
+    init_result_slot(module);
+    at(module, 1)->op = (IrOp)99;
+    assert(ir_validate(module) == IR_VALID_INVALID_INSTRUCTION);
+    ir_module_free(module);
+}
 int main(void){
     test_valid_lowered_ir();
     test_valid_manual_ir();
@@ -288,6 +295,7 @@ int main(void){
     test_undefined_branch_target();
     test_invalid_call_name();
     test_invalid_call_arguments();
+    test_unknown_opcode();
     puts("ir validation tests passed");
     return 0;
 }
