@@ -29,6 +29,13 @@ static void check(const char *source, double expected){
     assert(result == expected);
     environment_free(&env);
 }
+static void check_status(const char *source, EvalStatus expected){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, source, &result) == expected);
+    environment_free(&env);
+}
 static void test_empty_block(void){
     check("{}", 0);
     check("{ }", 0);
@@ -77,6 +84,14 @@ static void test_block_result_selection(void){
     check("{ let x = 5; x; 99 }", 99);
     check("{ 99; let x = 5 }", 99);
 }
+static void test_syntax_errors(void){
+    const char *sources[] = {
+        "{", "{ let x = 10", "{ let x = 10; x", "}", "{ 1 } }",
+        "{ let x = }", "{ let = 5 }", "{{}", "{ ! }"
+    };
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
+        check_status(sources[i], EVAL_INVALID_EXPRESSION);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -86,6 +101,7 @@ int main(void){
     test_shadowing();
     test_relet_same_scope();
     test_block_result_selection();
+    test_syntax_errors();
     puts("block tests passed");
     return 0;
 }
