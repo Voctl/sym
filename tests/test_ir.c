@@ -844,6 +844,22 @@ static void test_deep_block_result_resets(void){
     assert(last_return_source(fn) == 0);
     ir_module_free(module);
 }
+static void test_deep_nested_if_results(void){
+    char source[2048];
+    strcpy(source, "fn f() { ");
+    for (int i = 0; i < 20; i++)
+        strcat(source, "if (true) { ");
+    strcat(source, "42");
+    for (int i = 0; i < 20; i++)
+        strcat(source, " }");
+    strcat(source, " }");
+    IrModule *module = lower_ok(source);
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    assert(count_op(fn, IR_BRANCH) == 20);
+    assert(last_return_source(fn) == 0);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -913,6 +929,7 @@ int main(void){
     test_control_program_ast_unchanged();
     test_partial_failure_in_while_body();
     test_deep_block_result_resets();
+    test_deep_nested_if_results();
     puts("ir tests passed");
     return 0;
 }
