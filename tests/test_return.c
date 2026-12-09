@@ -210,6 +210,18 @@ static void test_loop_limit_inside_function(void){
     assert(run(&env, "early()", &result) == EVAL_OK && result == 3);
     environment_free(&env);
 }
+static void test_function_ast_structure(void){
+    Stmt *stmt = parse_stmt("fn f(x) { return x }");
+    assert(stmt->kind == STMT_FUNCTION);
+    assert(stmt->as.function.body != NULL);
+    assert(stmt->as.function.body->kind == STMT_BLOCK);
+    assert(stmt->as.function.body->as.block.statement_count == 1);
+    assert(stmt->as.function.body->as.block.statements[0]->kind == STMT_RETURN);
+    stmt_free(stmt);
+    stmt = parse_stmt("fn g(x) = x + 1");
+    assert(stmt->as.function.body->kind == STMT_EXPRESSION);
+    stmt_free(stmt);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -228,6 +240,7 @@ int main(void){
     test_syntax_errors();
     test_block_function_recursion_limit();
     test_loop_limit_inside_function();
+    test_function_ast_structure();
     puts("return tests passed");
     return 0;
 }
