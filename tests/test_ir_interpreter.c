@@ -174,6 +174,17 @@ static void test_manual_invalid_ir(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_INVALID_IR);
     ir_module_free(module);
 }
+static void test_sparse_temporary_execution(void){
+    IrModule *module = manual_module(5);
+    IrInstruction *ins = module->functions[0].instructions;
+    ins[1].op = IR_CONST; ins[1].destination = 99; ins[1].constant_value = 40.0;
+    ins[2].op = IR_CONST; ins[2].destination = 7; ins[2].constant_value = 2.0;
+    ins[3].op = IR_BINARY; ins[3].destination = 42; ins[3].source1 = 99; ins[3].source2 = 7; ins[3].binary_op = BINARY_ADD;
+    ins[4].op = IR_RETURN; ins[4].source1 = 42;
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 42.0);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -189,6 +200,7 @@ int main(void){
     test_recursion_limit();
     test_invalid_ir_rejected();
     test_manual_invalid_ir();
+    test_sparse_temporary_execution();
     puts("ir interpreter tests passed");
     return 0;
 }
