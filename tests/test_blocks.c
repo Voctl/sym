@@ -382,6 +382,20 @@ static void test_environment_scope_api(void){
     assert(!environment_get(&parent, "y", &value));
     environment_free(&parent);
 }
+static void test_block_with_null_child(void){
+    Stmt **statements = calloc(1, sizeof(*statements));
+    assert(statements != NULL);
+    Stmt *block = stmt_block(statements, 1);
+    assert(block != NULL);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(environment_set(&env, "x", 4));
+    assert(eval_statement(block, &env, &result) == EVAL_INVALID_EXPRESSION);
+    assert(environment_get(&env, "x", &result) && result == 4);
+    environment_free(&env);
+    stmt_free(block);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -425,6 +439,7 @@ int main(void){
     test_let_initializer_error_cleanup();
     test_newline_separated_statements();
     test_environment_scope_api();
+    test_block_with_null_child();
     puts("block tests passed");
     return 0;
 }
