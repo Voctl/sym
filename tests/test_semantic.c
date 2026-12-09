@@ -127,6 +127,26 @@ static void test_if_and_while_analysis(void){
     check_semantic("while (missing) { 1 }", SEMANTIC_UNDEFINED_VARIABLE);
     check_semantic("{ let i = 0; while (i < 3) { let t = i; i = i + 1 } }", SEMANTIC_OK);
 }
+static void test_incremental_environment(void){
+    Environment env;
+    double result = 0;
+    size_t before;
+    environment_init(&env);
+    assert(run(&env, "let x = 10", &result) == EVAL_OK);
+    assert(run(&env, "fn addone(v) { return v + x }", &result) == EVAL_OK);
+    Stmt *stmt = parse_stmt("addone(x)");
+    assert(semantic_analyze_in(stmt, &env) == SEMANTIC_OK);
+    stmt_free(stmt);
+    before = env.count;
+    stmt = parse_stmt("let y = x + 1");
+    assert(semantic_analyze_in(stmt, &env) == SEMANTIC_OK);
+    assert(env.count == before);
+    stmt_free(stmt);
+    stmt = parse_stmt("y");
+    assert(semantic_analyze_in(stmt, &env) == SEMANTIC_UNDEFINED_VARIABLE);
+    stmt_free(stmt);
+    environment_free(&env);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -140,6 +160,7 @@ int main(void){
     test_closures();
     test_mutual_recursion();
     test_if_and_while_analysis();
+    test_incremental_environment();
     puts("semantic tests passed");
     return 0;
 }
