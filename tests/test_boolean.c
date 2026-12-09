@@ -153,6 +153,20 @@ static void test_invalid_expressions(void){
     for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
         check_status(sources[i], EVAL_INVALID_EXPRESSION);
 }
+static void test_chained_operators(void){
+    check("true && true && true", 1);
+    check("true && true && false", 0);
+    check("false || false || true", 1);
+    check("false || false || false", 0);
+    Expr *expr = parse_expr("a && b && c");
+    assert(expr->as.binary.op == BINARY_AND);
+    assert(expr->as.binary.left->as.binary.op == BINARY_AND);
+    expr_free(expr);
+    expr = parse_expr("a || b || c");
+    assert(expr->as.binary.op == BINARY_OR);
+    assert(expr->as.binary.left->as.binary.op == BINARY_OR);
+    expr_free(expr);
+}
 int main(void){
     test_literals();
     test_not();
@@ -165,6 +179,7 @@ int main(void){
     test_nested();
     test_comparison_combinations();
     test_invalid_expressions();
+    test_chained_operators();
     puts("boolean tests passed");
     return 0;
 }
