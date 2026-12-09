@@ -252,13 +252,25 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
             status = eval_statement_node(child, &local, &child_result, depth + 1);
             if (status != EVAL_OK)
                 break;
-            if (child->kind == STMT_EXPRESSION || child->kind == STMT_BLOCK)
+            if (child->kind == STMT_EXPRESSION || child->kind == STMT_BLOCK || child->kind == STMT_IF)
                 block_result = child_result;
         }
         environment_free(&local);
         if (status != EVAL_OK)
             return status;
         *result = block_result;
+        return EVAL_OK;
+    }
+    case STMT_IF: {
+        double condition = 0.0;
+        EvalStatus status = eval_node(stmt->as.if_statement.condition, env, &condition, 0);
+        if (status != EVAL_OK)
+            return status;
+        if (condition != 0.0)
+            return eval_statement_node(stmt->as.if_statement.then_branch, env, result, depth + 1);
+        if (stmt->as.if_statement.else_branch)
+            return eval_statement_node(stmt->as.if_statement.else_branch, env, result, depth + 1);
+        *result = 0.0;
         return EVAL_OK;
     }
     }
