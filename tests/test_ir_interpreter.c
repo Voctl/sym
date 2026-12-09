@@ -337,6 +337,15 @@ static void test_loop_limit_repeated(void){
     ir_module_free(module);
     stmt_free(stmt);
 }
+static void test_interpret_without_ast(void){
+    Stmt *stmt = parse_stmt("{ let x = 6; x * 7 }");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_OK && result == 42.0);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -374,6 +383,7 @@ int main(void){
     test_power_forms_execute();
     test_nested_error_propagation();
     test_loop_limit_repeated();
+    test_interpret_without_ast();
     puts("ir interpreter tests passed");
     return 0;
 }
