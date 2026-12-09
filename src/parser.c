@@ -26,6 +26,20 @@ void parser_init(Parser *parser, Lexer *lexer){
     parser->lexer = lexer;
     advance(parser);
 }
+static Expr *located_expr(Expr *expr, Token token){
+    if (expr){
+        expr->line = token.line;
+        expr->column = token.column;
+    }
+    return expr;
+}
+static Stmt *located_stmt(Stmt *stmt, Token token){
+    if (stmt){
+        stmt->line = token.line;
+        stmt->column = token.column;
+    }
+    return stmt;
+}
 
 static Expr *parse_primary(Parser *parser);
 static Stmt *parse_block(Parser *parser);
@@ -62,7 +76,7 @@ static Expr *parse_call(Parser *parser, Token name){
     }
     if (!match(parser, TOKEN_RPAREN))
         goto fail;
-    Expr *expr = expr_call(name.start, name.length, arguments, count);
+    Expr *expr = located_expr(expr_call(name.start, name.length, arguments, count), name);
     if (!expr)
         goto fail;
     return expr;
@@ -76,15 +90,15 @@ fail:
 static Expr *parse_primary(Parser *parser){
     Token token = parser->current;
     if (match(parser, TOKEN_NUMBER))
-        return expr_number(token.start, token.length);
+        return located_expr(expr_number(token.start, token.length), token);
     if (match(parser, TOKEN_TRUE))
-        return expr_number("1", 1);
+        return located_expr(expr_number("1", 1), token);
     if (match(parser, TOKEN_FALSE))
-        return expr_number("0", 1);
+        return located_expr(expr_number("0", 1), token);
     if (match(parser, TOKEN_IDENT)){
         if (match(parser, TOKEN_LPAREN))
             return parse_call(parser, token);
-        return expr_symbol(token.start, token.length);
+        return located_expr(expr_symbol(token.start, token.length), token);
     }
     if (match(parser, TOKEN_LPAREN)){
         Expr *expr = parser_parse_expression(parser);
@@ -101,6 +115,7 @@ static Expr *parse_power(Parser *parser){
     Expr *left = parse_primary(parser);
     if (!left)
         return NULL;
+    Token operator = parser->current;
     if (!match(parser, TOKEN_CARET))
         return left;
     Expr *right = parse_unary(parser);
@@ -108,7 +123,7 @@ static Expr *parse_power(Parser *parser){
         expr_free(left);
         return NULL;
     }
-    Expr *expr = expr_binary(BINARY_POW, left, right);
+    Expr *expr = located_expr(expr_binary(BINARY_POW, left, right), operator);
     if (!expr){
         expr_free(left);
         expr_free(right);
@@ -117,6 +132,7 @@ static Expr *parse_power(Parser *parser){
 }
 
 static Expr *parse_unary(Parser *parser){
+    Token token = parser->current;
     UnaryOp op;
     if (match(parser, TOKEN_NOT))
         op = UNARY_NOT;
@@ -129,7 +145,7 @@ static Expr *parse_unary(Parser *parser){
     Expr *operand = parse_unary(parser);
     if (!operand)
         return NULL;
-    Expr *expr = expr_unary(op, operand);
+    Expr *expr = located_expr(expr_unary(op, operand), token);
     if (!expr)
         expr_free(operand);
     return expr;
@@ -141,6 +157,7 @@ static Expr *parse_factor(Parser *parser){
         return NULL;
     while (check(parser, TOKEN_STAR) || check(parser, TOKEN_SLASH)){
         TokenKind op = parser->current.kind;
+        Token operator = parser->current;
         advance(parser);
         Expr *right = parse_unary(parser);
         if (!right){
@@ -148,7 +165,7 @@ static Expr *parse_factor(Parser *parser){
             return NULL;
         }
         BinaryOp binary_op = (op == TOKEN_STAR) ? BINARY_MUL : BINARY_DIV;
-        Expr *expr = expr_binary(binary_op, left, right);
+        Expr *expr = located_expr(expr_binary(binary_op, left, right), operator);
         if (!expr){
             expr_free(left);
             expr_free(right);
@@ -166,6 +183,7 @@ static Expr *parse_additive(Parser *parser){
         return NULL;
     while (check(parser, TOKEN_PLUS) || check(parser, TOKEN_MINUS)){
         TokenKind op = parser->current.kind;
+        Token operator = parser->current;
         advance(parser);
         Expr *right = parse_factor(parser);
         if (!right){
@@ -173,7 +191,7 @@ static Expr *parse_additive(Parser *parser){
             return NULL;
         }
         BinaryOp binary_op = (op == TOKEN_PLUS) ? BINARY_ADD : BINARY_SUB;
-        Expr *expr = expr_binary(binary_op, left, right);
+        Expr *expr = located_expr(expr_binary(binary_op, left, right), operator);
         if (!expr){
             expr_free(left);
             expr_free(right);
@@ -193,6 +211,7 @@ static Expr *parse_comparison(Parser *parser){
            check(parser, TOKEN_LT) || check(parser, TOKEN_LE) ||
            check(parser, TOKEN_GT) || check(parser, TOKEN_GE)){
         TokenKind op = parser->current.kind;
+        Token operator = parser->current;
         advance(parser);
         Expr *right = parse_additive(parser);
         if (!right){
@@ -208,7 +227,7 @@ static Expr *parse_comparison(Parser *parser){
         case TOKEN_GT:  binary_op = BINARY_GT; break;
         default:        binary_op = BINARY_GE; break;
         }
-        Expr *expr = expr_binary(binary_op, left, right);
+        Expr *expr = located_expr(expr_binary(binary_op, left, right), operator);
         if (!expr){
             expr_free(left);
             expr_free(right);
@@ -224,13 +243,15 @@ static Expr *parse_and(Parser *parser){
     Expr *left = parse_comparison(parser);
     if (!left)
         return NULL;
-    while (match(parser, TOKEN_AND)){
+    while (check(parser, TOKEN_AND)){
+        Token operator = parser->current;
+        advance(parser);
         Expr *right = parse_comparison(parser);
         if (!right){
             expr_free(left);
             return NULL;
         }
-        Expr *expr = expr_binary(BINARY_AND, left, right);
+        Expr *expr = located_expr(expr_binary(BINARY_AND, left, right), operator);
         if (!expr){
             expr_free(left);
             expr_free(right);
@@ -246,13 +267,15 @@ static Expr *parse_or(Parser *parser){
     Expr *left = parse_and(parser);
     if (!left)
         return NULL;
-    while (match(parser, TOKEN_OR)){
+    while (check(parser, TOKEN_OR)){
+        Token operator = parser->current;
+        advance(parser);
         Expr *right = parse_and(parser);
         if (!right){
             expr_free(left);
             return NULL;
         }
-        Expr *expr = expr_binary(BINARY_OR, left, right);
+        Expr *expr = located_expr(expr_binary(BINARY_OR, left, right), operator);
         if (!expr){
             expr_free(left);
             expr_free(right);
@@ -330,7 +353,7 @@ static Stmt *parse_function(Parser *parser){
     } else {
         goto fail;
     }
-    Stmt *stmt = stmt_function(name.start, name.length, parameters, count, body);
+    Stmt *stmt = located_stmt(stmt_function(name.start, name.length, parameters, count, body), name);
     if (!stmt){
         stmt_free(body);
         goto fail;
@@ -344,6 +367,7 @@ fail:
 
 /* Block statement: { statement* } */
 static Stmt *parse_block(Parser *parser){
+    Token token = parser->current;
     if (!match(parser, TOKEN_LBRACE))
         return NULL;
     Stmt **statements = NULL;
@@ -366,7 +390,7 @@ static Stmt *parse_block(Parser *parser){
     }
     if (!match(parser, TOKEN_RBRACE))
         goto fail;
-    Stmt *stmt = stmt_block(statements, count);
+    Stmt *stmt = located_stmt(stmt_block(statements, count), token);
     if (!stmt)
         goto fail;
     match(parser, TOKEN_SEMICOLON);
@@ -379,7 +403,7 @@ fail:
 }
 
 /* If statement: if (expression) block [else (block | if)]; TOKEN_IF already consumed */
-static Stmt *parse_if(Parser *parser){
+static Stmt *parse_if(Parser *parser, Token token){
     if (!match(parser, TOKEN_LPAREN))
         return NULL;
     Expr *condition = parser_parse_expression(parser);
@@ -396,8 +420,9 @@ static Stmt *parse_if(Parser *parser){
     }
     Stmt *else_branch = NULL;
     if (match(parser, TOKEN_ELSE)){
+        Token else_token = parser->current;
         if (match(parser, TOKEN_IF))
-            else_branch = parse_if(parser);
+            else_branch = parse_if(parser, else_token);
         else if (check(parser, TOKEN_LBRACE))
             else_branch = parse_block(parser);
         if (!else_branch){
@@ -406,7 +431,7 @@ static Stmt *parse_if(Parser *parser){
             return NULL;
         }
     }
-    Stmt *stmt = stmt_if(condition, then_branch, else_branch);
+    Stmt *stmt = located_stmt(stmt_if(condition, then_branch, else_branch), token);
     if (!stmt){
         expr_free(condition);
         stmt_free(then_branch);
@@ -418,7 +443,7 @@ static Stmt *parse_if(Parser *parser){
 }
 
 /* While statement: while (expression) block; TOKEN_WHILE already consumed */
-static Stmt *parse_while(Parser *parser){
+static Stmt *parse_while(Parser *parser, Token token){
     if (!match(parser, TOKEN_LPAREN))
         return NULL;
     Expr *condition = parser_parse_expression(parser);
@@ -433,7 +458,7 @@ static Stmt *parse_while(Parser *parser){
         expr_free(condition);
         return NULL;
     }
-    Stmt *stmt = stmt_while(condition, body);
+    Stmt *stmt = located_stmt(stmt_while(condition, body), token);
     if (!stmt){
         expr_free(condition);
         stmt_free(body);
@@ -444,14 +469,14 @@ static Stmt *parse_while(Parser *parser){
 }
 
 /* Return statement: return [expression]; TOKEN_RETURN already consumed */
-static Stmt *parse_return(Parser *parser){
+static Stmt *parse_return(Parser *parser, Token token){
     Expr *value = NULL;
     if (!check(parser, TOKEN_RBRACE) && !check(parser, TOKEN_SEMICOLON) && !check(parser, TOKEN_EOF)){
         value = parser_parse_expression(parser);
         if (!value)
             return NULL;
     }
-    Stmt *stmt = stmt_return(value);
+    Stmt *stmt = located_stmt(stmt_return(value), token);
     if (!stmt){
         expr_free(value);
         return NULL;
@@ -463,12 +488,21 @@ static Stmt *parse_return(Parser *parser){
 Stmt *parser_parse_statement(Parser *parser){
     if (check(parser, TOKEN_LBRACE))
         return parse_block(parser);
-    if (match(parser, TOKEN_RETURN))
-        return parse_return(parser);
-    if (match(parser, TOKEN_WHILE))
-        return parse_while(parser);
-    if (match(parser, TOKEN_IF))
-        return parse_if(parser);
+    if (check(parser, TOKEN_RETURN)){
+        Token token = parser->current;
+        advance(parser);
+        return parse_return(parser, token);
+    }
+    if (check(parser, TOKEN_WHILE)){
+        Token token = parser->current;
+        advance(parser);
+        return parse_while(parser, token);
+    }
+    if (check(parser, TOKEN_IF)){
+        Token token = parser->current;
+        advance(parser);
+        return parse_if(parser, token);
+    }
     if (match(parser, TOKEN_FN))
         return parse_function(parser);
     if (match(parser, TOKEN_LET)){
@@ -478,7 +512,7 @@ Stmt *parser_parse_statement(Parser *parser){
         Expr *initializer = parser_parse_expression(parser);
         if (!initializer)
             return NULL;
-        Stmt *stmt = stmt_let(name.start, name.length, initializer);
+        Stmt *stmt = located_stmt(stmt_let(name.start, name.length, initializer), name);
         if (!stmt)
             expr_free(initializer);
         match(parser, TOKEN_SEMICOLON);
@@ -496,6 +530,10 @@ Stmt *parser_parse_statement(Parser *parser){
             return NULL;
         }
         Stmt *assign = stmt_assign(expr->as.symbol.name, strlen(expr->as.symbol.name), value);
+        if (assign){
+            assign->line = expr->line;
+            assign->column = expr->column;
+        }
         expr_free(expr);
         if (!assign){
             expr_free(value);
@@ -505,6 +543,10 @@ Stmt *parser_parse_statement(Parser *parser){
         return assign;
     }
     Stmt *stmt = stmt_expression(expr);
+    if (stmt){
+        stmt->line = expr->line;
+        stmt->column = expr->column;
+    }
     if (!stmt)
         expr_free(expr);
     match(parser, TOKEN_SEMICOLON);

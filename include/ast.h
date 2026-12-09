@@ -62,6 +62,8 @@ typedef enum {
 typedef struct Stmt Stmt;
 struct Stmt {
     StmtKind kind;
+    size_t line;
+    size_t column;
     union {
         Expr *expression;
         struct {
