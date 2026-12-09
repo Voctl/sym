@@ -142,6 +142,10 @@ static void test_while_logical_conditions(void){
     check("{ let i = 0; while (!false && i < 2) { i = i + 1 } i }", 2);
     check("{ let i = 5; while (i > 10 || false) { i = i + 1 } i }", 5);
 }
+static void test_nested_loops(void){
+    check("{ let i = 0; let total = 0; while (i < 3) { let j = 0; while (j < 3) { total = total + 1; j = j + 1 } i = i + 1 } total }", 9);
+    check("{ let i = 0; let sum = 0; while (i < 4) { sum = sum + i; i = i + 1 } sum }", 6);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -152,6 +156,7 @@ int main(void){
     test_while_iterations();
     test_while_result_value();
     test_while_logical_conditions();
+    test_nested_loops();
     puts("while tests passed");
     return 0;
 }
