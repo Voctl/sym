@@ -56,12 +56,24 @@ static void test_parent_scope_and_no_leak(void){
     assert(run(&env, "y", &result) == EVAL_UNDEFINED_SYMBOL);
     environment_free(&env);
 }
+static void test_shadowing(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 10", &result) == EVAL_OK);
+    assert(run(&env, "{ let x = 20; { let y = 5; x + y } }", &result) == EVAL_OK && result == 25);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 10);
+    assert(run(&env, "{ let x = 99; x }", &result) == EVAL_OK && result == 99);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 10);
+    environment_free(&env);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
     test_multiple_statements();
     test_nested_blocks();
     test_parent_scope_and_no_leak();
+    test_shadowing();
     puts("block tests passed");
     return 0;
 }
