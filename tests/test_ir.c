@@ -8,6 +8,8 @@
 #include "ast.h"
 #include "ir.h"
 #include "ir_lower.h"
+#include "eval.h"
+#include "environment.h"
 static Stmt *parse_stmt(const char *source){
     Lexer lexer;
     Parser parser;
@@ -278,6 +280,20 @@ static void test_partial_lowering_failure(void){
     assert(module == NULL);
     stmt_free(block);
 }
+static void test_ast_not_modified_by_lowering(void){
+    Stmt *stmt = parse_stmt("{ let x = 2; x * 21 }");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    assert(stmt->kind == STMT_BLOCK);
+    assert(stmt->as.block.statement_count == 2);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(eval_statement(stmt, &env, &result) == EVAL_OK && result == 42);
+    environment_free(&env);
+    ir_module_free(module);
+    stmt_free(stmt);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -296,6 +312,7 @@ int main(void){
     test_deterministic_repeated_lowering();
     test_invalid_ast_lowering();
     test_partial_lowering_failure();
+    test_ast_not_modified_by_lowering();
     puts("ir tests passed");
     return 0;
 }
