@@ -221,6 +221,13 @@ static void test_depth_limit(void){
     assert(result == NULL);
     expr_free(expr);
 }
+static void test_status_strings(void){
+    assert(strcmp(diff_status_string(DIFF_OK), "ok") == 0);
+    assert(strcmp(diff_status_string(DIFF_INVALID_EXPRESSION), "invalid expression") == 0);
+    assert(strcmp(diff_status_string(DIFF_UNSUPPORTED_EXPRESSION), "unsupported expression") == 0);
+    assert(strcmp(diff_status_string(DIFF_OUT_OF_MEMORY), "out of memory") == 0);
+    assert(diff_status_string((DiffStatus)999) != NULL);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -244,6 +251,7 @@ int main(void){
     test_input_unchanged_and_derivative_independent();
     test_invalid_built_expressions();
     test_depth_limit();
+    test_status_strings();
     puts("differentiation passed");
     return 0;
 }
