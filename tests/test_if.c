@@ -314,6 +314,11 @@ static void test_comments_and_whitespace(void){
     check("if (true) { // yes\n 5 }", 5);
     check("  if   (  true  )   {   6   }  ", 6);
 }
+static void test_else_if_short_circuit(void){
+    check("if (true) { 1 } else if (undefined_symbol) { 1 / 0 } else { 3 }", 1);
+    check("if (false) { 1 } else if (true || undefined_symbol) { 2 } else { 3 }", 2);
+    check("if (false) { 1 } else if (false && undefined_symbol) { 2 } else { 3 }", 3);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -349,6 +354,7 @@ int main(void){
     test_condition_uses_outer_scope();
     test_sequential_ifs_in_block();
     test_comments_and_whitespace();
+    test_else_if_short_circuit();
     puts("if tests passed");
     return 0;
 }
