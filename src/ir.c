@@ -66,6 +66,9 @@ static void print_instruction(FILE *stream, const IrInstruction *instruction){
     case IR_RETURN:
         fprintf(stream, "    return %%%d\n", instruction->source1);
         break;
+    case IR_MOV:
+        fprintf(stream, "    %%%d = mov %%%d\n", instruction->destination, instruction->source1);
+        break;
     }
 }
 void ir_print(FILE *stream, const IrModule *module){
