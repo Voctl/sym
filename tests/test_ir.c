@@ -81,11 +81,14 @@ static void test_constant_lowering(void){
     assert(main_fn->instruction_count >= 2);
     assert(main_fn->instructions[0].op == IR_CONST);
     assert(main_fn->instructions[0].destination == 0);
-    assert(main_fn->instructions[0].constant_value == 10.0);
-    assert(main_fn->instructions[1].op == IR_STORE);
+    assert(main_fn->instructions[0].constant_value == 0.0);
+    assert(main_fn->instructions[1].op == IR_CONST);
+    assert(main_fn->instructions[1].destination == 1);
+    assert(main_fn->instructions[1].constant_value == 10.0);
+    assert(main_fn->instructions[2].op == IR_STORE);
     char *text = printed(module);
-    assert(strstr(text, "%0 = const 10") != NULL);
-    assert(strstr(text, "store x, %0") != NULL);
+    assert(strstr(text, "%1 = const 10") != NULL);
+    assert(strstr(text, "store x, %1") != NULL);
     free(text);
     ir_module_free(module);
 }
@@ -95,14 +98,14 @@ static void test_arithmetic_lowering(void){
     assert(main_fn != NULL);
     assert(count_op(main_fn, IR_CONST) == 2);
     assert(count_op(main_fn, IR_BINARY) == 2);
-    assert(main_fn->instructions[0].op == IR_LOAD);
-    assert(strcmp(main_fn->instructions[0].name, "x") == 0);
-    assert(main_fn->instructions[3].op == IR_BINARY);
-    assert(main_fn->instructions[3].binary_op == BINARY_MUL);
+    assert(main_fn->instructions[1].op == IR_LOAD);
+    assert(strcmp(main_fn->instructions[1].name, "x") == 0);
     assert(main_fn->instructions[4].op == IR_BINARY);
-    assert(main_fn->instructions[4].binary_op == BINARY_ADD);
+    assert(main_fn->instructions[4].binary_op == BINARY_MUL);
+    assert(main_fn->instructions[5].op == IR_BINARY);
+    assert(main_fn->instructions[5].binary_op == BINARY_ADD);
     char *text = printed(module);
-    assert(strstr(text, "%3 = * %1, %2") != NULL);
+    assert(strstr(text, "%4 = * %2, %3") != NULL);
     free(text);
     ir_module_free(module);
 }
@@ -110,8 +113,8 @@ static void test_task_example_program(void){
     IrModule *module = lower_ok("{ let x = 10; let y = 20; let z = x + y * 2; z }");
     char *text = printed(module);
     assert(strstr(text, "function main():") != NULL);
-    assert(strstr(text, "%0 = const 10") != NULL);
-    assert(strstr(text, "%1 = const 20") != NULL);
+    assert(strstr(text, "%1 = const 10") != NULL);
+    assert(strstr(text, "%2 = const 20") != NULL);
     assert(strstr(text, "store z, %") != NULL);
     assert(strstr(text, "return %") != NULL);
     free(text);
@@ -327,7 +330,7 @@ static void test_expression_bodied_function(void){
 static void test_printer_format(void){
     IrModule *module = lower_ok("42");
     char *text = printed(module);
-    assert(strcmp(text, "function main():\n    %0 = const 42\n    return %0\n") == 0);
+    assert(strcmp(text, "function main():\n    %0 = const 0\n    %1 = const 42\n    return %0\n") == 0);
     free(text);
     ir_module_free(module);
 }
@@ -471,8 +474,8 @@ static void test_argument_evaluation_order(void){
 static void test_constant_values(void){
     IrModule *module = lower_ok("{ let a = 2.5; let b = -3; a }");
     const IrFunction *main_fn = find_function(module, "main");
-    assert(main_fn->instructions[0].op == IR_CONST);
-    assert(main_fn->instructions[0].constant_value == 2.5);
+    assert(main_fn->instructions[1].op == IR_CONST);
+    assert(main_fn->instructions[1].constant_value == 2.5);
     char *text = printed(module);
     assert(strstr(text, "const 2.5") != NULL);
     free(text);

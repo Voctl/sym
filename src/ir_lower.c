@@ -14,6 +14,7 @@ typedef struct {
     size_t function_index;
     int next_temp;
     int next_label;
+    int result_temp;
     int last_temp;
     int has_last;
     IrLowerStatus status;
@@ -241,6 +242,22 @@ static void lower_logical_expr(Lowerer *ctx, const Expr *expr, int *result){
     }
     if (ctx->status == IR_LOWER_OK)
         *result = destination;
+}
+static void init_result_temp(Lowerer *ctx){
+    ctx->result_temp = new_temp(ctx);
+    if (ctx->result_temp < 0)
+        return;
+    emit_const(ctx, ctx->result_temp, 0.0);
+}
+static void emit_mov(Lowerer *ctx, int destination, int source){
+    IrInstruction *instruction = make_instruction(IR_MOV);
+    if (!instruction){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return;
+    }
+    instruction->destination = destination;
+    instruction->source1 = source;
+    emit(ctx, instruction);
 }
 static void lower_binary_expr(Lowerer *ctx, const Expr *expr, int *result){
     int left = -1;
@@ -583,6 +600,8 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         child.module = ctx->module;
         child.function_index = index;
         child.last_temp = -1;
+        child.result_temp = -1;
+        init_result_temp(&child);
         lower_stmt(&child, stmt->as.function.body);
         finish_function(&child);
         if (child.status != IR_LOWER_OK)
@@ -597,19 +616,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
 static void finish_function(Lowerer *ctx){
     if (ctx->status != IR_LOWER_OK)
         return;
-    int returned = ctx->last_temp;
-    if (!ctx->has_last){
-        returned = new_temp(ctx);
-        if (returned < 0)
-            return;
-        IrInstruction *constant = make_instruction(IR_CONST);
-        if (!constant){
-            ctx->status = IR_LOWER_OUT_OF_MEMORY;
-            return;
-        }
-        constant->destination = returned;
-        emit(ctx, constant);
-    }
+    int returned = ctx->result_temp;
     IrInstruction *instruction = make_instruction(IR_RETURN);
     if (!instruction){
         ctx->status = IR_LOWER_OUT_OF_MEMORY;
@@ -637,6 +644,8 @@ IrLowerStatus ir_lower_statement(const Stmt *statement, IrModule **result){
     ctx.module = module;
     ctx.function_index = index;
     ctx.last_temp = -1;
+    ctx.result_temp = -1;
+    init_result_temp(&ctx);
     lower_stmt(&ctx, statement);
     finish_function(&ctx);
     if (ctx.status != IR_LOWER_OK){
