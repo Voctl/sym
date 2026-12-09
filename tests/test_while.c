@@ -237,6 +237,16 @@ static void test_manual_ownership(void){
     environment_free(&env);
     stmt_free(loop);
 }
+static void test_assignment_after_loop(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let i = 0", &result) == EVAL_OK);
+    assert(run(&env, "while (i < 3) { i = i + 1 }", &result) == EVAL_OK);
+    assert(run(&env, "i = 100", &result) == EVAL_OK && result == 100);
+    assert(run(&env, "i", &result) == EVAL_OK && result == 100);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -258,6 +268,7 @@ int main(void){
     test_invalid_assignment_targets();
     test_ast_structure();
     test_manual_ownership();
+    test_assignment_after_loop();
     puts("while tests passed");
     return 0;
 }
