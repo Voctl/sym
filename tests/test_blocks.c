@@ -362,6 +362,10 @@ static void test_let_initializer_error_cleanup(void){
     assert(run(&env, "x", &result) == EVAL_OK && result == 1);
     environment_free(&env);
 }
+static void test_newline_separated_statements(void){
+    check("{\nlet x = 3\nlet y = 4\nx * y\n}", 12);
+    check("{ let x = 3\nx < 5 && x > 1 }", 1);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -403,6 +407,7 @@ int main(void){
     test_nested_block_result();
     test_task_scope_example();
     test_let_initializer_error_cleanup();
+    test_newline_separated_statements();
     puts("block tests passed");
     return 0;
 }
