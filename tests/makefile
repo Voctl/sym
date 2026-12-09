@@ -1,35 +1,39 @@
-
 CC = gcc
 
 CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -g
 CPPFLAGS = -I../include
 LDLIBS = -lm
 
-# take automatically every test files
+# Automatically discover all test source files.
 TEST_SOURCES := $(wildcard test_*.c)
-TEST_BINS := $(TEST_SOURCES:.c=)
+BUILD_DIR := .build
+TEST_BINS := $(patsubst %.c,$(BUILD_DIR)/%,$(TEST_SOURCES))
 
-# except entry point include all program files
+# Include every project source except the program entry point.
 CORE_SOURCES := $(filter-out ../src/main.c,$(wildcard ../src/*.c))
+
 .PHONY: all test clean
+
 all: test
 
-# build && run
 ifeq ($(strip $(TEST_SOURCES)),)
 test:
-	@echo "test files not found"
+	@echo "No test files found."
 else
 test: $(TEST_BINS)
 	@set -e; \
 	for t in $(TEST_BINS); do \
-		printf "\n=> Running %s\n" "$$t"; \
+		printf "\n==> Running %s\n" "$$t"; \
 		./$$t; \
 	done
 endif
 
-# my generic rule for every test
-%: %.c $(CORE_SOURCES)
+$(BUILD_DIR):
+	mkdir -p $(BUILD_DIR)
+
+# Generic rule for every test executable.
+$(BUILD_DIR)/%: %.c $(CORE_SOURCES) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(CORE_SOURCES) -o $@ $(LDLIBS)
 
 clean:
-	rm -f $(TEST_BINS)
+	rm -rf $(BUILD_DIR)
