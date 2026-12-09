@@ -96,6 +96,10 @@ static void test_function_execution(void){
     check_both("{ fn no_return() { let x = 5; x + 1 } no_return() }", 6);
     check_both("{ fn bare() { return } bare() }", 0);
 }
+static void test_recursive_execution(void){
+    check_both("{ fn fact(n) { if (n <= 1) { return 1 } return n * fact(n - 1) } fact(5) }", 120);
+    check_both("{ fn fib(n) { if (n < 2) { return n } return fib(n - 1) + fib(n - 2) } fib(10) }", 55);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -104,6 +108,7 @@ int main(void){
     test_while_execution();
     test_short_circuit_execution();
     test_function_execution();
+    test_recursive_execution();
     puts("ir interpreter tests passed");
     return 0;
 }
