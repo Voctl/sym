@@ -222,6 +222,53 @@ static void frame_free(Frame *frame){
         free(frame->variables[i].name);
     free(frame->variables);
 }
+static IrInterpreterStatus apply_unary(UnaryOp op, double value, double *result){
+    switch (op){
+    case UNARY_POSITIVE:
+        *result = value;
+        return IR_INTERPRETER_OK;
+    case UNARY_NEGATIVE:
+        *result = -value;
+        return IR_INTERPRETER_OK;
+    case UNARY_NOT:
+        *result = value == 0.0 ? 1.0 : 0.0;
+        return IR_INTERPRETER_OK;
+    }
+    return IR_INTERPRETER_INVALID_IR;
+}
+static IrInterpreterStatus apply_binary(BinaryOp op, double left, double right, double *result){
+    double value = 0.0;
+    switch (op){
+    case BINARY_ADD: value = left + right; break;
+    case BINARY_SUB: value = left - right; break;
+    case BINARY_MUL: value = left * right; break;
+    case BINARY_DIV:
+        if (right == 0.0)
+            return IR_INTERPRETER_RUNTIME_ERROR;
+        value = left / right;
+        break;
+    case BINARY_POW:
+        errno = 0;
+        value = pow(left, right);
+        if (errno == EDOM || errno == ERANGE)
+            return IR_INTERPRETER_RUNTIME_ERROR;
+        break;
+    case BINARY_EQ: value = left == right ? 1.0 : 0.0; break;
+    case BINARY_NE: value = left != right ? 1.0 : 0.0; break;
+    case BINARY_LT: value = left < right ? 1.0 : 0.0; break;
+    case BINARY_LE: value = left <= right ? 1.0 : 0.0; break;
+    case BINARY_GT: value = left > right ? 1.0 : 0.0; break;
+    case BINARY_GE: value = left >= right ? 1.0 : 0.0; break;
+    case BINARY_AND: value = left != 0.0 && right != 0.0 ? 1.0 : 0.0; break;
+    case BINARY_OR: value = left != 0.0 || right != 0.0 ? 1.0 : 0.0; break;
+    default:
+        return IR_INTERPRETER_INVALID_IR;
+    }
+    if (!isfinite(value))
+        return IR_INTERPRETER_RUNTIME_ERROR;
+    *result = value;
+    return IR_INTERPRETER_OK;
+}
 static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, const double *arguments, size_t argument_count, unsigned depth, double *result);
 static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, const double *arguments, size_t argument_count, unsigned depth, double *result){
     Frame frame;
@@ -298,6 +345,22 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
                 break;
             }
             pc = temp_get(&frame, instruction->source1) != 0.0 ? target->index : pc + 1;
+            break;
+        }
+        case IR_UNARY: {
+            double value = 0.0;
+            status = apply_unary(instruction->unary_op, temp_get(&frame, instruction->source1), &value);
+            if (status == IR_INTERPRETER_OK)
+                temp_set(&frame, instruction->destination, value);
+            pc++;
+            break;
+        }
+        case IR_BINARY: {
+            double value = 0.0;
+            status = apply_binary(instruction->binary_op, temp_get(&frame, instruction->source1), temp_get(&frame, instruction->source2), &value);
+            if (status == IR_INTERPRETER_OK)
+                temp_set(&frame, instruction->destination, value);
+            pc++;
             break;
         }
         case IR_RETURN:
