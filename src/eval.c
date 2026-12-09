@@ -9,6 +9,7 @@
 #include "eval.h"
 
 #define MAX_EVAL_DEPTH 256
+#define MAX_STMT_DEPTH 256
 
 typedef double (*MathFunction)(double);
 
@@ -212,9 +213,15 @@ EvalStatus eval_expression(const Expr *expr, const Environment *env, double *res
     return eval_node(expr, env, result, 0);
 }
 
+static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double *result, unsigned depth);
 EvalStatus eval_statement(const Stmt *stmt, Environment *env, double *result){
+    return eval_statement_node(stmt, env, result, 0);
+}
+static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double *result, unsigned depth){
     if (!stmt || !env || !result)
         return EVAL_INVALID_EXPRESSION;
+    if (depth > MAX_STMT_DEPTH)
+        return EVAL_RECURSION_LIMIT;
     switch (stmt->kind){
     case STMT_EXPRESSION:
         return eval_node(stmt->as.expression, env, result, 0);
@@ -242,7 +249,7 @@ EvalStatus eval_statement(const Stmt *stmt, Environment *env, double *result){
         for (size_t i = 0; i < stmt->as.block.statement_count; i++){
             const Stmt *child = stmt->as.block.statements[i];
             double child_result = 0.0;
-            status = eval_statement(child, &local, &child_result);
+            status = eval_statement_node(child, &local, &child_result, depth + 1);
             if (status != EVAL_OK)
                 break;
             if (child->kind == STMT_EXPRESSION || child->kind == STMT_BLOCK)
