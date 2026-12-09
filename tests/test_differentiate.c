@@ -116,6 +116,11 @@ static void test_sin(void){
     check_derivative("sin(2 * x)", "x", 0.5, 0, 2 * cos(1));
     check_derivative("sin(y)", "x", 3, 4, 0);
 }
+static void test_cos(void){
+    check_derivative("cos(x)", "x", 0, 0, 0);
+    check_derivative("cos(x)", "x", 1, 0, -sin(1));
+    check_derivative("cos(3 * x)", "x", 0.5, 0, -3 * sin(1.5));
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -127,6 +132,7 @@ int main(void){
     test_power_rule();
     test_power_rule_constant_exponents();
     test_sin();
+    test_cos();
     puts("differentiation passed");
     return 0;
 }
