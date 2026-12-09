@@ -167,6 +167,18 @@ static void test_chained_operators(void){
     assert(expr->as.binary.left->as.binary.op == BINARY_OR);
     expr_free(expr);
 }
+static void test_with_variables(void){
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 5", &result) == EVAL_OK);
+    assert(run(&env, "x > 3 && x < 10", &result) == EVAL_OK && result == 1);
+    assert(run(&env, "x > 3 && x < 4", &result) == EVAL_OK && result == 0);
+    assert(run(&env, "let flag = true && false", &result) == EVAL_OK && result == 0);
+    assert(run(&env, "flag || x == 5", &result) == EVAL_OK && result == 1);
+    assert(run(&env, "!flag", &result) == EVAL_OK && result == 1);
+    environment_free(&env);
+}
 int main(void){
     test_literals();
     test_not();
@@ -180,6 +192,7 @@ int main(void){
     test_comparison_combinations();
     test_invalid_expressions();
     test_chained_operators();
+    test_with_variables();
     puts("boolean tests passed");
     return 0;
 }
