@@ -467,6 +467,16 @@ static void test_argument_evaluation_order(void){
     assert(call->arguments[0] < call->arguments[1]);
     ir_module_free(module);
 }
+static void test_constant_values(void){
+    IrModule *module = lower_ok("{ let a = 2.5; let b = -3; a }");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(main_fn->instructions[0].op == IR_CONST);
+    assert(main_fn->instructions[0].constant_value == 2.5);
+    char *text = printed(module);
+    assert(strstr(text, "const 2.5") != NULL);
+    free(text);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -501,6 +511,7 @@ int main(void){
     test_while_if_combined();
     test_closure_variable_loads_by_name();
     test_argument_evaluation_order();
+    test_constant_values();
     puts("ir tests passed");
     return 0;
 }
