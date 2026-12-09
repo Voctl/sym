@@ -15,7 +15,8 @@
  *  DECLARE: variable_id, source1, name (creates the binding)
  *  UNARY: destination, source1, unary_op
  *  BINARY: destination, source1, source2, binary_op
- *  CALL: destination, name, arguments[]
+ *  CALL: destination, function_id, name, arguments[]
+ *        function_id >= 0: user call by id; function_id == -1: builtin by name
  *  LABEL: label                   JUMP: label
  *  BRANCH: source1, label (jump when source1 != 0)
  *  RETURN: source1
@@ -45,6 +46,7 @@ typedef struct {
     int source2;
     int label;
     int variable_id;
+    int function_id;
     double constant_value;
     char *name;
     UnaryOp unary_op;
@@ -53,6 +55,7 @@ typedef struct {
     size_t argument_count;
 } IrInstruction;
 typedef struct {
+    int id;
     char *name;
     char **parameters;
     size_t parameter_count;
