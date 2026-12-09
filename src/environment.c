@@ -150,7 +150,7 @@ int environment_set(Environment *env, const char *name, double value){
 int environment_assign(Environment *env, const char *name, double value){
     if (!env || !name)
         return 0;
-    for (Environment *scope = env; scope; scope = scope->parent){
+    for (Environment *scope = env; scope; scope = (Environment *)scope->parent){
         for (size_t i = 0; i < scope->count; i++){
             if (strcmp(scope->entries[i].name, name) == 0){
                 scope->entries[i].value = value;
