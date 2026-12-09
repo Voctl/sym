@@ -392,6 +392,10 @@ static void test_return_in_deep_blocks(void){
     strcat(source, " } f() }");
     check(source, 42);
 }
+static void test_function_without_return_uses_last_value(void){
+    check("{ fn count() { let i = 0; while (i < 3) { i = i + 1; i * 2 } } count() }", 6);
+    check("{ fn f() { if (true) { 11 } } f() }", 11);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -429,6 +433,7 @@ int main(void){
     test_repeated_parse_and_free();
     test_return_prefixed_identifier();
     test_return_in_deep_blocks();
+    test_function_without_return_uses_last_value();
     puts("return tests passed");
     return 0;
 }
