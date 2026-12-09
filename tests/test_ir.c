@@ -435,6 +435,13 @@ static void test_shadowing_stores(void){
     free(text);
     ir_module_free(module);
 }
+static void test_while_if_combined(void){
+    IrModule *module = lower_ok("{ let i = 0; while (i < 3) { if (i == 1) { i = 9 } i = i + 1 } }");
+    const IrFunction *main_fn = find_function(module, "main");
+    assert(count_op(main_fn, IR_BRANCH) == 2);
+    assert(count_op(main_fn, IR_LABEL) == 5);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -466,6 +473,7 @@ int main(void){
     test_unknown_expression_kind();
     test_null_symbol_name();
     test_shadowing_stores();
+    test_while_if_combined();
     puts("ir tests passed");
     return 0;
 }
