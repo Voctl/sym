@@ -123,6 +123,17 @@ static void test_recursion_limit(void){
     check_status("{ fn loop(x) { return loop(x) } loop(1) }", IR_INTERPRETER_RECURSION_LIMIT);
     check_status("{ fn loop(x) = loop(x); loop(1) }", IR_INTERPRETER_RECURSION_LIMIT);
 }
+static void test_invalid_ir_rejected(void){
+    double result = 0.0;
+    assert(ir_interpret(NULL, &result) == IR_INTERPRETER_INVALID_MODULE);
+    assert(ir_interpret(NULL, NULL) == IR_INTERPRETER_INVALID_MODULE);
+    IrModule *module = ir_module_new();
+    assert(module != NULL);
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_UNDEFINED_FUNCTION);
+    ir_module_free(module);
+    assert(strcmp(ir_interpreter_status_string(IR_INTERPRETER_LOOP_LIMIT), "loop limit exceeded") == 0);
+    assert(strcmp(ir_interpreter_status_string(IR_INTERPRETER_OK), "ok") == 0);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -136,6 +147,7 @@ int main(void){
     test_runtime_errors();
     test_infinite_loop_limit();
     test_recursion_limit();
+    test_invalid_ir_rejected();
     puts("ir interpreter tests passed");
     return 0;
 }
