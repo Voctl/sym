@@ -215,6 +215,14 @@ static void test_deep_nested_ifs(void){
         strcat(ok, " }");
     check(ok, 42);
 }
+static void test_else_if_recursion_limit(void){
+    char source[8192];
+    strcpy(source, "");
+    for (int i = 0; i < 300; i++)
+        strcat(source, "if (false) { 0 } else ");
+    strcat(source, "{ 9 }");
+    check_status(source, EVAL_RECURSION_LIMIT);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -235,6 +243,7 @@ int main(void){
     test_empty_branches();
     test_manual_if_ownership();
     test_deep_nested_ifs();
+    test_else_if_recursion_limit();
     puts("if tests passed");
     return 0;
 }
