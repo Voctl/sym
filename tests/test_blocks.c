@@ -338,6 +338,10 @@ static void test_more_syntax_errors(void){
 static void test_recursive_function_in_block(void){
     check("{ fn ping(n) = n <= 0 || ping(n - 1); ping(10) }", 1);
 }
+static void test_nested_block_result(void){
+    check("{ let x = 2; { x * 10 } }", 20);
+    check("{ let x = 2; { let x = 3; x } }", 3);
+}
 int main(void){
     test_empty_block();
     test_single_expression_block();
@@ -376,6 +380,7 @@ int main(void){
     test_nested_block_in_middle();
     test_more_syntax_errors();
     test_recursive_function_in_block();
+    test_nested_block_result();
     puts("block tests passed");
     return 0;
 }
