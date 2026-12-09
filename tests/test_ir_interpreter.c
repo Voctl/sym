@@ -283,6 +283,28 @@ static void test_manual_loop_execution(void){
     assert(result == 3.0);
     ir_module_free(module);
 }
+static void test_duplicate_functions_invalid_ir(void){
+    IrModule *module = manual_module(2);
+    module->functions[0].instructions[1].op = IR_RETURN;
+    module->functions[0].instructions[1].source1 = 0;
+    IrFunction *functions = calloc(2, sizeof(*functions));
+    assert(functions != NULL);
+    functions[0] = module->functions[0];
+    functions[1].name = malloc(5);
+    assert(functions[1].name != NULL);
+    memcpy(functions[1].name, "main", 5);
+    functions[1].instructions = calloc(2, sizeof(IrInstruction));
+    assert(functions[1].instructions != NULL);
+    functions[1].instruction_count = 2;
+    functions[1].instructions[0].op = IR_CONST;
+    functions[1].instructions[1].op = IR_RETURN;
+    free(module->functions);
+    module->functions = functions;
+    module->function_count = 2;
+    double result = 0.0;
+    assert(ir_interpret(module, &result) == IR_INTERPRETER_INVALID_IR);
+    ir_module_free(module);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -314,6 +336,7 @@ int main(void){
     test_deep_recursion_below_limit();
     test_large_loop_below_step_limit();
     test_manual_loop_execution();
+    test_duplicate_functions_invalid_ir();
     puts("ir interpreter tests passed");
     return 0;
 }
