@@ -11,6 +11,7 @@
 #include "ir.h"
 #include "ir_lower.h"
 #include "ir_interpreter.h"
+#include "semantic.h"
 static Stmt *parse_stmt(const char *source){
     Lexer lexer;
     Parser parser;
@@ -409,6 +410,12 @@ static void test_parameter_shadowed_in_block(void){
 static void test_recursive_parameter_independence(void){
     check_both("{ fn sum(n) { if (n == 0) { return 0 } return n + sum(n - 1) } sum(20) }", 210);
 }
+static void test_invalid_assignment_pipeline(void){
+    Stmt *stmt = parse_stmt("y = 10");
+    assert(semantic_analyze(stmt) == SEMANTIC_INVALID_ASSIGNMENT);
+    stmt_free(stmt);
+    check_lower_invalid("y = 10");
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -461,6 +468,7 @@ int main(void){
     test_function_locals_isolated();
     test_parameter_shadowed_in_block();
     test_recursive_parameter_independence();
+    test_invalid_assignment_pipeline();
     puts("ir interpreter tests passed");
     return 0;
 }
