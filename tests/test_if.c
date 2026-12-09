@@ -79,6 +79,13 @@ static void test_short_circuit_conditions(void){
     check("if (true || (1 / 0)) { 1 }", 1);
     check("if (false && (1 / 0)) { 1 }", 0);
 }
+static void test_unselected_branch_not_evaluated(void){
+    check("if (true) { 1 } else { undefined_symbol }", 1);
+    check("if (false) { undefined_symbol } else { 2 }", 2);
+    check("if (true) { 1 } else { 1 / 0 }", 1);
+    check("if (false) { 1 / 0 } else { 2 }", 2);
+    check("if (false) { sqrt(-1) }", 0);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -86,6 +93,7 @@ int main(void){
     test_logical_conditions();
     test_nonzero_conditions();
     test_short_circuit_conditions();
+    test_unselected_branch_not_evaluated();
     puts("if tests passed");
     return 0;
 }
