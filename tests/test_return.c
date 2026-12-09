@@ -249,6 +249,15 @@ static void test_manual_return_ownership(void){
     environment_free(&env);
     stmt_free(fn);
 }
+static void test_closure_in_block(void){
+    check("{ let base = 100; fn addbase(x) { return x + base } addbase(1) }", 101);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "{ let base = 100; fn addbase(x) { return x + base }; addbase(1) }", &result) == EVAL_OK && result == 101);
+    assert(run(&env, "addbase(1)", &result) == EVAL_UNKNOWN_FUNCTION);
+    environment_free(&env);
+}
 int main(void){
     test_return_outside_function();
     test_expression_bodied_preserved();
@@ -269,6 +278,7 @@ int main(void){
     test_loop_limit_inside_function();
     test_function_ast_structure();
     test_manual_return_ownership();
+    test_closure_in_block();
     puts("return tests passed");
     return 0;
 }
