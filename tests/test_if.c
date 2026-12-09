@@ -50,8 +50,14 @@ static void test_true_false_conditions(void){
     assert(stmt->as.if_statement.else_branch == NULL);
     stmt_free(stmt);
 }
+static void test_else_branch(void){
+    check("if (true) { 1 } else { 2 }", 1);
+    check("if (false) { 1 } else { 2 }", 2);
+    check("if (0) { 1 } else { 2 }", 2);
+}
 int main(void){
     test_true_false_conditions();
+    test_else_branch();
     puts("if tests passed");
     return 0;
 }
