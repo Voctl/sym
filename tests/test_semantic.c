@@ -356,6 +356,9 @@ static void test_parameter_shadows_outer(void){
     check_semantic("{ let x = 1; fn f(x) { return x } f(2) }", SEMANTIC_OK);
     check_semantic("fn f(f) { return f }", SEMANTIC_OK);
 }
+static void test_combined_control_flow(void){
+    check_semantic("fn f(n) { let i = 0; let acc = 0; while (i < n) { if (i == 3) { return acc } acc = acc + i; i = i + 1 } return acc }", SEMANTIC_OK);
+}
 int main(void){
     test_valid_and_undefined_variables();
     test_analyze_in_environment();
@@ -396,6 +399,7 @@ int main(void){
     test_invalid_assignment_name();
     test_null_expression_operand();
     test_parameter_shadows_outer();
+    test_combined_control_flow();
     puts("semantic tests passed");
     return 0;
 }
