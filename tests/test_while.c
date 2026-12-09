@@ -348,6 +348,16 @@ static void test_while_token(void){
     assert(lexer_next_token(&lexer).kind == TOKEN_WHILE);
     assert(lexer_next_token(&lexer).kind == TOKEN_IDENT);
 }
+static void test_multiline_examples(void){
+    check("{ let i = 0\nwhile (i < 5) {\n    i = i + 1\n}\ni }", 5);
+    Environment env;
+    double result = 0;
+    environment_init(&env);
+    assert(run(&env, "let x = 10", &result) == EVAL_OK);
+    assert(run(&env, "{\n    x = 20\n}", &result) == EVAL_OK);
+    assert(run(&env, "x", &result) == EVAL_OK && result == 20);
+    environment_free(&env);
+}
 int main(void){
     test_basic_assignment();
     test_reassignment_and_parent_scope();
@@ -382,6 +392,7 @@ int main(void){
     test_while_in_block_result();
     test_assignment_is_not_expression();
     test_while_token();
+    test_multiline_examples();
     puts("while tests passed");
     return 0;
 }
