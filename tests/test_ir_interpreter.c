@@ -203,6 +203,11 @@ static void test_empty_and_explicit_control_returns(void){
     check_both("{ fn f() { 5; {} } }", 0);
     check_both("{ fn f(n) { while (true) { if (n > 0) { return 9 } } return 0 } f(1) }", 9);
 }
+static void test_shadowing_limitation(void){
+    const char *source = "{ let x = 1; { let x = 2 }; x }";
+    assert(eval_ok(source) == 1);
+    assert(interpret_ok(source) == 2);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -223,6 +228,7 @@ int main(void){
     test_result_slot_if_regressions();
     test_result_slot_while_regressions();
     test_empty_and_explicit_control_returns();
+    test_shadowing_limitation();
     puts("ir interpreter tests passed");
     return 0;
 }
