@@ -672,6 +672,9 @@ static void test_two_closures_share_binding(void){
 static void test_three_level_capture(void){
     check_both("{ let v = 40; fn mid() { fn inner() { return v + 2 } return inner() } mid() }", 42);
 }
+static void test_shadowed_capture_binding(void){
+    check_both("{ let x = 1; fn read_outer() { return x } let r = 0; { let x = 2; fn read_inner() { return x } r = read_inner() * 10 + read_outer() } r }", 21);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -747,6 +750,7 @@ int main(void){
     test_closure_modify_captured();
     test_two_closures_share_binding();
     test_three_level_capture();
+    test_shadowed_capture_binding();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
