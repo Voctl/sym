@@ -1100,6 +1100,19 @@ static void test_call_target_ids_sequence(void){
     assert(ids[0] == 1 && ids[1] == 2 && ids[2] == 1);
     ir_module_free(module);
 }
+static void test_forward_call_resolves_predeclared(void){
+    IrModule *module = lower_ok("{ let r = f(); fn f() { return 7 } }");
+    const IrFunction *main_fn = find_function(module, "main");
+    const IrFunction *fn = find_function(module, "f");
+    assert(fn != NULL);
+    int found = 0;
+    for (size_t i = 0; i < main_fn->instruction_count; i++){
+        if (main_fn->instructions[i].op == IR_CALL && main_fn->instructions[i].function_id == fn->id)
+            found = 1;
+    }
+    assert(found);
+    ir_module_free(module);
+}
 int main(void){
     test_module_construction();
     test_constant_lowering();
@@ -1194,6 +1207,7 @@ int main(void){
     test_loop_assignment_ids();
     test_function_ids_deterministic();
     test_call_target_ids_sequence();
+    test_forward_call_resolves_predeclared();
     puts("ir tests passed");
     return 0;
 }
