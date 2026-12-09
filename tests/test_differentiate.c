@@ -181,6 +181,21 @@ static void test_chain_rule(void){
     check_derivative("log(x ^ 2)", "x", 2, 0, 1);
     check_derivative("sqrt(x + 5)", "x", 4, 0, 1.0 / 6);
 }
+static void test_input_unchanged_and_derivative_independent(void){
+    Expr *expr = parse("x * x");
+    Expr *derivative = NULL;
+    assert(expr_differentiate(expr, "x", &derivative) == DIFF_OK);
+    assert(expr->kind == EXPR_BINARY && expr->as.binary.op == BINARY_MUL);
+    expr_free(expr);
+    Environment env;
+    environment_init(&env);
+    assert(environment_set(&env, "x", 4));
+    double value = 0;
+    assert(eval_expression(derivative, &env, &value) == EVAL_OK);
+    assert(value == 8);
+    environment_free(&env);
+    expr_free(derivative);
+}
 int main(void){
     test_invalid_arguments();
     test_constants();
@@ -201,6 +216,7 @@ int main(void){
     test_simplified_examples();
     test_unsupported_expressions();
     test_chain_rule();
+    test_input_unchanged_and_derivative_independent();
     puts("differentiation passed");
     return 0;
 }
