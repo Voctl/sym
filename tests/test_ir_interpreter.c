@@ -586,6 +586,9 @@ static void test_manual_missing_call_target(void){
     assert(ir_interpret(module, &result) == IR_INTERPRETER_INVALID_IR);
     ir_module_free(module);
 }
+static void test_function_defined_in_loop(void){
+    check_both("{ let total = 0; let i = 0; while (i < 2) { fn pick() { return 10 } total = total + pick(); i = i + 1 } total }", 20);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -641,6 +644,7 @@ int main(void){
     test_manual_builtin_execution();
     test_user_call_id_overrides_debug_name();
     test_manual_missing_call_target();
+    test_function_defined_in_loop();
     test_nested_shadowing_execution();
     test_assignment_to_outer_execution();
     test_independent_declarations_execution();
