@@ -232,6 +232,11 @@ static void test_functions_with_if(void){
     assert(run(&env, "{ fn double(x) = x * 2; if (double(3) == 6) { double(10) } }", &result) == EVAL_OK && result == 20);
     environment_free(&env);
 }
+static void test_multiline_examples(void){
+    check("if (true) {\n    10 + 1\n}", 11);
+    check("if (false) {\n    10 + 1\n} else {\n    10 - 1\n}", 9);
+    check("if (true) {\nif (false) {\n3\n} else {\n2\n}\n} else {\n1\n}", 2);
+}
 int main(void){
     test_true_false_conditions();
     test_else_branch();
@@ -254,6 +259,7 @@ int main(void){
     test_deep_nested_ifs();
     test_else_if_recursion_limit();
     test_functions_with_if();
+    test_multiline_examples();
     puts("if tests passed");
     return 0;
 }
