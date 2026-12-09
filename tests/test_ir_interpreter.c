@@ -419,6 +419,9 @@ static void test_invalid_assignment_pipeline(void){
 static void test_sibling_block_variables(void){
     check_both("{ let total = 0; { let x = 10; total = total + x } { let x = 20; total = total + x } total }", 30);
 }
+static void test_assign_to_parameter_in_block(void){
+    check_both("{ fn f(x) { { x = x + 1 } return x } f(41) }", 42);
+}
 int main(void){
     test_constants_and_arithmetic();
     test_unary_comparison_logical();
@@ -473,6 +476,7 @@ int main(void){
     test_recursive_parameter_independence();
     test_invalid_assignment_pipeline();
     test_sibling_block_variables();
+    test_assign_to_parameter_in_block();
     puts("ir interpreter tests passed");
     return 0;
 }
