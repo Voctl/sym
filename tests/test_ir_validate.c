@@ -1,0 +1,87 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "parser.h"
+#include "tokenizer.h"
+#include "ast.h"
+#include "ir.h"
+#include "ir_lower.h"
+#include "ir_validate.h"
+static char *dup_text(const char *text){
+    size_t length = strlen(text);
+    char *copy = malloc(length + 1);
+    assert(copy != NULL);
+    memcpy(copy, text, length + 1);
+    return copy;
+}
+static Stmt *parse_stmt(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    return stmt;
+}
+static IrModule *lower_ok(const char *source){
+    Stmt *stmt = parse_stmt(source);
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    assert(module != NULL);
+    stmt_free(stmt);
+    return module;
+}
+static IrModule *manual_module(size_t instruction_count){
+    IrModule *module = ir_module_new();
+    assert(module != NULL);
+    module->functions = calloc(1, sizeof(*module->functions));
+    assert(module->functions != NULL);
+    module->function_count = 1;
+    IrFunction *fn = &module->functions[0];
+    fn->name = dup_text("main");
+    if (instruction_count){
+        fn->instructions = calloc(instruction_count, sizeof(*fn->instructions));
+        assert(fn->instructions != NULL);
+    }
+    fn->instruction_count = instruction_count;
+    for (size_t i = 0; i < instruction_count; i++){
+        fn->instructions[i].destination = -1;
+        fn->instructions[i].source1 = -1;
+        fn->instructions[i].source2 = -1;
+        fn->instructions[i].label = -1;
+    }
+    return module;
+}
+static IrInstruction *at(IrModule *module, size_t index){
+    return &module->functions[0].instructions[index];
+}
+static void init_result_slot(IrModule *module){
+    IrInstruction *instruction = at(module, 0);
+    instruction->op = IR_CONST;
+    instruction->destination = 0;
+    instruction->constant_value = 0.0;
+}
+static void test_valid_lowered_ir(void){
+    IrModule *module = lower_ok("{ let x = 10; let y = 20; let z = x + y * 2; z }");
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
+static void test_valid_manual_ir(void){
+    IrModule *module = manual_module(3);
+    init_result_slot(module);
+    at(module, 1)->op = IR_CONST;
+    at(module, 1)->destination = 1;
+    at(module, 1)->constant_value = 42.0;
+    at(module, 2)->op = IR_RETURN;
+    at(module, 2)->source1 = 1;
+    assert(ir_validate(module) == IR_VALID_OK);
+    ir_module_free(module);
+}
+int main(void){
+    test_valid_lowered_ir();
+    test_valid_manual_ir();
+    puts("ir validation tests passed");
+    return 0;
+}
