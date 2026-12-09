@@ -7,10 +7,10 @@
 #define TOKENIZER_H_
 #include <stddef.h>
 
-/* yeah so its our first version - 0.1
-   for tokenization, i made a simple tokenization
-   enum for our lexer (i will make lexer future)
- */
+
+/* Token definitions and lexer interface. 2026-12-09.
+ * Today We finished the
+ * first milestone of Lexer implementation */
 
 typedef enum {
     TOKEN_EOF,        /* End of input */
@@ -56,12 +56,19 @@ typedef struct {
     size_t column;        //  1-based source column
 } Token;
 
-// Struct of a Lexer (its very simple for now)
-typedef struct Lexer {
-  const char* source;
-  size_t cursor;
+// Struct of lexer
+typedef struct {
+    const char *source;
+    size_t cursor;
+    size_t line;
+    size_t column;
 } Lexer;
 
+
+// lexer functions
+
+void lexer_init(Lexer *lexer, const char *source);
+Token lexer_next_token(Lexer *lexer);
 
 
 #endif // TOKENIZER_H_
