@@ -513,6 +513,81 @@ static IrOptStatus copy_pass(IrFunction *function){
     free(ids);
     return IR_OPT_OK;
 }
+static void turn_into_mov(IrInstruction *instruction, int source){
+    int destination = instruction->destination;
+    clear_instruction_opt(instruction);
+    instruction->op = IR_MOV;
+    instruction->destination = destination;
+    instruction->source1 = source;
+}
+static IrOptStatus algebraic_pass(IrFunction *function){
+    int *ids = NULL;
+    size_t id_count = 0;
+    IrOptStatus status = collect_temp_ids(function, &ids, &id_count);
+    if (status != IR_OPT_OK)
+        return status;
+    if (!id_count){
+        free(ids);
+        return IR_OPT_OK;
+    }
+    unsigned char *is_const = calloc(id_count, sizeof(*is_const));
+    double *values = calloc(id_count, sizeof(*values));
+    if (!is_const || !values){
+        free(is_const);
+        free(values);
+        free(ids);
+        return IR_OPT_OUT_OF_MEMORY;
+    }
+    for (size_t i = 0; i < function->instruction_count; i++){
+        IrInstruction *instruction = &function->instructions[i];
+        if (is_block_start_opt(function, i))
+            memset(is_const, 0, id_count * sizeof(*is_const));
+        int definition = instruction_definition_opt(instruction);
+        int def_column = definition >= 0 ? temp_column_opt(ids, id_count, definition) : -1;
+        if (instruction->op == IR_BINARY){
+            int left_column = temp_column_opt(ids, id_count, instruction->source1);
+            int right_column = temp_column_opt(ids, id_count, instruction->source2);
+            int left_const = left_column >= 0 && is_const[left_column];
+            int right_const = right_column >= 0 && is_const[right_column];
+            BinaryOp op = instruction->binary_op;
+            if (op == BINARY_SUB && right_const && values[right_column] == 0.0 && !signbit(values[right_column])){
+                int source = instruction->source1;
+                turn_into_mov(instruction, source);
+            } else if (op == BINARY_MUL && right_const && values[right_column] == 1.0){
+                int source = instruction->source1;
+                turn_into_mov(instruction, source);
+            } else if (op == BINARY_MUL && left_const && values[left_column] == 1.0){
+                int source = instruction->source2;
+                turn_into_mov(instruction, source);
+            } else if (op == BINARY_DIV && right_const && values[right_column] == 1.0){
+                int source = instruction->source1;
+                turn_into_mov(instruction, source);
+            }
+        }
+        if (instruction->op == IR_CONST){
+            if (def_column >= 0){
+                is_const[def_column] = 1;
+                values[def_column] = instruction->constant_value;
+            }
+        } else if (instruction->op == IR_MOV){
+            int source_column = temp_column_opt(ids, id_count, instruction->source1);
+            if (def_column >= 0){
+                if (source_column >= 0 && is_const[source_column]){
+                    is_const[def_column] = 1;
+                    values[def_column] = values[source_column];
+                } else {
+                    is_const[def_column] = 0;
+                }
+            }
+        } else if (def_column >= 0){
+            is_const[def_column] = 0;
+        }
+    }
+    free(values);
+    free(is_const);
+    free(ids);
+    return IR_OPT_OK;
+}
 static IrOptStatus optimize_function_inplace(IrFunction *function, const IrOptOptions *options){
     if (options->constant_folding){
         IrOptStatus status = fold_pass(function);
@@ -526,6 +601,11 @@ static IrOptStatus optimize_function_inplace(IrFunction *function, const IrOptOp
     }
     if (options->copy_propagation){
         IrOptStatus status = copy_pass(function);
+        if (status != IR_OPT_OK)
+            return status;
+    }
+    if (options->algebraic){
+        IrOptStatus status = algebraic_pass(function);
         if (status != IR_OPT_OK)
             return status;
     }
