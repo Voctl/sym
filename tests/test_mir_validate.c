@@ -59,8 +59,96 @@ static void test_valid_and_null(void){
     assert(strcmp(mir_validate_status_string(MIR_VALID_UNDEFINED_REGISTER), "undefined register") == 0);
     assert(mir_validate_status_string((MirValidateStatus)999) != NULL);
 }
+static void test_undefined_register_slot_and_kind(void){
+    MirModule *mir = lower_mir("{ let x = 40; x + 2 }");
+    MirInstruction *instruction = find_instruction(mir, MIR_RETURN);
+    assert(instruction != NULL);
+    instruction->source1 = 9999;
+    assert(mir_validate(mir) == MIR_VALID_UNDEFINED_REGISTER);
+    mir_module_free(mir);
+    mir = lower_mir("{ let x = 40; x + 2 }");
+    instruction = find_instruction(mir, MIR_LOAD);
+    assert(instruction != NULL);
+    instruction->slot_id = 9999;
+    assert(mir_validate(mir) == MIR_VALID_UNDEFINED_SLOT);
+    mir_module_free(mir);
+    mir = lower_mir("{ let x = 1; let y = 2; x + y }");
+    instruction = find_instruction(mir, MIR_CONST_FLOAT);
+    assert(instruction != NULL);
+    instruction->op = MIR_CONST_INT;
+    instruction->int_value = 1;
+    assert(mir_validate(mir) == MIR_VALID_INVALID_KIND);
+    mir_module_free(mir);
+}
+static void test_block_structure(void){
+    MirModule *mir = lower_mir("{ let x = 1; if (x > 0) { x = 2 } x }");
+    MirInstruction *instruction = find_instruction(mir, MIR_JUMP);
+    assert(instruction != NULL);
+    instruction->label_id = 9999;
+    assert(mir_validate(mir) == MIR_VALID_UNDEFINED_LABEL);
+    mir_module_free(mir);
+    mir = lower_mir("{ let x = 1; x + 1 }");
+    MirFunction *main_fn = find_function_mut(mir, "main");
+    assert(main_fn->blocks[0].instruction_count > 1);
+    main_fn->blocks[0].instructions[0].op = MIR_RETURN;
+    assert(mir_validate(mir) == MIR_VALID_INVALID_BLOCK);
+    mir_module_free(mir);
+    mir = lower_mir("{ let x = 1; x + 1 }");
+    main_fn = find_function_mut(mir, "main");
+    main_fn->blocks[0].instructions[main_fn->blocks[0].instruction_count - 1].op = MIR_MOV;
+    assert(mir_validate(mir) == MIR_VALID_INVALID_BLOCK);
+    mir_module_free(mir);
+    mir = lower_mir("{ let x = 1; if (x > 0) { x = 2 } x }");
+    main_fn = find_function_mut(mir, "main");
+    int cleared = 0;
+    for (size_t b = 0; b < main_fn->block_count && !cleared; b++){
+        MirBasicBlock *block = &main_fn->blocks[b];
+        if (block->instructions[block->instruction_count - 1].op == MIR_JUMP){
+            block->successor_count = 0;
+            cleared = 1;
+        }
+    }
+    assert(cleared);
+    assert(mir_validate(mir) == MIR_VALID_INVALID_BLOCK);
+    mir_module_free(mir);
+}
+static void test_function_and_call_metadata(void){
+    MirModule *mir = lower_mir("{ fn f(x) { return x } f(1) }");
+    MirFunction *main_fn = find_function_mut(mir, "main");
+    MirFunction *f_fn = find_function_mut(mir, "f");
+    f_fn->id = main_fn->id;
+    assert(mir_validate(mir) == MIR_VALID_INVALID_FUNCTION);
+    mir_module_free(mir);
+    mir = lower_mir("{ fn f(x, y) { return x + y } f(1, 2) }");
+    f_fn = find_function_mut(mir, "f");
+    assert(f_fn->parameter_count == 2);
+    f_fn->parameters[1].vreg = f_fn->parameters[0].vreg;
+    assert(mir_validate(mir) == MIR_VALID_INVALID_FUNCTION);
+    mir_module_free(mir);
+    mir = lower_mir("{ fn f(x) { return x } f(1) }");
+    MirInstruction *call = find_instruction(mir, MIR_CALL);
+    assert(call != NULL && call->argument_count == 1);
+    call->argument_count = 0;
+    assert(mir_validate(mir) == MIR_VALID_INVALID_CALL);
+    mir_module_free(mir);
+    mir = lower_mir("{ fn f(x) { return x } f(1) }");
+    call = find_instruction(mir, MIR_CALL);
+    assert(call != NULL);
+    call->function_id = 9999;
+    assert(mir_validate(mir) == MIR_VALID_INVALID_CALL);
+    mir_module_free(mir);
+    mir = lower_mir("{ let x = pow(2, 3); x }");
+    call = find_instruction(mir, MIR_CALL);
+    assert(call != NULL && call->function_id == -1);
+    call->argument_count = 1;
+    assert(mir_validate(mir) == MIR_VALID_INVALID_CALL);
+    mir_module_free(mir);
+}
 int main(void){
     test_valid_and_null();
+    test_undefined_register_slot_and_kind();
+    test_block_structure();
+    test_function_and_call_metadata();
     puts("mir validation tests passed");
     return 0;
 }
