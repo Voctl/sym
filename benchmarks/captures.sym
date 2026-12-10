@@ -1,0 +1,1 @@
+{ let c = 0; fn inc() { c = c + 1; return c } let acc = 0; let i = 0; while (i < 500000) { acc = acc + inc(); i = i + 1 } acc }

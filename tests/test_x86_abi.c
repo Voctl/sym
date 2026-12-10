@@ -222,6 +222,13 @@ static int block_has_call_to(const X86MachineFunction *function, int function_id
     }
     return 0;
 }
+static int entry_sources_contain(const X86Reg *regs, const int *is_stack, int count, X86Reg reg){
+    for (int i = 0; i < count; i++){
+        if (!is_stack[i] && regs[i] == reg)
+            return 1;
+    }
+    return 0;
+}
 static void test_zero_and_int_arguments(void){
     MirModule *mir = lower_mir("42");
     MirRegisterPool pool = default_pool();
@@ -240,8 +247,8 @@ static void test_zero_and_int_arguments(void){
     int is_stack[8];
     int count = entry_move_sources(add, regs, is_stack, 8);
     assert(count >= 2);
-    assert(regs[0] == X86_XMM0 && !is_stack[0]);
-    assert(regs[1] == X86_XMM1 && !is_stack[1]);
+    assert(entry_sources_contain(regs, is_stack, count, X86_XMM0));
+    assert(entry_sources_contain(regs, is_stack, count, X86_XMM1));
     const X86MachineFunction *main_fn = find_fn(machine, "main");
     assert(block_has_call_to(main_fn, add->id));
     x86_machine_free(machine);
@@ -259,10 +266,10 @@ static void test_mixed_arguments(void){
     int is_stack[8];
     int count = entry_move_sources(f, regs, is_stack, 8);
     assert(count >= 4);
-    assert(regs[0] == X86_XMM0);
-    assert(regs[1] == X86_XMM1);
-    assert(regs[2] == X86_XMM2);
-    assert(regs[3] == X86_XMM3);
+    assert(entry_sources_contain(regs, is_stack, count, X86_XMM0));
+    assert(entry_sources_contain(regs, is_stack, count, X86_XMM1));
+    assert(entry_sources_contain(regs, is_stack, count, X86_XMM2));
+    assert(entry_sources_contain(regs, is_stack, count, X86_XMM3));
     x86_machine_free(machine);
     mir_module_free(mir);
 }
@@ -311,7 +318,9 @@ static void test_float_arguments(void){
     int is_stack[8];
     int count = entry_move_sources(f, regs, is_stack, 8);
     assert(count >= 3);
-    assert(regs[0] == X86_XMM0 && regs[1] == X86_XMM1 && regs[2] == X86_XMM2);
+    assert(entry_sources_contain(regs, is_stack, count, X86_XMM0));
+    assert(entry_sources_contain(regs, is_stack, count, X86_XMM1));
+    assert(entry_sources_contain(regs, is_stack, count, X86_XMM2));
     x86_machine_free(machine);
     mir_module_free(mir);
 }

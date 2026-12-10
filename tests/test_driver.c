@@ -103,6 +103,13 @@ static void test_compile_and_run(void){
     compile_and_run(compiler, "sym_driver_while.sym", "{ let i = 0; let acc = 0; while (i < 5) { acc = acc + i; i = i + 1 } acc }", 10);
     compile_and_run(compiler, "sym_driver_builtins.sym", "{ pow(2, 10) + sqrt(49) }", 1031);
     compile_and_run(compiler, "sym_driver_capture.sym", "{ let c = 0; fn inc() { c = c + 1; return c } inc() + inc() + inc() }", 6);
+    /* Values live across calls must survive callee clobbers: several
+     * locals stay live while nested and recursive calls execute. */
+    compile_and_run(compiler, "sym_driver_live_across.sym", "{ fn g(x) { return x * 2 } let a = 1; let b = 2; let c = 3; let d = 4; let e = g(a) + g(b) + g(c) + g(d); a * 1000 + b * 100 + c * 10 + d + e }", 1254);
+    compile_and_run(compiler, "sym_driver_multiarg.sym", "{ fn f(a, b, c, d, e, g, h) { return a + b * 2 + c * 3 + d * 4 + e * 5 + g * 6 + h * 7 } f(1, 2, 3, 4, 5, 6, 7) }", 140);
+    compile_and_run(compiler, "sym_driver_fib_calls.sym", "{ fn fib(n) { if (n < 2) { return n } return fib(n - 1) + fib(n - 2) } fib(15) }", 610);
+    compile_and_run(compiler, "sym_driver_nested_call.sym", "{ fn inner(x) { return x + 1 } fn outer(y) { return inner(y) * inner(y + 1) } let keep = 5; outer(keep) + keep }", 47);
+    compile_and_run(compiler, "sym_driver_pow_live.sym", "{ let a = pow(2, 3); let b = pow(a, 2); a + b }", 72);
 }
 static void test_object_only_and_dumps(void){
     const char *compiler = find_compiler();

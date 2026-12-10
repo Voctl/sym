@@ -675,6 +675,58 @@ static X86Mnemonic setcc_for_cmp(BinaryOp op, int floating){
     default: return floating ? X86_SETAE : X86_SETGE;
     }
 }
+static X86Mnemonic jcc_for_cmp(BinaryOp op, int floating){
+    switch (op){
+    case BINARY_EQ: return X86_JE;
+    case BINARY_NE: return X86_JNE;
+    case BINARY_LT: return floating ? X86_JB : X86_JL;
+    case BINARY_LE: return floating ? X86_JBE : X86_JLE;
+    case BINARY_GT: return floating ? X86_JA : X86_JG;
+    default: return floating ? X86_JAE : X86_JGE;
+    }
+}
+/* Detects the pattern CMP -> ITOF -> BRANCH in consecutive allocated
+ * instructions of one reachable block, where the ITOF result is used
+ * only by the branch (its vreg is not live after the branch). The CMP
+ * selection emits xor/setcc/movzx after the compare itself; none of
+ * those touch the flags, and CVTSI2SD does not either, so at the
+ * branch the flags still hold the compare result and the branch can
+ * jump directly on the compare condition instead of materializing
+ * the 0.0/1.0 conversion and comparing against zero. The condition
+ * codes are exactly the setcc predicates the CMP already used, so
+ * float unordered (NaN) behaviour is unchanged. */
+static int cmp_itof_branch_fusion(const MirAllocatedFunction *function, const ScratchInfo *scratch, size_t branch_index, X86Mnemonic *jcc){
+    if (!scratch->live_after_all || branch_index >= scratch->live_total)
+        return 0;
+    for (size_t b = 0; b < function->block_count; b++){
+        const MirAllocatedBlock *block = &function->blocks[b];
+        if (branch_index < block->start_index || branch_index >= block->start_index + block->instruction_count)
+            continue;
+        if (!block->reachable)
+            return 0;
+        size_t local = branch_index - block->start_index;
+        if (local < 2)
+            return 0;
+        const MirAllocatedInstruction *cmp = &block->instructions[local - 2];
+        const MirAllocatedInstruction *itof = &block->instructions[local - 1];
+        const MirAllocatedInstruction *branch = &block->instructions[local];
+        if (cmp->op != MIR_ALLOC_CMP || itof->op != MIR_ALLOC_ITOF || branch->op != MIR_ALLOC_BRANCH)
+            return 0;
+        if (cmp->destination.kind != MIR_OPERAND_REGISTER || itof->destination.kind != MIR_OPERAND_REGISTER ||
+            itof->source1.kind != MIR_OPERAND_REGISTER || branch->source1.kind != MIR_OPERAND_REGISTER)
+            return 0;
+        int cmp_vreg = cmp->destination.virtual_register;
+        int cond_vreg = itof->destination.virtual_register;
+        if (cmp_vreg < 0 || cond_vreg < 0 || itof->source1.virtual_register != cmp_vreg ||
+            branch->source1.virtual_register != cond_vreg)
+            return 0;
+        if (live_set_contains(&scratch->live_after_all[branch_index], cond_vreg))
+            return 0;
+        *jcc = jcc_for_cmp(cmp->binary_op, cmp->source1.value_kind == MIR_VALUE_FLOAT);
+        return 1;
+    }
+    return 0;
+}
 static X86SelectStatus emit_two_address(const MirAllocatedFunction *function, const MirRegisterPool *pool, const ScratchInfo *scratch, size_t instr_index, X86BasicBlock *block, const MirAllocatedInstruction *input, X86Mnemonic op, X86Operand destination, X86Operand source1, X86Operand source2){
     if (destination.reg == source2.reg && source1.reg != destination.reg && source1.virtual_register != source2.virtual_register){
         int gp_scratch = choose_live_scratch(function, pool, scratch, instr_index, destination.value_kind, (int[]){destination.reg, source1.reg, source2.reg}, 3);
@@ -1065,8 +1117,12 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
     }
     case MIR_ALLOC_FTOI:
         return emit_binary_reg(out_block, input, X86_CVTTSD2SI, destination, source1);
-    case MIR_ALLOC_ITOF:
+    case MIR_ALLOC_ITOF: {
+        X86Mnemonic fused_jcc;
+        if (cmp_itof_branch_fusion(function, scratch, instr_index + 1, &fused_jcc))
+            return X86_SELECT_OK;
         return emit_binary_reg(out_block, input, X86_CVTSI2SD, destination, source1);
+    }
     case MIR_ALLOC_CALL: {
         X86Instruction instruction = make_instruction(X86_CALL, input);
         instruction.operands[0] = destination;
@@ -1110,6 +1166,13 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         return emit(out_block, &instruction);
     }
     case MIR_ALLOC_BRANCH: {
+        X86Mnemonic fused_jcc;
+        if (cmp_itof_branch_fusion(function, scratch, instr_index, &fused_jcc)){
+            X86Instruction instruction = make_instruction(fused_jcc, input);
+            instruction.operands[0] = label_operand(input->label_id);
+            instruction.operand_count = 1;
+            return emit(out_block, &instruction);
+        }
         if (source1.value_kind == MIR_VALUE_INT){
             X86Instruction instruction = make_instruction(X86_TEST, input);
             instruction.operands[0] = source1;
