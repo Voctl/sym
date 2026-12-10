@@ -7,9 +7,12 @@
 
 #include "tokenizer.h"
 #include "repl.h"
+#include "driver.h"
 
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (sym_driver_should_handle(argc, argv))
+        return sym_driver_main(argc, argv);
     repl();
     return 0;
 }

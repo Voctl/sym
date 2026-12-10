@@ -159,6 +159,30 @@ int main(int argc, char **argv) {
     nob_log(NOB_INFO, "Binaries are up to date.");
   }
 
+  {
+    const char *runtime_src = "runtime/sym_runtime.c";
+    const char *runtime_obj = OBJ_FOLDER "/sym_runtime.o";
+    const char *runtime_deps[] = {runtime_src, "include/sym_runtime.h"};
+    if (nob_needs_rebuild(runtime_obj, runtime_deps, 2)) {
+      Nob_Cmd cmd = {0};
+      nob_cc(&cmd);
+      nob_cmd_append(&cmd, "-std=c11", "-O2", "-fPIC", "-Iinclude", "-c", runtime_src, "-o", runtime_obj);
+      if (!nob_cmd_run(&cmd)) {
+        return 1;
+      }
+      Nob_Cmd ar_cmd = {0};
+      nob_cmd_append(&ar_cmd, "ar", "rcs", BUILD_FOLDER "/libsymruntime.a", runtime_obj);
+      if (!nob_cmd_run(&ar_cmd)) {
+        return 1;
+      }
+    }
+    if (needs_link || !nob_file_exists(BUILD_FOLDER "/symc")) {
+      if (!nob_copy_file(BIN_OUTPUT, BUILD_FOLDER "/symc")) {
+        return 1;
+      }
+    }
+  }
+
   if (do_test) {
     Nob_File_Paths test_srcs = {0};
     if (!nob_mkdir_if_not_exists("build/tests"))

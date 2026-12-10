@@ -1,0 +1,760 @@
+/*
+ * Copyright (c) 2026, Voctl
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "driver.h"
+#include "tokenizer.h"
+#include "parser.h"
+#include "semantic.h"
+#include "ir_lower.h"
+#include "ir_validate.h"
+#include "ir_opt.h"
+#include "mir.h"
+#include "mir_lower.h"
+#include "mir_validate.h"
+#include "mir_alloc.h"
+#include "mir_rewrite.h"
+#include "x86_target.h"
+#include "x86_mir.h"
+#include "x86_select.h"
+#include "x86_frame.h"
+#include "x86_abi.h"
+#include "x86_emit.h"
+#include "x86_elf.h"
+#include "environment.h"
+static void set_diag(SymDriverDiagnostic *diagnostic, SymStage stage, SymDriverStatus status, const char *message, size_t line, size_t column){
+    if (!diagnostic)
+        return;
+    diagnostic->stage = stage;
+    diagnostic->status = status;
+    diagnostic->message = message;
+    diagnostic->line = line;
+    diagnostic->column = column;
+}
+static char *read_entire_file(const char *path, size_t *size_out){
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return NULL;
+    size_t capacity = 4096;
+    size_t length = 0;
+    char *buffer = malloc(capacity);
+    if (!buffer){
+        fclose(file);
+        return NULL;
+    }
+    for (;;){
+        if (length + 1 >= capacity){
+            size_t next_capacity = capacity * 2;
+            char *next = realloc(buffer, next_capacity);
+            if (!next){
+                free(buffer);
+                fclose(file);
+                return NULL;
+            }
+            buffer = next;
+            capacity = next_capacity;
+        }
+        size_t read = fread(buffer + length, 1, capacity - length - 1, file);
+        length += read;
+        if (read == 0){
+            if (ferror(file)){
+                free(buffer);
+                fclose(file);
+                return NULL;
+            }
+            break;
+        }
+    }
+    fclose(file);
+    buffer[length] = '\0';
+    if (size_out)
+        *size_out = length;
+    return buffer;
+}
+static int write_file(const char *path, const void *data, size_t size){
+    FILE *file = fopen(path, "wb");
+    if (!file)
+        return 0;
+    size_t written = fwrite(data, 1, size, file);
+    fclose(file);
+    return written == size;
+}
+static char *with_suffix(const char *path, const char *suffix){
+    size_t length = strlen(path) + strlen(suffix) + 1;
+    char *copy = malloc(length);
+    if (!copy)
+        return NULL;
+    strcpy(copy, path);
+    strcat(copy, suffix);
+    return copy;
+}
+static const char *path_basename(const char *path){
+    const char *slash = strrchr(path, '/');
+    return slash ? slash + 1 : path;
+}
+static char *derive_output_default(const char *input, int object_only){
+    const char *base = path_basename(input);
+    size_t length = strlen(base);
+    if (length > 4 && strcmp(base + length - 4, ".sym") == 0)
+        length -= 4;
+    const char *suffix = object_only ? ".o" : "";
+    char *output = malloc(length + strlen(suffix) + 1);
+    if (!output)
+        return NULL;
+    memcpy(output, base, length);
+    strcpy(output + length, suffix);
+    return output;
+}
+static int path_is_shell_safe(const char *path){
+    const char *bad = " \t\n\r\"'\\$`;&|<>*?~#(){}[]!";
+    return path && strpbrk(path, bad) == NULL;
+}
+static int file_exists(const char *path){
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return 0;
+    fclose(file);
+    return 1;
+}
+static char *find_runtime_lib(const SymDriverOptions *options){
+    if (options->runtime_lib)
+        return with_suffix(options->runtime_lib, "");
+    const char *env = getenv("SYM_RUNTIME_LIB");
+    if (env && env[0])
+        return with_suffix(env, "");
+    const char *candidates[6];
+    char exe_candidate[1024];
+    size_t candidate_count = 0;
+    if (options->executable_path && strchr(options->executable_path, '/')){
+        const char *slash = strrchr(options->executable_path, '/');
+        size_t dir_length = (size_t)(slash - options->executable_path);
+        if (dir_length + 32 < sizeof(exe_candidate)){
+            memcpy(exe_candidate, options->executable_path, dir_length);
+            strcpy(exe_candidate + dir_length, "/libsymruntime.a");
+            candidates[candidate_count++] = exe_candidate;
+        }
+    }
+    candidates[candidate_count++] = "build/libsymruntime.a";
+    candidates[candidate_count++] = "./libsymruntime.a";
+    candidates[candidate_count++] = "runtime/libsymruntime.a";
+    candidates[candidate_count++] = "/usr/local/lib/libsymruntime.a";
+    for (size_t i = 0; i < candidate_count; i++){
+        if (file_exists(candidates[i]))
+            return with_suffix(candidates[i], "");
+    }
+    return NULL;
+}
+static SymDriverStatus run_link(const char *object_path, const char *runtime_lib, const char *output_path, const char *shim_path){
+    size_t length = strlen(object_path) + strlen(runtime_lib) + strlen(output_path) + strlen(shim_path) + 64;
+    char *command = malloc(length);
+    if (!command)
+        return SYM_DRIVER_OUT_OF_MEMORY;
+    snprintf(command, length, "cc %s %s %s -lm -o %s", shim_path, object_path, runtime_lib, output_path);
+    int result = system(command);
+    free(command);
+    return result == 0 ? SYM_DRIVER_OK : SYM_DRIVER_LINK_FAILED;
+}
+static SymDriverStatus dump_text_file(const char *path, int kind, const void *data){
+    FILE *file = fopen(path, "w");
+    if (!file)
+        return SYM_DRIVER_IO_ERROR;
+    if (kind == 0){
+        mir_print(file, (const MirModule *)data);
+    } else if (kind == 1){
+        x86_machine_print(file, (const X86MachineModule *)data);
+    } else {
+        const X86EmittedModule *emitted = data;
+        for (size_t i = 0; i < emitted->length; i++){
+            if (i % 16 == 0)
+                fprintf(file, "%08zx: ", i);
+            fprintf(file, "%02x ", (unsigned)emitted->data[i]);
+            if (i % 16 == 15)
+                fputc('\n', file);
+        }
+        fputc('\n', file);
+    }
+    fclose(file);
+    return SYM_DRIVER_OK;
+}
+SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDiagnostic *diagnostic){
+    if (diagnostic)
+        memset(diagnostic, 0, sizeof(*diagnostic));
+    if (!options || !options->input_path || !options->input_path[0]){
+        set_diag(diagnostic, SYM_STAGE_USAGE, SYM_DRIVER_INVALID_OPTIONS, "no input file", 0, 0);
+        return SYM_DRIVER_INVALID_OPTIONS;
+    }
+    char *derived_output = NULL;
+    const char *output_path = options->output_path;
+    if (!output_path){
+        derived_output = derive_output_default(options->input_path, options->object_only);
+        if (!derived_output){
+            set_diag(diagnostic, SYM_STAGE_LOAD, SYM_DRIVER_OUT_OF_MEMORY, "out of memory", 0, 0);
+            return SYM_DRIVER_OUT_OF_MEMORY;
+        }
+        output_path = derived_output;
+    }
+    if (strcmp(output_path, options->input_path) == 0){
+        free(derived_output);
+        set_diag(diagnostic, SYM_STAGE_USAGE, SYM_DRIVER_INVALID_OPTIONS, "output path must differ from input path", 0, 0);
+        return SYM_DRIVER_INVALID_OPTIONS;
+    }
+    if (!path_is_shell_safe(output_path) ||
+        (options->runtime_lib && !path_is_shell_safe(options->runtime_lib))){
+        free(derived_output);
+        set_diag(diagnostic, SYM_STAGE_USAGE, SYM_DRIVER_INVALID_OPTIONS, "path contains unsupported characters", 0, 0);
+        return SYM_DRIVER_INVALID_OPTIONS;
+    }
+    SymDriverStatus status = SYM_DRIVER_OK;
+    SymStage stage = SYM_STAGE_NONE;
+    char *source = NULL;
+    Stmt *stmt = NULL;
+    IrModule *ir = NULL;
+    IrModule *optimized = NULL;
+    MirModule *mir = NULL;
+    MirAllocation *allocation = NULL;
+    MirAllocatedModule *allocated = NULL;
+    X86MachineModule *machine = NULL;
+    X86EmittedModule *emitted = NULL;
+    uint8_t *elf = NULL;
+    size_t elf_size = 0;
+    char *object_path = NULL;
+    char *shim_path = NULL;
+    char *runtime_lib = NULL;
+    MirPhysicalRegister abstract_regs[27];
+    MirPhysicalRegister resolved_regs[27];
+    X86RegisterMapping mappings[27];
+    MirRegisterPool abstract_pool;
+    MirRegisterPool concrete_pool;
+    X86RegisterMap register_map;
+    source = read_entire_file(options->input_path, NULL);
+    if (!source){
+        stage = SYM_STAGE_LOAD;
+        status = SYM_DRIVER_IO_ERROR;
+        set_diag(diagnostic, stage, status, "cannot read input file", 0, 0);
+        goto done;
+    }
+    {
+        Lexer lexer;
+        Parser parser;
+        lexer_init(&lexer, source);
+        parser_init(&parser, &lexer);
+        stmt = parser_parse_statement(&parser);
+        if (!stmt || parser.current.kind != TOKEN_EOF){
+            stage = SYM_STAGE_PARSE;
+            status = SYM_DRIVER_PARSE_ERROR;
+            set_diag(diagnostic, stage, status,
+                     parser.error_message ? parser.error_message : "parse error",
+                     parser.error_line ? parser.error_line : parser.current.line,
+                     parser.error_column ? parser.error_column : parser.current.column);
+            goto done;
+        }
+    }
+    {
+        SemanticDiagnostic semantic_diag;
+        SemanticStatus semantic_status = semantic_analyze_in_diag(stmt, NULL, &semantic_diag);
+        if (semantic_status != SEMANTIC_OK){
+            stage = SYM_STAGE_SEMANTIC;
+            status = SYM_DRIVER_SEMANTIC_ERROR;
+            set_diag(diagnostic, stage, status, semantic_status_string(semantic_status), semantic_diag.line, semantic_diag.column);
+            goto done;
+        }
+    }
+    {
+        IrLowerStatus lower_status = ir_lower_statement(stmt, &ir);
+        if (lower_status != IR_LOWER_OK){
+            stage = SYM_STAGE_IR_LOWER;
+            status = SYM_DRIVER_IR_LOWER_FAILED;
+            set_diag(diagnostic, stage, status, ir_lower_status_string(lower_status), 0, 0);
+            goto done;
+        }
+    }
+    {
+        IrValidateStatus validate_status = ir_validate(ir);
+        if (validate_status == IR_VALID_OUT_OF_MEMORY){
+            stage = SYM_STAGE_IR_VALIDATE;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, ir_validate_status_string(validate_status), 0, 0);
+            goto done;
+        }
+        if (validate_status != IR_VALID_OK){
+            stage = SYM_STAGE_IR_VALIDATE;
+            status = SYM_DRIVER_IR_VALIDATE_FAILED;
+            set_diag(diagnostic, stage, status, ir_validate_status_string(validate_status), 0, 0);
+            goto done;
+        }
+    }
+    if (options->optimize){
+        IrOptOptions opt_options = ir_opt_default_options();
+        IrOptStatus opt_status = ir_optimize_module(ir, &opt_options, &optimized);
+        if (opt_status == IR_OPT_OUT_OF_MEMORY){
+            stage = SYM_STAGE_IR_OPTIMIZE;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, ir_opt_status_string(opt_status), 0, 0);
+            goto done;
+        }
+        if (opt_status != IR_OPT_OK){
+            stage = SYM_STAGE_IR_OPTIMIZE;
+            status = SYM_DRIVER_IR_OPTIMIZE_FAILED;
+            set_diag(diagnostic, stage, status, ir_opt_status_string(opt_status), 0, 0);
+            goto done;
+        }
+        ir_module_free(ir);
+        ir = optimized;
+        optimized = NULL;
+        IrValidateStatus validate_status = ir_validate(ir);
+        if (validate_status != IR_VALID_OK){
+            stage = SYM_STAGE_IR_OPTIMIZE;
+            status = validate_status == IR_VALID_OUT_OF_MEMORY ? SYM_DRIVER_OUT_OF_MEMORY : SYM_DRIVER_IR_OPTIMIZE_FAILED;
+            set_diag(diagnostic, stage, status, ir_validate_status_string(validate_status), 0, 0);
+            goto done;
+        }
+    }
+    {
+        MirLowerStatus lower_status = mir_lower(ir, &mir);
+        if (lower_status == MIR_LOWER_OUT_OF_MEMORY){
+            stage = SYM_STAGE_MIR_LOWER;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, mir_lower_status_string(lower_status), 0, 0);
+            goto done;
+        }
+        if (lower_status != MIR_LOWER_OK){
+            stage = SYM_STAGE_MIR_LOWER;
+            status = SYM_DRIVER_MIR_LOWER_FAILED;
+            set_diag(diagnostic, stage, status, mir_lower_status_string(lower_status), 0, 0);
+            goto done;
+        }
+    }
+    if (options->dump_mir_path){
+        status = dump_text_file(options->dump_mir_path, 0, mir);
+        if (status != SYM_DRIVER_OK){
+            set_diag(diagnostic, SYM_STAGE_MIR_LOWER, status, "cannot write MIR dump", 0, 0);
+            goto done;
+        }
+    }
+    {
+        MirValidateStatus validate_status = mir_validate(mir);
+        if (validate_status == MIR_VALID_OUT_OF_MEMORY){
+            stage = SYM_STAGE_MIR_VALIDATE;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, mir_validate_status_string(validate_status), 0, 0);
+            goto done;
+        }
+        if (validate_status != MIR_VALID_OK){
+            stage = SYM_STAGE_MIR_VALIDATE;
+            status = SYM_DRIVER_MIR_VALIDATE_FAILED;
+            set_diag(diagnostic, stage, status, mir_validate_status_string(validate_status), 0, 0);
+            goto done;
+        }
+    }
+    {
+        size_t count = 0;
+        for (int i = 0; i < 12; i++){
+            abstract_regs[count++] = (MirPhysicalRegister){100 + i, MIR_VALUE_INT};
+        }
+        for (int i = 0; i < 15; i++){
+            abstract_regs[count++] = (MirPhysicalRegister){200 + i, MIR_VALUE_FLOAT};
+        }
+        abstract_pool.registers = abstract_regs;
+        abstract_pool.register_count = count;
+        X86TargetStatus target_status = x86_default_mapping(&abstract_pool, mappings, &register_map);
+        if (target_status != X86_TARGET_OK){
+            stage = SYM_STAGE_ALLOCATE;
+            status = SYM_DRIVER_ALLOCATE_FAILED;
+            set_diag(diagnostic, stage, status, x86_target_status_string(target_status), 0, 0);
+            goto done;
+        }
+        target_status = x86_resolve_pool(&abstract_pool, &register_map, resolved_regs, &concrete_pool);
+        if (target_status != X86_TARGET_OK){
+            stage = SYM_STAGE_ALLOCATE;
+            status = SYM_DRIVER_ALLOCATE_FAILED;
+            set_diag(diagnostic, stage, status, x86_target_status_string(target_status), 0, 0);
+            goto done;
+        }
+    }
+    {
+        MirAllocStatus alloc_status = mir_allocate(mir, &concrete_pool, &allocation);
+        if (alloc_status == MIR_ALLOC_OUT_OF_MEMORY){
+            stage = SYM_STAGE_ALLOCATE;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, mir_alloc_status_string(alloc_status), 0, 0);
+            goto done;
+        }
+        if (alloc_status != MIR_ALLOC_OK){
+            stage = SYM_STAGE_ALLOCATE;
+            status = SYM_DRIVER_ALLOCATE_FAILED;
+            set_diag(diagnostic, stage, status, mir_alloc_status_string(alloc_status), 0, 0);
+            goto done;
+        }
+    }
+    {
+        MirRewriteStatus rewrite_status = mir_rewrite_allocate(mir, &concrete_pool, allocation, &allocated);
+        if (rewrite_status == MIR_REWRITE_OUT_OF_MEMORY){
+            stage = SYM_STAGE_REWRITE;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, mir_rewrite_status_string(rewrite_status), 0, 0);
+            goto done;
+        }
+        if (rewrite_status != MIR_REWRITE_OK){
+            stage = SYM_STAGE_REWRITE;
+            status = SYM_DRIVER_REWRITE_FAILED;
+            set_diag(diagnostic, stage, status, mir_rewrite_status_string(rewrite_status), 0, 0);
+            goto done;
+        }
+    }
+    {
+        X86SelectStatus select_status = x86_select_module(allocated, &concrete_pool, &machine);
+        if (select_status == X86_SELECT_OUT_OF_MEMORY){
+            stage = SYM_STAGE_SELECT;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, x86_select_status_string(select_status), 0, 0);
+            goto done;
+        }
+        if (select_status != X86_SELECT_OK){
+            stage = SYM_STAGE_SELECT;
+            status = SYM_DRIVER_SELECT_FAILED;
+            set_diag(diagnostic, stage, status, x86_select_status_string(select_status), 0, 0);
+            goto done;
+        }
+    }
+    if (options->dump_machine_path){
+        status = dump_text_file(options->dump_machine_path, 1, machine);
+        if (status != SYM_DRIVER_OK){
+            set_diag(diagnostic, SYM_STAGE_SELECT, status, "cannot write machine IR dump", 0, 0);
+            goto done;
+        }
+    }
+    {
+        X86FrameStatus frame_status = x86_frame_apply(machine);
+        if (frame_status == X86_FRAME_OUT_OF_MEMORY){
+            stage = SYM_STAGE_FRAME;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, x86_frame_status_string(frame_status), 0, 0);
+            goto done;
+        }
+        if (frame_status != X86_FRAME_OK){
+            stage = SYM_STAGE_FRAME;
+            status = SYM_DRIVER_FRAME_FAILED;
+            set_diag(diagnostic, stage, status, x86_frame_status_string(frame_status), 0, 0);
+            goto done;
+        }
+    }
+    {
+        X86AbiStatus abi_status = x86_abi_apply(machine);
+        if (abi_status == X86_ABI_OUT_OF_MEMORY){
+            stage = SYM_STAGE_ABI;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, x86_abi_status_string(abi_status), 0, 0);
+            goto done;
+        }
+        if (abi_status != X86_ABI_OK){
+            stage = SYM_STAGE_ABI;
+            status = SYM_DRIVER_ABI_FAILED;
+            set_diag(diagnostic, stage, status, x86_abi_status_string(abi_status), 0, 0);
+            goto done;
+        }
+        abi_status = x86_abi_validate(machine);
+        if (abi_status != X86_ABI_OK){
+            stage = SYM_STAGE_ABI;
+            status = abi_status == X86_ABI_OUT_OF_MEMORY ? SYM_DRIVER_OUT_OF_MEMORY : SYM_DRIVER_ABI_FAILED;
+            set_diag(diagnostic, stage, status, x86_abi_status_string(abi_status), 0, 0);
+            goto done;
+        }
+    }
+    {
+        X86MachineStatus machine_status = x86_machine_validate(machine, &concrete_pool);
+        X86FrameStatus frame_status = machine_status == X86_MACHINE_OK ? x86_frame_validate(machine) : X86_FRAME_INVALID_FRAME;
+        if (machine_status == X86_MACHINE_OUT_OF_MEMORY || frame_status == X86_FRAME_OUT_OF_MEMORY){
+            stage = SYM_STAGE_MACHINE_VALIDATE;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, "out of memory", 0, 0);
+            goto done;
+        }
+        if (machine_status != X86_MACHINE_OK || frame_status != X86_FRAME_OK){
+            stage = SYM_STAGE_MACHINE_VALIDATE;
+            status = SYM_DRIVER_MACHINE_VALIDATE_FAILED;
+            set_diag(diagnostic, stage, status,
+                     machine_status != X86_MACHINE_OK ? x86_machine_status_string(machine_status) : x86_frame_status_string(frame_status), 0, 0);
+            goto done;
+        }
+    }
+    {
+        X86EmitStatus emit_status = x86_emit_module(machine, &emitted);
+        if (emit_status == X86_EMIT_OUT_OF_MEMORY){
+            stage = SYM_STAGE_EMIT;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, x86_emit_status_string(emit_status), 0, 0);
+            goto done;
+        }
+        if (emit_status != X86_EMIT_OK){
+            stage = SYM_STAGE_EMIT;
+            status = SYM_DRIVER_EMIT_FAILED;
+            set_diag(diagnostic, stage, status, x86_emit_status_string(emit_status), 0, 0);
+            goto done;
+        }
+    }
+    if (options->dump_code_path){
+        status = dump_text_file(options->dump_code_path, 2, emitted);
+        if (status != SYM_DRIVER_OK){
+            set_diag(diagnostic, SYM_STAGE_EMIT, status, "cannot write code dump", 0, 0);
+            goto done;
+        }
+    }
+    {
+        X86ElfStatus elf_status = x86_elf_write_as(emitted, machine, options->object_only ? NULL : "sym_main_entry", &elf, &elf_size);
+        if (elf_status == X86_ELF_OUT_OF_MEMORY){
+            stage = SYM_STAGE_ELF;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, x86_elf_status_string(elf_status), 0, 0);
+            goto done;
+        }
+        if (elf_status != X86_ELF_OK){
+            stage = SYM_STAGE_ELF;
+            status = SYM_DRIVER_ELF_FAILED;
+            set_diag(diagnostic, stage, status, x86_elf_status_string(elf_status), 0, 0);
+            goto done;
+        }
+    }
+    if (options->object_only){
+        if (!write_file(output_path, elf, elf_size)){
+            stage = SYM_STAGE_ELF;
+            status = SYM_DRIVER_IO_ERROR;
+            set_diag(diagnostic, stage, status, "cannot write object file", 0, 0);
+            goto done;
+        }
+    } else {
+        object_path = with_suffix(output_path, ".sym.o");
+        shim_path = with_suffix(output_path, ".sym_shim.c");
+        if (!object_path || !shim_path){
+            stage = SYM_STAGE_ELF;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, "out of memory", 0, 0);
+            goto done;
+        }
+        if (!write_file(object_path, elf, elf_size)){
+            stage = SYM_STAGE_ELF;
+            status = SYM_DRIVER_IO_ERROR;
+            set_diag(diagnostic, stage, status, "cannot write object file", 0, 0);
+            goto done;
+        }
+        {
+            static const char shim_text[] =
+                "#include <stdio.h>\n"
+                "extern double sym_main_entry(void);\n"
+                "int main(void) { double result = sym_main_entry(); printf(\"%.17g\\n\", result); return 0; }\n";
+            if (!write_file(shim_path, shim_text, strlen(shim_text))){
+                stage = SYM_STAGE_LINK;
+                status = SYM_DRIVER_IO_ERROR;
+                set_diag(diagnostic, stage, status, "cannot write link shim", 0, 0);
+                goto done;
+            }
+        }
+        runtime_lib = find_runtime_lib(options);
+        if (!runtime_lib){
+            stage = SYM_STAGE_LINK;
+            status = SYM_DRIVER_LINK_FAILED;
+            set_diag(diagnostic, stage, status, "runtime library libsymruntime.a not found (set SYM_RUNTIME_LIB)", 0, 0);
+            goto done;
+        }
+        if (!path_is_shell_safe(object_path) || !path_is_shell_safe(shim_path) || !path_is_shell_safe(runtime_lib)){
+            stage = SYM_STAGE_LINK;
+            status = SYM_DRIVER_LINK_FAILED;
+            set_diag(diagnostic, stage, status, "path contains unsupported characters", 0, 0);
+            goto done;
+        }
+        status = run_link(object_path, runtime_lib, output_path, shim_path);
+        if (status != SYM_DRIVER_OK){
+            stage = SYM_STAGE_LINK;
+            set_diag(diagnostic, stage, status, "system linker failed", 0, 0);
+            goto done;
+        }
+    }
+    status = SYM_DRIVER_OK;
+done:
+    if (object_path)
+        remove(object_path);
+    if (shim_path)
+        remove(shim_path);
+    free(runtime_lib);
+    free(object_path);
+    free(shim_path);
+    free(source);
+    if (stmt)
+        stmt_free(stmt);
+    if (ir)
+        ir_module_free(ir);
+    if (optimized)
+        ir_module_free(optimized);
+    mir_module_free(mir);
+    mir_allocation_free(allocation);
+    mir_allocated_free(allocated);
+    x86_machine_free(machine);
+    x86_emitted_free(emitted);
+    x86_elf_free(elf);
+    free(derived_output);
+    return status;
+}
+int sym_driver_should_handle(int argc, char **argv){
+    if (argc < 2)
+        return 0;
+    for (int i = 1; i < argc; i++){
+        const char *arg = argv[i];
+        if (strcmp(arg, "--version") == 0 || strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0 ||
+            strcmp(arg, "-c") == 0 || strcmp(arg, "-o") == 0 || strcmp(arg, "-O") == 0 ||
+            strcmp(arg, "--optimize") == 0 || strcmp(arg, "--no-optimize") == 0 ||
+            strcmp(arg, "--object-only") == 0 || strncmp(arg, "--dump-", 7) == 0 ||
+            strncmp(arg, "-o", 2) == 0)
+            return 1;
+        if (arg[0] != '-'){
+            size_t length = strlen(arg);
+            if (length > 4 && strcmp(arg + length - 4, ".sym") == 0)
+                return 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+static void print_usage(FILE *stream){
+    fprintf(stream,
+        "Usage: symc [options] input.sym [-o output]\n"
+        "       symc -c input.sym [-o output.o]\n"
+        "       symc --version\n"
+        "       symc --help\n"
+        "\n"
+        "Options:\n"
+        "  -c                    compile only (produce an object file)\n"
+        "  -o <file>             output path\n"
+        "  -O, --optimize        optimize IR (default)\n"
+        "  --no-optimize         disable IR optimization\n"
+        "  --object-only         same as -c\n"
+        "  --dump-mir <file>     dump MIR to a file\n"
+        "  --dump-machine <file> dump Machine IR to a file\n"
+        "  --dump-code <file>    dump emitted machine code as hex\n"
+        "  --version             print version and exit\n"
+        "  --help, -h            print this help and exit\n");
+}
+int sym_driver_main(int argc, char **argv){
+    SymDriverOptions options;
+    memset(&options, 0, sizeof(options));
+    options.optimize = 1;
+    options.executable_path = argc > 0 ? argv[0] : NULL;
+    const char *input = NULL;
+    for (int i = 1; i < argc; i++){
+        const char *arg = argv[i];
+        if (strcmp(arg, "--version") == 0){
+            printf("symc 1.0.0\n");
+            return 0;
+        }
+        if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0){
+            print_usage(stdout);
+            return 0;
+        }
+        if (strcmp(arg, "-c") == 0 || strcmp(arg, "--object-only") == 0){
+            options.object_only = 1;
+        } else if (strcmp(arg, "-O") == 0 || strcmp(arg, "--optimize") == 0){
+            options.optimize = 1;
+        } else if (strcmp(arg, "--no-optimize") == 0){
+            options.optimize = 0;
+        } else if (strcmp(arg, "-o") == 0){
+            if (i + 1 >= argc){
+                fprintf(stderr, "symc: error: option -o requires an argument\n");
+                print_usage(stderr);
+                return 2;
+            }
+            options.output_path = argv[++i];
+        } else if (strncmp(arg, "-o", 2) == 0 && arg[2] != '\0'){
+            options.output_path = arg + 2;
+        } else if (strcmp(arg, "--dump-mir") == 0 || strcmp(arg, "--dump-machine") == 0 || strcmp(arg, "--dump-code") == 0){
+            if (i + 1 >= argc){
+                fprintf(stderr, "symc: error: option %s requires an argument\n", arg);
+                return 2;
+            }
+            if (strcmp(arg, "--dump-mir") == 0)
+                options.dump_mir_path = argv[++i];
+            else if (strcmp(arg, "--dump-machine") == 0)
+                options.dump_machine_path = argv[++i];
+            else
+                options.dump_code_path = argv[++i];
+        } else if (arg[0] == '-'){
+            fprintf(stderr, "symc: error: unknown option '%s'\n", arg);
+            print_usage(stderr);
+            return 2;
+        } else if (!input){
+            input = arg;
+        } else {
+            fprintf(stderr, "symc: error: multiple input files\n");
+            print_usage(stderr);
+            return 2;
+        }
+    }
+    if (!input){
+        fprintf(stderr, "symc: error: no input file\n");
+        print_usage(stderr);
+        return 2;
+    }
+    options.input_path = input;
+    if (!path_is_shell_safe(options.output_path ? options.output_path : (options.object_only ? input : input))){
+        /* output paths are validated again inside the driver */
+    }
+    SymDriverDiagnostic diagnostic;
+    SymDriverStatus status = sym_driver_compile(&options, &diagnostic);
+    if (status != SYM_DRIVER_OK){
+        fprintf(stderr, "symc: error: %s: %s", sym_driver_stage_string(diagnostic.stage), diagnostic.message ? diagnostic.message : sym_driver_status_string(status));
+        if (diagnostic.line)
+            fprintf(stderr, " at line %zu, column %zu", diagnostic.line, diagnostic.column);
+        fprintf(stderr, "\n");
+        return status == SYM_DRIVER_INVALID_OPTIONS ? 2 : 1;
+    }
+    return 0;
+}
+const char *sym_driver_stage_string(SymStage stage){
+    switch (stage){
+    case SYM_STAGE_NONE: return "driver";
+    case SYM_STAGE_LOAD: return "load";
+    case SYM_STAGE_PARSE: return "parse";
+    case SYM_STAGE_SEMANTIC: return "semantic";
+    case SYM_STAGE_IR_LOWER: return "ir-lower";
+    case SYM_STAGE_IR_VALIDATE: return "ir-validate";
+    case SYM_STAGE_IR_OPTIMIZE: return "ir-optimize";
+    case SYM_STAGE_MIR_LOWER: return "mir-lower";
+    case SYM_STAGE_MIR_VALIDATE: return "mir-validate";
+    case SYM_STAGE_ALLOCATE: return "allocate";
+    case SYM_STAGE_REWRITE: return "rewrite";
+    case SYM_STAGE_SELECT: return "select";
+    case SYM_STAGE_FRAME: return "frame";
+    case SYM_STAGE_ABI: return "abi";
+    case SYM_STAGE_MACHINE_VALIDATE: return "machine-validate";
+    case SYM_STAGE_EMIT: return "emit";
+    case SYM_STAGE_ELF: return "elf";
+    case SYM_STAGE_LINK: return "link";
+    case SYM_STAGE_USAGE: return "usage";
+    }
+    return "driver";
+}
+const char *sym_driver_status_string(SymDriverStatus status){
+    switch (status){
+    case SYM_DRIVER_OK: return "ok";
+    case SYM_DRIVER_INVALID_OPTIONS: return "invalid options";
+    case SYM_DRIVER_IO_ERROR: return "io error";
+    case SYM_DRIVER_PARSE_ERROR: return "parse error";
+    case SYM_DRIVER_SEMANTIC_ERROR: return "semantic error";
+    case SYM_DRIVER_IR_LOWER_FAILED: return "ir lowering failed";
+    case SYM_DRIVER_IR_VALIDATE_FAILED: return "ir validation failed";
+    case SYM_DRIVER_IR_OPTIMIZE_FAILED: return "ir optimization failed";
+    case SYM_DRIVER_MIR_LOWER_FAILED: return "mir lowering failed";
+    case SYM_DRIVER_MIR_VALIDATE_FAILED: return "mir validation failed";
+    case SYM_DRIVER_ALLOCATE_FAILED: return "allocation failed";
+    case SYM_DRIVER_REWRITE_FAILED: return "rewrite failed";
+    case SYM_DRIVER_SELECT_FAILED: return "instruction selection failed";
+    case SYM_DRIVER_FRAME_FAILED: return "frame layout failed";
+    case SYM_DRIVER_ABI_FAILED: return "abi lowering failed";
+    case SYM_DRIVER_MACHINE_VALIDATE_FAILED: return "machine validation failed";
+    case SYM_DRIVER_EMIT_FAILED: return "machine code emission failed";
+    case SYM_DRIVER_ELF_FAILED: return "elf generation failed";
+    case SYM_DRIVER_LINK_FAILED: return "link failed";
+    case SYM_DRIVER_OUT_OF_MEMORY: return "out of memory";
+    }
+    return "invalid options";
+}
