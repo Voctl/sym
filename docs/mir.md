@@ -127,10 +127,10 @@ one to survive lowering. The lowerer validates its own output before
 returning it, so a lowering bug surfaces as a lowering failure instead
 of as invalid MIR handed to the next stage.
 
-The limitations are worth stating plainly. MIR is not executed by
-anything yet; there is no MIR interpreter, no register allocator and
-no machine code, so the tests check structure, validation and
-determinism rather than results. All values the lowering produces are
+The limitations are worth stating plainly. The MIR interpreter
+executes validated MIR directly, with the same instruction and call
+depth limits as the IR interpreter, but there is still no register
+allocator and no machine code behind it. All values the lowering produces are
 floating point except the transient integer result of a comparison.
 Slot ids equal variable ids, which is simple but ties the MIR slot
 namespace to the IR's; a future stage that wants denser slots can
