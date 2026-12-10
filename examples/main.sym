@@ -1,7 +1,5 @@
-fn square(x: Real) -> Real = x * x;
-
-fn main() -> Int {
-    let x: Real = 12.0;
-    print(square(x));
-    return 0;
-}
+{ fn square(x) { return x * x }
+  let total = 0
+  let i = 1
+  while (i <= 100) { total = total + square(i); i = i + 1 }
+  total }
