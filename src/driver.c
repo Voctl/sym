@@ -352,7 +352,7 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
     }
     {
         size_t count = 0;
-        for (int i = 0; i < 12; i++){
+        for (int i = 0; i < 11; i++){
             abstract_regs[count++] = (MirPhysicalRegister){100 + i, MIR_VALUE_INT};
         }
         for (int i = 0; i < 15; i++){

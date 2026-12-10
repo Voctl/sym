@@ -100,7 +100,8 @@ X86TargetStatus x86_resolve_pool(const MirRegisterPool *pool, const X86RegisterM
 X86TargetStatus x86_physical_for_abstract(const X86RegisterMap *map, int abstract_id, X86Reg *out_register);
 /*
  * Builds a default mapping for an abstract pool in a fixed order:
- * integer classes take RCX, RSI, RDI, R8-R11, RBX, R12-R15 and
+ * integer classes take RCX, RSI, RDI, R8, R9, R11, RBX, R12-R15 (R10 is
+ * reserved as the static-link register) and
  * floating classes take XMM1-XMM15. RAX, RDX and XMM0 stay out of the
  * default mapping because instruction selection uses them implicitly
  * (division, returns), and RSP/RBP are reserved. out_mappings must
