@@ -10,7 +10,7 @@ stages need: argument register order for integer and xmm classes,
 which registers the caller saves, which ones a function must preserve
 for its caller, and which registers the frame machinery owns outright.
 Rsp and rbp are reserved in the allocatable pool; rbp becomes the
-frame pointer once stack layout lands, and rsp is never assigned to a
+frame pointer, and rsp is never assigned to a
 value by the allocator.
 
 Abstract allocation pool ids and physical registers are kept apart
@@ -76,3 +76,31 @@ Calls likewise carry their target, their argument operands and their
 result register as metadata only. Moving arguments into the System V
 argument registers and reading results back out of rax or xmm0 is
 deliberately not done here.
+
+Stack frames are laid out per machine function after selection, and
+the layout is deliberately plain: rbp points at the saved rbp, saved
+callee-saved registers sit below it in encoding order, and local
+variable slots, then spill slots in ascending id order, then any
+temporary slots follow below them, each at its own alignment with a
+unique negative offset and no overlap. Spill slots keep the identity
+the allocator gave them, so a reload in the machine code can be
+traced back to the virtual register it materializes. Frame size is
+padded so that rsp is sixteen-byte aligned at call sites, counting
+the return address the caller pushed, the saved rbp, the saved
+registers, and the local area; the red zone is not used. The
+prologue is explicit machine instructions at the head of the entry
+block: push rbp, move rbp to rsp, push each used callee-saved
+register once, and subtract the local area from rsp when there is
+one. Every return path gets its own equivalent epilogue immediately
+before the ret rather than sharing a common exit block, which keeps
+each return's context obvious: add the local area back to rsp, pop
+the saved registers in reverse order, and pop rbp. Selection has
+already moved the return value into rax or xmm0 before the epilogue,
+so restoring registers cannot disturb the result, including when the
+value happened to live in a callee-saved register. Frame sizes that
+do not fit the immediate form of the prologue subtraction are refused
+instead of being approximated. A frame validator rechecks the whole
+arrangement from scratch: offsets are unique, aligned, in bounds and
+below the saved area, the total size keeps the alignment promise,
+the prologue and every epilogue match the recorded layout exactly,
+and every RBP-relative operand names a slot the layout assigned.
