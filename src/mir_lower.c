@@ -61,7 +61,13 @@ static int def_temp(TempMap *map, int temp){
         map->status = MIR_LOWER_INVALID_IR;
         return -1;
     }
-    if (temp != 0 || map->vregs[column] < 0)
+    /* One IR temp keeps one vreg for its whole lifetime. The result
+     * slot is rewritten constantly, and short-circuit lowering defines
+     * a temp on several mutually exclusive paths; both need every
+     * definition to land in the same register. Comparison results are
+     * the exception and allocate a fresh int register at their
+     * definition site (see the BINARY case in convert_function). */
+    if (map->vregs[column] < 0)
         map->vregs[column] = allocate_vreg(map);
     return map->vregs[column];
 }
@@ -398,6 +404,10 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                 case BINARY_LE:
                 case BINARY_GT:
                 case BINARY_GE: {
+                    /* The integer result gets its own register; the
+                     * float conversion below becomes the temp's vreg. */
+                    destination = allocate_vreg(&map);
+                    out_instruction.destination = destination;
                     out_instruction.op = MIR_CMP;
                     out_instruction.kind = MIR_VALUE_INT;
                     status = append_instruction(block, &out_instruction);

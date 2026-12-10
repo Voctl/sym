@@ -84,9 +84,34 @@ static void test_branches_and_loops(void){
     check_three("{ let i = 0; while (i < 3) { i = i + 1 } i }", 3);
     check_three("{ let x = 1 < 2 == true; let y = !false && true || false; x + y }", 2);
 }
+static void test_functions_recursion_builtins(void){
+    check_three("{ fn add(a, b) { return a + b } add(19, 23) }", 42);
+    check_three("{ fn fact(n) { if (n <= 1) { return 1 } return n * fact(n - 1) } fact(6) }", 720);
+    check_three("{ fn fib(n) { if (n < 2) { return n } return fib(n - 1) + fib(n - 2) } fib(10) }", 55);
+    check_three("{ fn f(x) { return x * 2 } f(3) + f(4) + f(5) }", 24);
+    check_three("{ fn even(n) { if (n == 0) { return 1 } return odd(n - 1) } fn odd(n) { if (n == 0) { return 0 } return even(n - 1) } even(10) }", 1);
+    check_three("{ pow(2, 10) }", 1024);
+    check_three("{ sqrt(49) + floor(2.7) }", 9);
+    check_three("{ abs(0 - 5) + sin(0) + cos(0) }", 6);
+}
+static void test_nested_captures(void){
+    check_three("{ let c = 0; fn inc() { c = c + 1; return c } inc() + inc() + inc() }", 6);
+    check_three("{ let x = 10; fn getx() { return x } fn addx(y) { return x + y } getx() + addx(1) }", 21);
+    check_three("{ fn outer(a) { fn inner(b) { return a + b } return inner(1) } outer(41) }", 42);
+    check_three("{ let total = 0; fn add_to(n) { total = total + n; return total } add_to(10) + add_to(1) }", 21);
+    check_three("{ fn make() { let n = 100; fn read() { return n } return read() } make() }", 100);
+}
+static void test_multiple_calls_independent(void){
+    check_three("{ fn counter(start) { let c = start; fn inc() { c = c + 1; return c } inc() } counter(40) + counter(1) }", 43);
+    check_three("{ fn f(x) { if (x > 0) { return f(x - 1) + 1 } return 0 } f(50) }", 50);
+}
 int main(void){
     test_arithmetic();
     test_variables_shadowing_assignments();
+    test_branches_and_loops();
+    test_functions_recursion_builtins();
+    test_nested_captures();
+    test_multiple_calls_independent();
     puts("mir interpreter tests passed");
     return 0;
 }

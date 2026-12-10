@@ -30,12 +30,16 @@ identical. Execution order within a block does not change, and the IR
 module handed to the lowerer is never modified.
 
 Virtual registers are where the single-assignment discipline that the
-IR only mostly followed becomes explicit. Most IR temporaries are
-written once, and each such definition becomes a fresh virtual
-register; uses pick up whichever register the most recent definition
-produced. The exception is temporary zero, the result slot, which the
-IR rewrites constantly and MIR keeps as one register for the whole
-function. That works because the slot is initialized at entry and is
+IR only mostly followed becomes explicit. Each IR temporary keeps one
+virtual register for its whole lifetime, so most registers are written
+once in practice, but temporary zero, the result slot, is rewritten
+constantly and short-circuit lowering defines its result temporary on
+several mutually exclusive paths; keeping one register per temporary
+is what makes both of those cases defined on every path that reads
+them. The exception inside the exception is a comparison: its integer
+result gets a fresh register at the definition site, and the float
+conversion that follows becomes the temporary's register from then on.
+That works because the result slot is initialized at entry and is
 therefore defined on every path that reads it. Parameters get the
 first registers of the function, numbered from zero, and temp
 conversions added during lowering take the next free numbers, so the
