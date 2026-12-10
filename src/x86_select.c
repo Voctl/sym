@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "x86_select.h"
+#include "mir_liveness.h"
 static char *copy_string(const char *text){
     if (!text)
         return NULL;
@@ -153,7 +154,87 @@ typedef struct {
     int xmm_scratch;
     int *used_physical;
     size_t used_count;
+    int *live_ids;
+    size_t live_count;
+    MirRegisterSet *live_before_all;
+    MirRegisterSet *live_after_all;
+    size_t live_total;
 } ScratchInfo;
+static void scratch_dispose(ScratchInfo *info){
+    free(info->used_physical);
+    free(info->live_ids);
+    if (info->live_before_all){
+        for (size_t i = 0; i < info->live_total; i++)
+            free(info->live_before_all[i].registers);
+        free(info->live_before_all);
+    }
+    if (info->live_after_all){
+        for (size_t i = 0; i < info->live_total; i++)
+            free(info->live_after_all[i].registers);
+        free(info->live_after_all);
+    }
+    memset(info, 0, sizeof(*info));
+}
+static int live_set_contains(const MirRegisterSet *set, int vreg){
+    size_t low = 0;
+    size_t high = set->register_count;
+    while (low < high){
+        size_t mid = low + (high - low) / 2;
+        if (set->registers[mid] == vreg)
+            return 1;
+        if (set->registers[mid] < vreg)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    return 0;
+}
+static int phys_mapped_vreg_live(const MirAllocatedFunction *function, int physical, const MirRegisterSet *before, const MirRegisterSet *after){
+    for (size_t p = 0; p < function->parameter_count; p++){
+        const MirAllocatedOperand *operand = &function->parameters[p].location;
+        if (operand->kind == MIR_OPERAND_REGISTER && operand->physical_register == physical && operand->virtual_register >= 0 &&
+            (live_set_contains(before, operand->virtual_register) || live_set_contains(after, operand->virtual_register)))
+            return 1;
+    }
+    for (size_t b = 0; b < function->block_count; b++){
+        for (size_t i = 0; i < function->blocks[b].instruction_count; i++){
+            const MirAllocatedInstruction *instruction = &function->blocks[b].instructions[i];
+            const MirAllocatedOperand *operands[3] = {&instruction->destination, &instruction->source1, &instruction->source2};
+            for (size_t o = 0; o < 3; o++){
+                if (operands[o]->kind == MIR_OPERAND_REGISTER && operands[o]->physical_register == physical && operands[o]->virtual_register >= 0 &&
+                    (live_set_contains(before, operands[o]->virtual_register) || live_set_contains(after, operands[o]->virtual_register)))
+                    return 1;
+            }
+            for (size_t a = 0; a < instruction->argument_count; a++){
+                if (instruction->arguments[a].kind == MIR_OPERAND_REGISTER && instruction->arguments[a].physical_register == physical && instruction->arguments[a].virtual_register >= 0 &&
+                    (live_set_contains(before, instruction->arguments[a].virtual_register) || live_set_contains(after, instruction->arguments[a].virtual_register)))
+                    return 1;
+            }
+        }
+    }
+    return 0;
+}
+static int choose_live_scratch(const MirAllocatedFunction *function, const MirRegisterPool *pool, const ScratchInfo *scratch, size_t instr_index, MirValueKind kind, const int *excluded, size_t excluded_count){
+    if (!scratch->live_before_all || instr_index >= scratch->live_total)
+        return -1;
+    const MirRegisterSet *before = &scratch->live_before_all[instr_index];
+    const MirRegisterSet *after = &scratch->live_after_all[instr_index];
+    for (size_t p = 0; p < pool->register_count; p++){
+        if (pool->registers[p].kind != kind)
+            continue;
+        int physical = pool->registers[p].id;
+        int skip = 0;
+        for (size_t e = 0; e < excluded_count; e++){
+            if (excluded[e] == physical)
+                skip = 1;
+        }
+        if (skip)
+            continue;
+        if (!phys_mapped_vreg_live(function, physical, before, after))
+            return physical;
+    }
+    return -1;
+}
 static void scratch_note(ScratchInfo *info, const MirAllocatedOperand *operand){
     if (operand->kind != MIR_OPERAND_REGISTER)
         return;
@@ -194,6 +275,341 @@ static X86SelectStatus scratch_build(const MirAllocatedFunction *function, const
             info->gp_scratch = pool->registers[p].id;
         if (!used && pool->registers[p].kind == MIR_VALUE_FLOAT && info->xmm_scratch < 0)
             info->xmm_scratch = pool->registers[p].id;
+    }
+    /* Liveness over virtual registers in the allocated form, used to
+     * pick scratch registers that cannot clobber a live value. */
+    {
+        int *ids = NULL;
+        size_t id_count = 0;
+        X86SelectStatus live_status = X86_SELECT_OK;
+        for (size_t p = 0; p < function->parameter_count && live_status == X86_SELECT_OK; p++){
+            int vreg = function->parameters[p].location.virtual_register;
+            if (vreg < 0)
+                continue;
+            /* collect via repeated scan below */
+            (void)vreg;
+        }
+        /* Collect all virtual registers mentioned by operands. */
+        size_t total = 0;
+        for (size_t b = 0; b < function->block_count; b++)
+            total += function->blocks[b].instruction_count;
+        info->live_total = total;
+        /* simple collection */
+        {
+            size_t cap = 64;
+            ids = malloc(cap * sizeof(*ids));
+            if (!ids)
+                live_status = X86_SELECT_OUT_OF_MEMORY;
+            for (size_t iter = 0; iter < 2 && live_status == X86_SELECT_OK; iter++){
+                for (size_t p = 0; p < function->parameter_count; p++){
+                    int vreg = function->parameters[p].location.virtual_register;
+                    if (vreg < 0)
+                        continue;
+                    if (id_count == cap){
+                        cap *= 2;
+                        int *next = realloc(ids, cap * sizeof(*ids));
+                        if (!next){ live_status = X86_SELECT_OUT_OF_MEMORY; break; }
+                        ids = next;
+                    }
+                    ids[id_count++] = vreg;
+                }
+                for (size_t b = 0; b < function->block_count; b++){
+                    for (size_t i = 0; i < function->blocks[b].instruction_count; i++){
+                        const MirAllocatedInstruction *instruction = &function->blocks[b].instructions[i];
+                        const MirAllocatedOperand *operands[3] = {&instruction->destination, &instruction->source1, &instruction->source2};
+                        for (size_t o = 0; o < 3; o++){
+                            if (operands[o]->virtual_register < 0)
+                                continue;
+                            if (id_count == cap){
+                                cap *= 2;
+                                int *next = realloc(ids, cap * sizeof(*ids));
+                                if (!next){ live_status = X86_SELECT_OUT_OF_MEMORY; break; }
+                                ids = next;
+                            }
+                            ids[id_count++] = operands[o]->virtual_register;
+                        }
+                        for (size_t a = 0; a < instruction->argument_count; a++){
+                            if (instruction->arguments[a].virtual_register < 0)
+                                continue;
+                            if (id_count == cap){
+                                cap *= 2;
+                                int *next = realloc(ids, cap * sizeof(*ids));
+                                if (!next){ live_status = X86_SELECT_OUT_OF_MEMORY; break; }
+                                ids = next;
+                            }
+                            ids[id_count++] = instruction->arguments[a].virtual_register;
+                        }
+                    }
+                    if (live_status != X86_SELECT_OK)
+                        break;
+                }
+                break;
+            }
+        }
+        if (live_status == X86_SELECT_OK && id_count > 1){
+            /* insertion sort is fine for these sizes via qsort substitute: use simple sort */
+            for (size_t a = 1; a < id_count; a++){
+                int value = ids[a];
+                size_t b = a;
+                while (b > 0 && ids[b - 1] > value){
+                    ids[b] = ids[b - 1];
+                    b--;
+                }
+                ids[b] = value;
+            }
+        }
+        size_t unique_ids = 0;
+        for (size_t i = 0; i < id_count; i++){
+            if (i == 0 || ids[i] != ids[i - 1])
+                ids[unique_ids++] = ids[i];
+        }
+        id_count = unique_ids;
+        info->live_ids = ids;
+        info->live_count = id_count;
+        if (live_status == X86_SELECT_OK && total){
+            info->live_before_all = calloc(total, sizeof(*info->live_before_all));
+            info->live_after_all = calloc(total, sizeof(*info->live_after_all));
+            if (!info->live_before_all || !info->live_after_all)
+                live_status = X86_SELECT_OUT_OF_MEMORY;
+        }
+        if (live_status == X86_SELECT_OK && function->block_count && id_count){
+            size_t words = (id_count + 63) / 64;
+            size_t block_count = function->block_count;
+            unsigned long long *use_bits = calloc(block_count * words, sizeof(*use_bits));
+            unsigned long long *def_bits = calloc(block_count * words, sizeof(*def_bits));
+            unsigned long long *live_in = calloc(block_count * words, sizeof(*live_in));
+            unsigned long long *live_out = calloc(block_count * words, sizeof(*live_out));
+            unsigned long long *defined = calloc(words, sizeof(*defined));
+            unsigned long long *scratch_bits = calloc(words, sizeof(*scratch_bits));
+            unsigned char *reachable = calloc(block_count, sizeof(*reachable));
+            size_t *stack = malloc(block_count * sizeof(*stack));
+            unsigned char *in_stack = calloc(block_count, sizeof(*in_stack));
+            if (!use_bits || !def_bits || !live_in || !live_out || !defined || !scratch_bits || !reachable || !stack || !in_stack)
+                live_status = X86_SELECT_OUT_OF_MEMORY;
+            /* column lookup linear */
+            for (size_t b = 0; b < block_count && live_status == X86_SELECT_OK; b++){
+                memset(defined, 0, words * sizeof(*defined));
+                for (size_t i = 0; i < function->blocks[b].instruction_count; i++){
+                    const MirAllocatedInstruction *instruction = &function->blocks[b].instructions[i];
+                    const MirAllocatedOperand *uses[3] = {&instruction->source1, &instruction->source2, NULL};
+                    /* RELOAD defines a temp (not a vreg definition); SPILL_STORE uses one. Normal dest defines. */
+                    int is_reload = instruction->op == MIR_ALLOC_RELOAD;
+                    int is_spill_store = instruction->op == MIR_ALLOC_SPILL_STORE;
+                    for (size_t u = 0; u < 2; u++){
+                        int vreg = uses[u]->virtual_register;
+                        if (vreg < 0)
+                            continue;
+                        int col = -1;
+                        for (size_t c = 0; c < id_count; c++) if (ids[c] == vreg) col = (int)c;
+                        if (col >= 0 && !(defined[col / 64] >> (col % 64) & 1ULL))
+                            use_bits[b * words + col / 64] |= 1ULL << (col % 64);
+                    }
+                    for (size_t a = 0; a < instruction->argument_count; a++){
+                        int vreg = instruction->arguments[a].virtual_register;
+                        if (vreg < 0)
+                            continue;
+                        int col = -1;
+                        for (size_t c = 0; c < id_count; c++) if (ids[c] == vreg) col = (int)c;
+                        if (col >= 0 && !(defined[col / 64] >> (col % 64) & 1ULL))
+                            use_bits[b * words + col / 64] |= 1ULL << (col % 64);
+                    }
+                    if (is_spill_store){
+                        int vreg = instruction->source1.virtual_register;
+                        if (vreg >= 0){
+                            int col = -1;
+                            for (size_t c = 0; c < id_count; c++) if (ids[c] == vreg) col = (int)c;
+                            if (col >= 0 && !(defined[col / 64] >> (col % 64) & 1ULL))
+                                use_bits[b * words + col / 64] |= 1ULL << (col % 64);
+                        }
+                    }
+                    if (!is_reload && !is_spill_store && instruction->destination.virtual_register >= 0){
+                        int vreg = instruction->destination.virtual_register;
+                        int col = -1;
+                        for (size_t c = 0; c < id_count; c++) if (ids[c] == vreg) col = (int)c;
+                        if (col >= 0){
+                            def_bits[b * words + col / 64] |= 1ULL << (col % 64);
+                            defined[col / 64] |= 1ULL << (col % 64);
+                        }
+                    }
+                }
+            }
+            if (live_status == X86_SELECT_OK){
+                size_t depth = 0;
+                stack[depth++] = 0;
+                reachable[0] = 1;
+                while (depth){
+                    size_t current = stack[--depth];
+                    const MirAllocatedBlock *blk = &function->blocks[current];
+                    for (size_t s2 = 0; s2 < blk->successor_count; s2++){
+                        size_t target = (size_t)blk->successor_ids[s2];
+                        if (!reachable[target]){
+                            reachable[target] = 1;
+                            stack[depth++] = target;
+                        }
+                    }
+                }
+                depth = 0;
+                for (size_t b = 0; b < block_count; b++){
+                    if (reachable[b]){
+                        stack[depth++] = b;
+                        in_stack[b] = 1;
+                    }
+                }
+                unsigned long long *out_bits = calloc(words, sizeof(*out_bits));
+                unsigned long long *in_bits = calloc(words, sizeof(*in_bits));
+                if (!out_bits || !in_bits)
+                    live_status = X86_SELECT_OUT_OF_MEMORY;
+                while (depth && live_status == X86_SELECT_OK){
+                    size_t b = stack[--depth];
+                    in_stack[b] = 0;
+                    const MirAllocatedBlock *blk = &function->blocks[b];
+                    memset(out_bits, 0, words * sizeof(*out_bits));
+                    for (size_t s2 = 0; s2 < blk->successor_count; s2++){
+                        size_t target = (size_t)blk->successor_ids[s2];
+                        if (reachable[target]){
+                            for (size_t w = 0; w < words; w++)
+                                out_bits[w] |= live_in[target * words + w];
+                        }
+                    }
+                    memcpy(in_bits, &use_bits[b * words], words * sizeof(*in_bits));
+                    for (size_t w = 0; w < words; w++)
+                        in_bits[w] |= out_bits[w] & ~def_bits[b * words + w];
+                    if (memcmp(in_bits, &live_in[b * words], words * sizeof(*in_bits)) != 0 ||
+                        memcmp(out_bits, &live_out[b * words], words * sizeof(*out_bits)) != 0){
+                        memcpy(&live_in[b * words], in_bits, words * sizeof(*in_bits));
+                        memcpy(&live_out[b * words], out_bits, words * sizeof(*out_bits));
+                        for (size_t pr = 0; pr < blk->predecessor_count; pr++){
+                            int pred = blk->predecessor_ids[pr];
+                            if (pred < 0 || !reachable[pred] || in_stack[pred])
+                                continue;
+                            stack[depth++] = (size_t)pred;
+                            in_stack[pred] = 1;
+                        }
+                    }
+                }
+                free(out_bits);
+                free(in_bits);
+                /* params are live at entry */
+                for (size_t p = 0; p < function->parameter_count; p++){
+                    int vreg = function->parameters[p].location.virtual_register;
+                    if (vreg < 0)
+                        continue;
+                    for (size_t c = 0; c < id_count; c++){
+                        if (ids[c] == vreg)
+                            live_in[c / 64] |= 1ULL << (c % 64);
+                    }
+                }
+                for (size_t b = 0; b < block_count && live_status == X86_SELECT_OK; b++){
+                    if (!reachable[b])
+                        continue;
+                    const MirAllocatedBlock *blk = &function->blocks[b];
+                    unsigned long long *current = calloc(words, sizeof(*current));
+                    if (!current){
+                        live_status = X86_SELECT_OUT_OF_MEMORY;
+                        break;
+                    }
+                    memcpy(current, &live_out[b * words], words * sizeof(*current));
+                    /* backward scan storing sets */
+                    unsigned long long *tmp_after = calloc(words, sizeof(*tmp_after));
+                    unsigned long long *tmp_before = calloc(words, sizeof(*tmp_before));
+                    if (!tmp_after || !tmp_before){
+                        free(current); free(tmp_after); free(tmp_before);
+                        live_status = X86_SELECT_OUT_OF_MEMORY;
+                        break;
+                    }
+                    for (size_t rev = 0; rev < blk->instruction_count; rev++){
+                        size_t i = blk->instruction_count - 1 - rev;
+                        const MirAllocatedInstruction *instruction = &blk->instructions[i];
+                        size_t global_index = blk->start_index + i;
+                        memcpy(tmp_after, current, words * sizeof(*tmp_after));
+                        memcpy(tmp_before, current, words * sizeof(*tmp_before));
+                        int is_reload = instruction->op == MIR_ALLOC_RELOAD;
+                        int is_spill_store = instruction->op == MIR_ALLOC_SPILL_STORE;
+                        if (!is_reload && !is_spill_store && instruction->destination.virtual_register >= 0){
+                            int vreg = instruction->destination.virtual_register;
+                            for (size_t c = 0; c < id_count; c++){
+                                if (ids[c] == vreg)
+                                    tmp_before[c / 64] &= ~(1ULL << (c % 64));
+                            }
+                        }
+                        const MirAllocatedOperand *uses2[3] = {&instruction->source1, &instruction->source2, NULL};
+                        for (size_t u = 0; u < 2; u++){
+                            int vreg = uses2[u]->virtual_register;
+                            if (vreg < 0)
+                                continue;
+                            for (size_t c = 0; c < id_count; c++){
+                                if (ids[c] == vreg)
+                                    tmp_before[c / 64] |= 1ULL << (c % 64);
+                            }
+                        }
+                        for (size_t a = 0; a < instruction->argument_count; a++){
+                            int vreg = instruction->arguments[a].virtual_register;
+                            if (vreg < 0)
+                                continue;
+                            for (size_t c = 0; c < id_count; c++){
+                                if (ids[c] == vreg)
+                                    tmp_before[c / 64] |= 1ULL << (c % 64);
+                            }
+                        }
+                        if (is_spill_store && instruction->source1.virtual_register >= 0){
+                            int vreg = instruction->source1.virtual_register;
+                            for (size_t c = 0; c < id_count; c++){
+                                if (ids[c] == vreg)
+                                    tmp_before[c / 64] |= 1ULL << (c % 64);
+                            }
+                            /* spill store does not define the vreg home */
+                        }
+                        if (is_reload){
+                            /* reload dest temp is not a vreg definition;
+                             * its source spill operand is a use */
+                            int vreg = instruction->source1.virtual_register;
+                            if (vreg >= 0){
+                                for (size_t c = 0; c < id_count; c++){
+                                    if (ids[c] == vreg)
+                                        tmp_before[c / 64] |= 1ULL << (c % 64);
+                                }
+                            }
+                        }
+                        MirRegisterSet *before_set = &info->live_before_all[global_index];
+                        MirRegisterSet *after_set = &info->live_after_all[global_index];
+                        size_t bc = 0, ac = 0;
+                        for (size_t c = 0; c < id_count; c++){
+                            if ((tmp_before[c / 64] >> (c % 64)) & 1ULL) bc++;
+                            if ((tmp_after[c / 64] >> (c % 64)) & 1ULL) ac++;
+                        }
+                        if (bc){
+                            before_set->registers = malloc(bc * sizeof(int));
+                            if (!before_set->registers){ live_status = X86_SELECT_OUT_OF_MEMORY; }
+                            else {
+                                size_t n = 0;
+                                for (size_t c = 0; c < id_count; c++) if ((tmp_before[c / 64] >> (c % 64)) & 1ULL) before_set->registers[n++] = ids[c];
+                                before_set->register_count = bc;
+                            }
+                        }
+                        if (ac){
+                            after_set->registers = malloc(ac * sizeof(int));
+                            if (!after_set->registers){ live_status = X86_SELECT_OUT_OF_MEMORY; }
+                            else {
+                                size_t n = 0;
+                                for (size_t c = 0; c < id_count; c++) if ((tmp_after[c / 64] >> (c % 64)) & 1ULL) after_set->registers[n++] = ids[c];
+                                after_set->register_count = ac;
+                            }
+                        }
+                        memcpy(current, tmp_before, words * sizeof(*current));
+                        if (live_status != X86_SELECT_OK) break;
+                    }
+                    free(current);
+                    free(tmp_after);
+                    free(tmp_before);
+                }
+            }
+            free(use_bits); free(def_bits); free(live_in); free(live_out);
+            free(defined); free(scratch_bits); free(reachable); free(stack); free(in_stack);
+        }
+        if (live_status != X86_SELECT_OK){
+            scratch_dispose(info);
+            return live_status;
+        }
     }
     return X86_SELECT_OK;
 }
@@ -257,7 +673,7 @@ static X86Mnemonic setcc_for_cmp(BinaryOp op, int floating){
     default: return floating ? X86_SETAE : X86_SETGE;
     }
 }
-static X86SelectStatus select_instruction(const MirAllocatedFunction *function, const MirRegisterPool *pool, const ScratchInfo *scratch, X86BasicBlock *out_block, const MirAllocatedInstruction *input){
+static X86SelectStatus select_instruction(const MirAllocatedFunction *function, const MirRegisterPool *pool, const ScratchInfo *scratch, size_t instr_index, X86BasicBlock *out_block, const MirAllocatedInstruction *input){
     X86SelectStatus status = X86_SELECT_OK;
     X86Operand destination;
     X86Operand source1;
@@ -347,10 +763,11 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         return status;
     case MIR_ALLOC_NOT:
         if (destination.value_kind == MIR_VALUE_INT){
-            if (scratch->gp_scratch < 0)
+            int gp_scratch = choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_INT, (int[]){(int)source1.reg}, 1);
+            if (gp_scratch < 0)
                 return X86_SELECT_NO_TEMP_REGISTER;
-            X86Operand scratch_op = reg_operand((X86Reg)scratch->gp_scratch, 32, -1, MIR_VALUE_INT);
-            X86Operand scratch64 = reg_operand((X86Reg)scratch->gp_scratch, 64, -1, MIR_VALUE_INT);
+            X86Operand scratch_op = reg_operand((X86Reg)gp_scratch, 32, -1, MIR_VALUE_INT);
+            X86Operand scratch64 = reg_operand((X86Reg)gp_scratch, 64, -1, MIR_VALUE_INT);
             X86Instruction instruction = make_instruction(X86_XOR, input);
             instruction.operands[0] = scratch_op;
             instruction.operands[1] = scratch_op;
@@ -366,19 +783,21 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
                 status = emit(out_block, &instruction);
             }
             if (status == X86_SELECT_OK){
-                X86Operand byte_op = reg_operand((X86Reg)scratch->gp_scratch, 8, -1, MIR_VALUE_INT);
+                X86Operand byte_op = reg_operand((X86Reg)gp_scratch, 8, -1, MIR_VALUE_INT);
                 status = emit_unary(out_block, input, X86_SETE, byte_op);
             }
             if (status == X86_SELECT_OK)
                 status = emit_mov(out_block, input, X86_MOV, destination, scratch64);
             return status;
         }
-        if (scratch->gp_scratch < 0 || scratch->xmm_scratch < 0)
-            return X86_SELECT_NO_TEMP_REGISTER;
         {
-            X86Operand zero_xmm = reg_operand((X86Reg)scratch->xmm_scratch, 128, -1, MIR_VALUE_FLOAT);
-            X86Operand scratch32 = reg_operand((X86Reg)scratch->gp_scratch, 32, -1, MIR_VALUE_INT);
-            X86Operand scratch8 = reg_operand((X86Reg)scratch->gp_scratch, 8, -1, MIR_VALUE_INT);
+            int gp_scratch = choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_INT, NULL, 0);
+            int xmm_scratch = choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_FLOAT, (int[]){(int)source1.reg}, 1);
+            if (gp_scratch < 0 || xmm_scratch < 0)
+                return X86_SELECT_NO_TEMP_REGISTER;
+            X86Operand zero_xmm = reg_operand((X86Reg)xmm_scratch, 128, -1, MIR_VALUE_FLOAT);
+            X86Operand scratch32 = reg_operand((X86Reg)gp_scratch, 32, -1, MIR_VALUE_INT);
+            X86Operand scratch8 = reg_operand((X86Reg)gp_scratch, 8, -1, MIR_VALUE_INT);
             status = emit_binary_reg(out_block, input, X86_XORPS, zero_xmm, zero_xmm);
             if (status == X86_SELECT_OK)
                 status = emit_binary_reg(out_block, input, X86_UCOMISD, source1, zero_xmm);
@@ -396,11 +815,13 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
     case MIR_ALLOC_AND:
     case MIR_ALLOC_OR:
         if (destination.value_kind == MIR_VALUE_FLOAT && (input->op == MIR_ALLOC_AND || input->op == MIR_ALLOC_OR)){
-            if (scratch->gp_scratch < 0 || scratch->xmm_scratch < 0)
+            int gp_scratch = choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_INT, NULL, 0);
+            int xmm_scratch = choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_FLOAT, (int[]){(int)source1.reg, (int)source2.reg, (int)destination.reg}, 3);
+            if (gp_scratch < 0 || xmm_scratch < 0)
                 return X86_SELECT_NO_TEMP_REGISTER;
-            X86Operand zero_xmm = reg_operand((X86Reg)scratch->xmm_scratch, 128, -1, MIR_VALUE_FLOAT);
-            X86Operand scratch32 = reg_operand((X86Reg)scratch->gp_scratch, 32, -1, MIR_VALUE_INT);
-            X86Operand scratch8 = reg_operand((X86Reg)scratch->gp_scratch, 8, -1, MIR_VALUE_INT);
+            X86Operand zero_xmm = reg_operand((X86Reg)xmm_scratch, 128, -1, MIR_VALUE_FLOAT);
+            X86Operand scratch32 = reg_operand((X86Reg)gp_scratch, 32, -1, MIR_VALUE_INT);
+            X86Operand scratch8 = reg_operand((X86Reg)gp_scratch, 8, -1, MIR_VALUE_INT);
             status = emit_binary_reg(out_block, input, X86_XORPS, zero_xmm, zero_xmm);
             if (status == X86_SELECT_OK)
                 status = emit_binary_reg(out_block, input, X86_UCOMISD, source1, zero_xmm);
@@ -430,11 +851,12 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
             return status;
         }
         if (input->op == MIR_ALLOC_AND || input->op == MIR_ALLOC_OR){
-            if (scratch->gp_scratch < 0)
+            int gp_scratch = choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_INT, (int[]){(int)source1.reg, (int)source2.reg, (int)destination.reg}, 3);
+            if (gp_scratch < 0)
                 return X86_SELECT_NO_TEMP_REGISTER;
-            X86Operand scratch32 = reg_operand((X86Reg)scratch->gp_scratch, 32, -1, MIR_VALUE_INT);
-            X86Operand scratch64 = reg_operand((X86Reg)scratch->gp_scratch, 64, -1, MIR_VALUE_INT);
-            X86Operand scratch8 = reg_operand((X86Reg)scratch->gp_scratch, 8, -1, MIR_VALUE_INT);
+            X86Operand scratch32 = reg_operand((X86Reg)gp_scratch, 32, -1, MIR_VALUE_INT);
+            X86Operand scratch64 = reg_operand((X86Reg)gp_scratch, 64, -1, MIR_VALUE_INT);
+            X86Operand scratch8 = reg_operand((X86Reg)gp_scratch, 8, -1, MIR_VALUE_INT);
             X86Mnemonic setcc = input->op == MIR_ALLOC_AND ? X86_SETNE : X86_SETNE;
             (void)setcc;
             status = emit_binary_reg(out_block, input, X86_XOR, scratch32, scratch32);
@@ -484,9 +906,10 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
             return X86_SELECT_IMPLICIT_REGISTER_CONFLICT;
         X86Operand divisor = source2;
         if (source2.reg == X86_RAX || source2.reg == X86_RDX){
-            if (scratch->gp_scratch < 0)
+            int gp_scratch = choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_INT, (int[]){(int)source1.reg, (int)source2.reg, X86_RAX, X86_RDX}, 4);
+            if (gp_scratch < 0)
                 return X86_SELECT_NO_TEMP_REGISTER;
-            X86Operand scratch_op = reg_operand((X86Reg)scratch->gp_scratch, 64, source2.virtual_register, MIR_VALUE_INT);
+            X86Operand scratch_op = reg_operand((X86Reg)gp_scratch, 64, source2.virtual_register, MIR_VALUE_INT);
             status = emit_mov(out_block, input, X86_MOV, scratch_op, source2);
             if (status != X86_SELECT_OK)
                 return status;
@@ -599,9 +1022,10 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
             instruction.width_bits = 64;
             status = emit(out_block, &instruction);
         } else {
-            if (scratch->xmm_scratch < 0)
+            int xmm_scratch = choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_FLOAT, (int[]){(int)source1.reg}, 1);
+            if (xmm_scratch < 0)
                 return X86_SELECT_NO_TEMP_REGISTER;
-            X86Operand zero_xmm = reg_operand((X86Reg)scratch->xmm_scratch, 128, -1, MIR_VALUE_FLOAT);
+            X86Operand zero_xmm = reg_operand((X86Reg)xmm_scratch, 128, -1, MIR_VALUE_FLOAT);
             status = emit_binary_reg(out_block, input, X86_XORPS, zero_xmm, zero_xmm);
             if (status == X86_SELECT_OK)
                 status = emit_binary_reg(out_block, input, X86_UCOMISD, source1, zero_xmm);
@@ -645,7 +1069,7 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
     if (function->parameter_count){
         out->parameters = calloc(function->parameter_count, sizeof(*out->parameters));
         if (!out->parameters){
-            free(scratch.used_physical);
+            scratch_dispose(&scratch);
             return X86_SELECT_OUT_OF_MEMORY;
         }
         out->parameter_count = function->parameter_count;
@@ -666,14 +1090,14 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
             }
         }
         if (status != X86_SELECT_OK){
-            free(scratch.used_physical);
+            scratch_dispose(&scratch);
             return status;
         }
     }
     if (function->capture_count){
         out->captures = malloc(function->capture_count * sizeof(*out->captures));
         if (!out->captures){
-            free(scratch.used_physical);
+            scratch_dispose(&scratch);
             return X86_SELECT_OUT_OF_MEMORY;
         }
         memcpy(out->captures, function->captures, function->capture_count * sizeof(*out->captures));
@@ -682,7 +1106,7 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
     if (function->slot_count){
         out->slots = calloc(function->slot_count, sizeof(*out->slots));
         if (!out->slots){
-            free(scratch.used_physical);
+            scratch_dispose(&scratch);
             return X86_SELECT_OUT_OF_MEMORY;
         }
         out->slot_count = function->slot_count;
@@ -693,14 +1117,14 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
                 status = X86_SELECT_OUT_OF_MEMORY;
         }
         if (status != X86_SELECT_OK){
-            free(scratch.used_physical);
+            scratch_dispose(&scratch);
             return status;
         }
     }
     if (function->block_count){
         out->blocks = calloc(function->block_count, sizeof(*out->blocks));
         if (!out->blocks){
-            free(scratch.used_physical);
+            scratch_dispose(&scratch);
             return X86_SELECT_OUT_OF_MEMORY;
         }
         out->block_count = function->block_count;
@@ -712,9 +1136,9 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
         out_block->has_return = function->blocks[b].has_return;
         out_block->reachable = function->blocks[b].reachable;
         for (size_t i = 0; i < function->blocks[b].instruction_count && status == X86_SELECT_OK; i++)
-            status = select_instruction(function, pool, &scratch, out_block, &function->blocks[b].instructions[i]);
+            status = select_instruction(function, pool, &scratch, function->blocks[b].start_index + i, out_block, &function->blocks[b].instructions[i]);
     }
-    free(scratch.used_physical);
+    scratch_dispose(&scratch);
     if (status != X86_SELECT_OK)
         return status;
     size_t position = 0;
