@@ -179,6 +179,31 @@ static void test_bad_magic_version_and_trailing(void){
     ir_serialize_free(data);
     ir_module_free(module);
 }
+static void test_invalid_counts_and_opcode(void){
+    IrModule *module = lower_ok("42");
+    size_t size = 0;
+    unsigned char *good = serialize_ok(module, &size);
+    unsigned char *bad = malloc(size);
+    assert(bad != NULL);
+    memcpy(bad, good, size);
+    bad[8] = 0xFF; bad[9] = 0xFF; bad[10] = 0xFF; bad[11] = 0xFF;
+    IrModule *copy = (IrModule *)1;
+    assert(ir_deserialize(bad, size, &copy) == IR_SER_INVALID_DATA);
+    assert(copy == NULL);
+    memcpy(bad, good, size);
+    bad[20] = 0xFF; bad[21] = 0xFF; bad[22] = 0x00; bad[23] = 0x00;
+    copy = (IrModule *)1;
+    assert(ir_deserialize(bad, size, &copy) == IR_SER_INVALID_DATA);
+    assert(copy == NULL);
+    memcpy(bad, good, size);
+    bad[40] = 99;
+    copy = (IrModule *)1;
+    assert(ir_deserialize(bad, size, &copy) == IR_SER_INVALID_DATA);
+    assert(copy == NULL);
+    free(bad);
+    ir_serialize_free(good);
+    ir_module_free(module);
+}
 int main(void){
     test_empty_module();
     test_simple_roundtrip_execution();
@@ -187,6 +212,7 @@ int main(void){
     test_locations_preserved();
     test_truncated_buffers();
     test_bad_magic_version_and_trailing();
+    test_invalid_counts_and_opcode();
     puts("ir serialization tests passed");
     return 0;
 }
