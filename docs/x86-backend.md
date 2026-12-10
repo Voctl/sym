@@ -3,8 +3,9 @@
 The backend is a target model, a machine IR, instruction selection,
 stack frame layout, System V ABI lowering, and a machine-code
 emitter that writes real instruction bytes into a code buffer with
-relocations and a constant pool. There is no ELF writer or linker
-stage yet, so the emitted bytes are the final product of this chain
+relocations and a constant pool, an ELF64 relocatable object writer,
+and a small runtime library for the math helpers. There is no linker
+stage yet, so the object file is the final product of this chain
 rather than a linked executable. The target is x86-64 System V AMD64 on Linux ELF, and the
 register descriptions carry the calling-convention facts that later
 stages need: argument register order for integer and xmm classes,
@@ -159,3 +160,48 @@ registers get their REX bits, memory operands use disp8 when the
 offset fits and disp32 otherwise, and immediates use the sign-extended
 imm8 form when they fit. Anything the emitter cannot encode exactly
 is refused with a structured error instead of being approximated.
+
+The ELF writer turns an emitted module into a relocatable object
+with a fixed section order: .text holding the machine code exactly
+as emitted, .rodata holding the constant pool as eight-byte doubles,
+.rela.text with one entry per relocation the emitter recorded,
+.symtab, .strtab, .shstrtab, and an empty .note.GNU-stack marking
+the object as not requiring an executable stack. Section headers and
+the ELF header are serialized field by field in little-endian order
+with explicit widths, never by dumping host structs, and every offset
+and size computation is overflow-checked before a byte is written.
+Symbols are laid out deterministically: the null symbol, section
+symbols for .text and .rodata, local function symbols, then the
+global main symbol, then undefined external helpers in the order
+relocations first mention them. Nested sym functions are local
+symbols because the language has no export surface beyond the main
+entry point. Relocations keep the PC-relative convention the
+emitter already used: internal calls resolve against the target
+function symbol with a -4 addend, external helper calls take the
+PLT32 form against the undefined symbol, and constant references
+take PC32 against the .rodata section symbol with an addend of the
+entry offset minus four. A validator parses the finished object
+back and checks the header, section bounds and alignment, symbol
+and string table linkages, relocation symbol indices and offsets,
+so a malformed layout is caught inside the writer rather than by
+the next tool that reads the file. In practice the objects link
+cleanly with the system linker and the functions can be called
+through their SysV entry points.
+
+The runtime library lives apart from the compiler in its own small
+source file and static archive, built with the system C compiler
+and ar, with no build-time dependency on the sym sources beyond the
+public header. Every math builtin becomes a sym_-prefixed wrapper
+around the corresponding libm function, and instruction selection
+references exactly those names, so a generated object that calls
+pow actually references sym_pow and a missing runtime is detectable
+at link or load time instead of silently binding to whatever pow
+the system library happens to export. The wrappers are deliberately
+thin: they preserve libm and IEEE behavior for NaN, infinities,
+signed zero and overflow, which means native execution and the
+interpreters can disagree at the edges, because the interpreters
+report non-finite results as errors while generated code has no
+error channel yet and simply propagates the IEEE value. The header
+carries the ABI version so future runtime changes can be negotiated
+explicitly instead of by symbol accident. Linking a sym object
+needs the runtime archive and libm, in that order.
