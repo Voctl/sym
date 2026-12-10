@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "x86_emit.h"
@@ -122,8 +123,9 @@ static X86EmitStatus emit_rm(EmitCtx *ctx, int reg_field, const X86Operand *oper
         return status;
     }
     int base_enc = reg_encoding(operand->base);
-    if (base_enc < 0)
+    if (base_enc < 0){
         return X86_EMIT_INVALID_OPERAND;
+    }
     int has_index = operand->index >= 0;
     int need_sib = has_index || base_enc == 4;
     int64_t disp = operand->displacement;
@@ -147,8 +149,9 @@ static X86EmitStatus emit_rm(EmitCtx *ctx, int reg_field, const X86Operand *oper
         return status;
     if (need_sib){
         int scale_bits = operand->scale == 1 ? 0 : operand->scale == 2 ? 1 : operand->scale == 4 ? 2 : operand->scale == 8 ? 3 : -1;
-        if (scale_bits < 0)
+        if (scale_bits < 0){
             return X86_EMIT_INVALID_OPERAND;
+        }
         int index_enc = has_index ? reg_encoding(operand->index) : 4;
         if (index_enc < 0)
             return X86_EMIT_INVALID_OPERAND;
@@ -237,6 +240,14 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
                 status = emit_u32(ctx, (uint32_t)(int32_t)op1->immediate);
             return status;
         }
+        if (op0->kind == X86_OPERAND_REGISTER && op1->kind == X86_OPERAND_REGISTER){
+            X86EmitStatus status = emit_rex(ctx, op0->width_bits == 64, op1->reg, op0, 0);
+            if (status == X86_EMIT_OK)
+                status = emit_byte(ctx, 0x89);
+            if (status == X86_EMIT_OK)
+                status = emit_rm(ctx, op1->reg, op0, 0, 0);
+            return status;
+        }
         if (op0->kind == X86_OPERAND_REGISTER){
             X86EmitStatus status = emit_rex(ctx, op0->width_bits == 64, op0->reg, op1, 0);
             if (status == X86_EMIT_OK)
@@ -270,9 +281,9 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
                 uint8_t opcode[2] = {0x0F, 0x10};
                 status = emit_bytes(ctx, opcode, sizeof(opcode));
             }
-            size_t disp_offset = ctx->pos;
             if (status == X86_EMIT_OK)
                 status = emit_modrm(ctx, 0, reg_encoding(op0->reg), 5);
+            size_t disp_offset = ctx->pos;
             int32_t disp = (int32_t)((ctx->pool_base + (size_t)pool_index * 8) - (instr_offset + instr_size));
             if (status == X86_EMIT_OK)
                 status = emit_u32(ctx, (uint32_t)disp);
@@ -508,7 +519,7 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
         uint8_t legacy = 0;
         uint8_t opcode2 = 0;
         switch (instruction->op){
-        case X86_UCOMISD: legacy = 0x66; opcode2 = 0x2F; break;
+        case X86_UCOMISD: legacy = 0x66; opcode2 = 0x2E; break;
         case X86_XORPS: legacy = 0; opcode2 = 0x57; break;
         case X86_XORPD: legacy = 0x66; opcode2 = 0x57; break;
         case X86_ANDPD: legacy = 0x66; opcode2 = 0x54; break;
@@ -552,7 +563,7 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
         if (status == X86_EMIT_OK)
             status = emit_rex(ctx, op1->width_bits == 64, op0->reg, op1, 0);
         if (status == X86_EMIT_OK){
-            uint8_t opcode[2] = {0x0F, 0x2D};
+            uint8_t opcode[2] = {0x0F, 0x2A};
             status = emit_bytes(ctx, opcode, sizeof(opcode));
         }
         if (status == X86_EMIT_OK)
