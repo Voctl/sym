@@ -31,4 +31,6 @@ double sym_floor(double x);
 double sym_ceil(double x);
 double sym_round(double x);
 double sym_pow(double x, double y);
+double sym_print(double x);
+double sym_input(void);
 #endif

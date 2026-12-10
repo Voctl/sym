@@ -27,7 +27,8 @@ a bug.
 
 sym programs are single expressions or blocks of statements that
 evaluate to a number. There are no strings, no arrays, no objects,
-and no input or output statements in the language itself; a native
+and only the small `print` and `input` builtins for output and
+input; a native
 executable prints the value of the top-level program when it exits.
 That narrowness is intentional. The interesting problems in sym are
 exact ones: how expressions evaluate, how scopes resolve, how a
@@ -231,6 +232,15 @@ bring `c` to 2, the owner then assigns 10, and the third call
 increments the shared cell. This case used to be a known native
 bug before static links were implemented (see the backend
 sections); it is now part of the differential corpus.
+
+Output is the `print(x)` builtin, which writes the value followed
+by a newline and returns it, and input is `input()`, which reads
+one double from standard input (the interpreters report an error
+when input is exhausted or unparseable; native code returns 0 in
+that case, like the other IEEE divergences below). With those two,
+an interactive calculator is a few lines: read an operation code
+and two numbers with `input()`, compute with `calc`, and `print`
+the result — see `examples/interactive_calculator.sym`.
 
 The builtins are the single-argument math functions `sin`, `cos`,
 `tan`, `asin`, `acos`, `atan`, `sqrt`, `abs`, `log`, `log10`,

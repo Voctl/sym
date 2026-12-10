@@ -1,9 +1,11 @@
+#define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "parser.h"
 #include "tokenizer.h"
 #include "ast.h"
@@ -387,6 +389,46 @@ int main(void){
     test_handwritten_int_operations();
     test_invalid_mir_rejected_before_execution();
     test_randomized_differential();
+    {
+        /* print/input through each interpreter; input() consumes one
+         * stdin line per run, so each run gets a fresh redirected stdin */
+        check_three("{ print(40) + 2 }", 42);
+        for (int run = 0; run < 3; run++){
+            FILE *file = tmpfile();
+            assert(file != NULL);
+            fputs("41\n", file);
+            rewind(file);
+            int saved = dup(0);
+            assert(saved >= 0);
+            assert(dup2(fileno(file), 0) >= 0);
+            Stmt *stmt = parse_stmt("{ input() + 1 }");
+            double value = 0.0;
+            if (run == 0){
+                Environment env;
+                environment_init(&env);
+                assert(eval_statement(stmt, &env, &value) == EVAL_OK);
+                environment_free(&env);
+            } else if (run == 1) {
+                IrModule *module = NULL;
+                assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+                assert(ir_interpret(module, &value) == IR_INTERPRETER_OK);
+                ir_module_free(module);
+            } else {
+                IrModule *module = NULL;
+                assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+                MirModule *mir = NULL;
+                assert(mir_lower(module, &mir) == MIR_LOWER_OK);
+                assert(mir_interpret(mir, &value) == MIR_INTERPRETER_OK);
+                mir_module_free(mir);
+                ir_module_free(module);
+            }
+            stmt_free(stmt);
+            assert(dup2(saved, 0) >= 0);
+            close(saved);
+            fclose(file);
+            assert(value == 42.0);
+        }
+    }
     puts("mir interpreter tests passed");
     return 0;
 }

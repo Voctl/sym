@@ -204,7 +204,13 @@ report non-finite results as errors while generated code has no
 error channel yet and simply propagates the IEEE value. The header
 carries the ABI version so future runtime changes can be negotiated
 explicitly instead of by symbol accident. Linking a sym object
-needs the runtime archive and libm, in that order.
+needs the runtime archive and libm, in that order. Input and
+output are part of the same interface: `sym_print` writes a value
+with a newline and returns it, and `sym_input` reads one double
+from standard input, returning 0 when no number can be read; the
+interpreters instead report exhausted or unparseable input as a
+runtime error, which is the same documented divergence class as
+the math domain cases.
 
 The compiler driver is a thin orchestration layer over all of the
 above rather than a second implementation of any stage: it reads

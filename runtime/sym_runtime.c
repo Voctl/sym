@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <math.h>
+#include <stdio.h>
 #include "../include/sym_runtime.h"
 const int sym_runtime_abi_version = SYM_RUNTIME_ABI_VERSION;
 double sym_sin(double x){ return sin(x); }
@@ -21,3 +22,14 @@ double sym_floor(double x){ return floor(x); }
 double sym_ceil(double x){ return ceil(x); }
 double sym_round(double x){ return round(x); }
 double sym_pow(double x, double y){ return pow(x, y); }
+double sym_print(double x){
+    printf("%.17g\n", x);
+    fflush(stdout);
+    return x;
+}
+double sym_input(void){
+    double value = 0.0;
+    if (scanf("%lf", &value) != 1)
+        return 0.0;
+    return value;
+}

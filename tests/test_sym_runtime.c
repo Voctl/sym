@@ -1,8 +1,10 @@
+#define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "parser.h"
 #include "tokenizer.h"
 #include "ast.h"
@@ -105,10 +107,27 @@ static void test_interpreter_comparison(void){
     environment_free(&env);
     expr_free(expr);
 }
+static void test_runtime_io(void){
+    assert(sym_print(42.0) == 42.0);
+    FILE *file = tmpfile();
+    assert(file != NULL);
+    fputs("41\n", file);
+    rewind(file);
+    /* dup the temp file onto stdin for sym_input */
+    int saved = dup(0);
+    assert(saved >= 0);
+    assert(dup2(fileno(file), 0) >= 0);
+    double value = sym_input();
+    assert(dup2(saved, 0) >= 0);
+    close(saved);
+    fclose(file);
+    assert(value == 41.0);
+}
 int main(void){
     test_wrappers_match_libm();
     test_boundaries();
     test_interpreter_comparison();
+    test_runtime_io();
     puts("sym runtime tests passed");
     return 0;
 }

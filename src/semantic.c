@@ -84,6 +84,14 @@ static SemanticStatus analyze_expr(const Expr *expr, const Environment *scope, S
             diag_set_expr(diag, SEMANTIC_UNDEFINED_FUNCTION, expr, function_name);
             return SEMANTIC_UNDEFINED_FUNCTION;
         }
+        if (eval_is_builtin_function(expr->as.call.name)){
+            size_t expected = strcmp(expr->as.call.name, "input") == 0 ? 0 :
+                              strcmp(expr->as.call.name, "pow") == 0 ? 2 : 1;
+            if (expr->as.call.argument_count != expected){
+                diag_set_expr(diag, SEMANTIC_INVALID_EXPRESSION, expr, function_name);
+                return SEMANTIC_INVALID_EXPRESSION;
+            }
+        }
         for (size_t i = 0; i < expr->as.call.argument_count; i++){
             SemanticStatus status = analyze_expr(expr->as.call.arguments[i], scope, diag, function_name);
             if (status != SEMANTIC_OK)

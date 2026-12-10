@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <errno.h>
+#include <stdio.h>
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
@@ -335,6 +336,37 @@ static const struct {
     {"floor", floor}, {"ceil", ceil}, {"round", round}
 };
 static int try_builtin(const char *name, const double *arguments, size_t argument_count, double *result, MirInterpreterStatus *status){
+    if (strcmp(name, "input") == 0){
+        if (argument_count != 0){
+            *status = MIR_INTERPRETER_RUNTIME_ERROR;
+            return 1;
+        }
+        char buffer[256];
+        if (!fgets(buffer, sizeof(buffer), stdin)){
+            *status = MIR_INTERPRETER_RUNTIME_ERROR;
+            return 1;
+        }
+        char *end = NULL;
+        double value = strtod(buffer, &end);
+        if (end == buffer || !isfinite(value)){
+            *status = MIR_INTERPRETER_RUNTIME_ERROR;
+            return 1;
+        }
+        *result = value;
+        *status = MIR_INTERPRETER_OK;
+        return 1;
+    }
+    if (strcmp(name, "print") == 0){
+        if (argument_count != 1){
+            *status = MIR_INTERPRETER_RUNTIME_ERROR;
+            return 1;
+        }
+        printf("%.17g\n", arguments[0]);
+        fflush(stdout);
+        *result = arguments[0];
+        *status = MIR_INTERPRETER_OK;
+        return 1;
+    }
     if (strcmp(name, "pow") == 0){
         if (argument_count != 2){
             *status = MIR_INTERPRETER_INVALID_ARGUMENT_COUNT;

@@ -145,7 +145,8 @@ static MirValidateStatus validate_instruction_operands(const MirModule *module, 
         } else {
             if (!eval_is_builtin_function(instruction->name))
                 return MIR_VALID_INVALID_CALL;
-            size_t expected = strcmp(instruction->name, "pow") == 0 ? 2 : 1;
+            size_t expected = strcmp(instruction->name, "pow") == 0 ? 2 :
+                              strcmp(instruction->name, "input") == 0 ? 0 : 1;
             if (instruction->argument_count != expected)
                 return MIR_VALID_INVALID_CALL;
         }

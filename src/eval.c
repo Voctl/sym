@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <math.h>
 #include "eval.h"
+#include <stdio.h>
 
 #define MAX_EVAL_DEPTH 256
 #define MAX_STMT_DEPTH 256
@@ -14,6 +15,22 @@
 static unsigned long loop_iterations;
 
 typedef double (*MathFunction)(double);
+static double builtin_print(double value){
+    printf("%.17g\n", value);
+    fflush(stdout);
+    return value;
+}
+static int read_input_double(double *result){
+    char buffer[256];
+    if (!fgets(buffer, sizeof(buffer), stdin))
+        return 0;
+    char *end = NULL;
+    double value = strtod(buffer, &end);
+    if (end == buffer)
+        return 0;
+    *result = value;
+    return 1;
+}
 
 typedef struct {
     const char *name;
@@ -35,13 +52,14 @@ static const BuiltinFunction builtins[] = {
     {"exp", exp},
     {"floor", floor},
     {"ceil", ceil},
-    {"round", round}
+    {"round", round},
+    {"print", builtin_print}
 };
 
 int eval_is_builtin_function(const char *name){
     if (!name || !name[0])
         return 0;
-    if (strcmp(name, "pow") == 0)
+    if (strcmp(name, "pow") == 0 || strcmp(name, "input") == 0)
         return 1;
     for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++){
         if (strcmp(name, builtins[i].name) == 0)
@@ -55,6 +73,17 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
 static EvalStatus eval_call(const Expr *expr, const Environment *env, double *result, unsigned depth){
     const char *name = expr->as.call.name;
     size_t count = expr->as.call.argument_count;
+    if (strcmp(name, "input") == 0){
+        if (count != 0)
+            return EVAL_ARGUMENT_COUNT;
+        double value = 0.0;
+        if (!read_input_double(&value))
+            return EVAL_INVALID_NUMBER;
+        if (!isfinite(value))
+            return EVAL_MATH_ERROR;
+        *result = value;
+        return EVAL_OK;
+    }
     if (strcmp(name, "pow") == 0){
         if (count != 2)
             return EVAL_ARGUMENT_COUNT;

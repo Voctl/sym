@@ -8,6 +8,7 @@
 #include <string.h>
 #include "mir_alloc.h"
 #include "mir_interference.h"
+#include "mir_interference.h"
 #include "mir_liveness.h"
 #include "mir_validate.h"
 typedef struct {
@@ -243,7 +244,7 @@ static MirAllocStatus push_free_slot(int **free_slots, size_t *free_count, size_
     (*free_slots)[(*free_count)++] = slot;
     return MIR_ALLOC_OK;
 }
-static MirAllocStatus allocate_function(const MirModule *module, const MirFunction *function, const MirFunctionLiveness *live, const MirRegisterPool *pool, MirFunctionAllocation *out){
+static MirAllocStatus allocate_function(const MirModule *module, const MirFunction *function, const MirFunctionLiveness *live, const MirFunctionInterference *graph, const MirRegisterPool *pool, MirFunctionAllocation *out){
     memset(out, 0, sizeof(*out));
     out->function_id = function->id;
     size_t count = live->register_count;
@@ -300,7 +301,30 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
         }
         if (status != MIR_ALLOC_OK)
             break;
-        int physical = find_free_physical(pool, intervals, active, active_count, current->kind);
+        int physical = -1;
+        if (graph){
+            for (size_t m = 0; m < graph->move_count && physical < 0; m++){
+                if (graph->moves[m].destination != current->vreg)
+                    continue;
+                for (size_t iv = 0; iv < count; iv++){
+                    if (intervals[iv].vreg != graph->moves[m].source || intervals[iv].physical_index < 0)
+                        continue;
+                    int candidate = intervals[iv].physical_index;
+                    if ((int)pool->registers[candidate].kind != current->kind)
+                        continue;
+                    int in_use = 0;
+                    for (size_t a = 0; a < active_count; a++){
+                        if (intervals[active[a]].physical_index == candidate)
+                            in_use = 1;
+                    }
+                    if (!in_use)
+                        physical = candidate;
+                    break;
+                }
+            }
+        }
+        if (physical < 0)
+            physical = find_free_physical(pool, intervals, active, active_count, current->kind);
         if (physical >= 0){
             current->physical_index = physical;
             active[active_count++] = idx;
@@ -415,14 +439,28 @@ MirAllocStatus mir_allocate(const MirModule *module, const MirRegisterPool *pool
         }
         result->function_count = module->function_count;
     }
+    MirInterference *graph = NULL;
+    MirInterferenceStatus graph_status = mir_interference_build(module, &graph);
+    if (graph_status == MIR_INTERFERE_OUT_OF_MEMORY){
+        mir_allocation_free(result);
+        mir_liveness_free(live);
+        return MIR_ALLOC_OUT_OF_MEMORY;
+    }
+    if (graph_status != MIR_INTERFERE_OK){
+        mir_allocation_free(result);
+        mir_liveness_free(live);
+        return MIR_ALLOC_INVALID_MIR;
+    }
     for (size_t i = 0; i < module->function_count; i++){
-        status = allocate_function(module, &module->functions[i], &live->functions[i], pool, &result->functions[i]);
+        status = allocate_function(module, &module->functions[i], &live->functions[i], &graph->functions[i], pool, &result->functions[i]);
         if (status != MIR_ALLOC_OK){
             mir_allocation_free(result);
             mir_liveness_free(live);
+            mir_interference_free(graph);
             return status;
         }
     }
+    mir_interference_free(graph);
     mir_liveness_free(live);
     *out_allocation = result;
     return MIR_ALLOC_OK;

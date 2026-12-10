@@ -1231,9 +1231,66 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
         out_block->immediate_dominator = function->blocks[b].immediate_dominator;
         out_block->has_return = function->blocks[b].has_return;
         out_block->reachable = function->blocks[b].reachable;
-        for (size_t i = 0; i < function->blocks[b].instruction_count && status == X86_SELECT_OK; i++){
-            status = select_instruction(function, pool, &scratch, function->blocks[b].start_index + i, out_block, &function->blocks[b].instructions[i]);
+        int *forward_map = NULL;
+        if (function->slot_count){
+            forward_map = malloc(function->slot_count * sizeof(*forward_map));
+            if (!forward_map)
+                status = X86_SELECT_OUT_OF_MEMORY;
         }
+        for (size_t sl = 0; sl < function->slot_count; sl++)
+            forward_map[sl] = -1;
+        for (size_t i = 0; i < function->blocks[b].instruction_count && status == X86_SELECT_OK; i++){
+            const MirAllocatedInstruction *input = &function->blocks[b].instructions[i];
+            int slot_index = -1;
+            int is_capture_slot = 0;
+            if (input->op == MIR_ALLOC_LOAD || input->op == MIR_ALLOC_STORE){
+                for (size_t sl = 0; sl < function->slot_count; sl++){
+                    if (function->slots[sl].slot_id == input->slot_id)
+                        slot_index = (int)sl;
+                }
+                for (size_t c = 0; c < function->capture_count; c++){
+                    if (function->captures[c].slot_id == input->slot_id)
+                        is_capture_slot = 1;
+                }
+            }
+            int forwarded = 0;
+            if (input->op == MIR_ALLOC_LOAD && slot_index >= 0 && !is_capture_slot && forward_map &&
+                forward_map[slot_index] >= 0 && input->destination.kind == MIR_OPERAND_REGISTER){
+                X86Operand dest_op;
+                status = translate_register(pool, &input->destination, &dest_op);
+                if (status == X86_SELECT_OK){
+                    X86Operand src_op = reg_operand((X86Reg)forward_map[slot_index], dest_op.width_bits, -1, dest_op.value_kind);
+                    status = emit_mov(out_block, input, dest_op.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, dest_op, src_op);
+                    forwarded = status == X86_SELECT_OK;
+                }
+            }
+            if (!forwarded)
+                status = select_instruction(function, pool, &scratch, function->blocks[b].start_index + i, out_block, input);
+            if (status == X86_SELECT_OK && forward_map){
+                if (input->op == MIR_ALLOC_STORE && slot_index >= 0 && !is_capture_slot && input->source1.kind == MIR_OPERAND_REGISTER){
+                    forward_map[slot_index] = input->source1.physical_register;
+                } else {
+                    if (input->destination.kind == MIR_OPERAND_REGISTER && input->op != MIR_ALLOC_STORE &&
+                        input->op != MIR_ALLOC_SPILL_STORE && input->op != MIR_ALLOC_BRANCH &&
+                        input->op != MIR_ALLOC_JUMP && input->op != MIR_ALLOC_RETURN){
+                        for (size_t sl = 0; sl < function->slot_count; sl++){
+                            if (forward_map[sl] == input->destination.physical_register)
+                                forward_map[sl] = -1;
+                        }
+                    }
+                    if (input->op == MIR_ALLOC_CALL){
+                        for (size_t sl = 0; sl < function->slot_count; sl++){
+                            if (forward_map[sl] < 0)
+                                continue;
+                            const X86RegisterInfo *info = x86_register_info((X86Reg)forward_map[sl]);
+                            if (info && info->caller_saved)
+                                forward_map[sl] = -1;
+                        }
+                    }
+                }
+            }
+        }
+        free(forward_map);
     }
     scratch_dispose(&scratch);
     if (status != X86_SELECT_OK)

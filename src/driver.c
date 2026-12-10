@@ -250,10 +250,13 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         parser_init(&parser, &lexer);
         stmt = parser_parse_statement(&parser);
         if (!stmt || parser.current.kind != TOKEN_EOF){
+            static char parse_message[192];
+            const char *message = parser.error_message ? parser.error_message : "parse error";
+            snprintf(parse_message, sizeof(parse_message), "%s", message);
             stage = SYM_STAGE_PARSE;
             status = SYM_DRIVER_PARSE_ERROR;
             set_diag(diagnostic, stage, status,
-                     parser.error_message ? parser.error_message : "parse error",
+                     parse_message,
                      parser.error_line ? parser.error_line : parser.current.line,
                      parser.error_column ? parser.error_column : parser.current.column);
             goto done;
@@ -263,9 +266,18 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         SemanticDiagnostic semantic_diag;
         SemanticStatus semantic_status = semantic_analyze_in_diag(stmt, NULL, &semantic_diag);
         if (semantic_status != SEMANTIC_OK){
+            static char semantic_message[192];
+            const char *message = semantic_status_string(semantic_status);
+            if (semantic_diag.function_name && semantic_diag.status == SEMANTIC_UNDEFINED_FUNCTION){
+                snprintf(semantic_message, sizeof(semantic_message), "undefined function '%s'", semantic_diag.function_name);
+                message = semantic_message;
+            } else if (semantic_diag.expression && semantic_diag.expression->kind == EXPR_SYMBOL && semantic_diag.expression->as.symbol.name){
+                snprintf(semantic_message, sizeof(semantic_message), "undefined variable '%s'", semantic_diag.expression->as.symbol.name);
+                message = semantic_message;
+            }
             stage = SYM_STAGE_SEMANTIC;
             status = SYM_DRIVER_SEMANTIC_ERROR;
-            set_diag(diagnostic, stage, status, semantic_status_string(semantic_status), semantic_diag.line, semantic_diag.column);
+            set_diag(diagnostic, stage, status, message, semantic_diag.line, semantic_diag.column);
             goto done;
         }
     }
@@ -627,6 +639,44 @@ static void print_usage(FILE *stream){
         "  --version             print version and exit\n"
         "  --help, -h            print this help and exit\n");
 }
+static void print_source_snippet(const char *path, size_t line_number, size_t column){
+    FILE *file = fopen(path, "rb");
+    if (!file || !line_number)
+        return;
+    char line_content[512];
+    size_t current_line = 1;
+    int found = 0;
+    int ch;
+    size_t length = 0;
+    while ((ch = fgetc(file)) != EOF){
+        if (current_line == line_number){
+            found = 1;
+            if (ch == '\n')
+                break;
+            if (ch != '\r' && length + 1 < sizeof(line_content))
+                line_content[length++] = (char)ch;
+        } else if (ch == '\n') {
+            current_line++;
+        }
+    }
+    fclose(file);
+    if (!found)
+        return;
+    line_content[length] = '\0';
+    int width = 1;
+    size_t probe = line_number;
+    while (probe >= 10){
+        probe /= 10;
+        width++;
+    }
+    fprintf(stderr, "  --> %s:%zu:%zu\n", path, line_number, column);
+    fprintf(stderr, "%*s |\n", width + 1, "");
+    fprintf(stderr, "%*zu | %s\n", width, line_number, line_content);
+    fprintf(stderr, "%*s | ", width + 1, "");
+    for (size_t i = 1; i < column; i++)
+        fputc(' ', stderr);
+    fprintf(stderr, "^\n");
+}
 int sym_driver_main(int argc, char **argv){
     SymDriverOptions options;
     memset(&options, 0, sizeof(options));
@@ -697,6 +747,8 @@ int sym_driver_main(int argc, char **argv){
         if (diagnostic.line)
             fprintf(stderr, " at line %zu, column %zu", diagnostic.line, diagnostic.column);
         fprintf(stderr, "\n");
+        if (diagnostic.line)
+            print_source_snippet(options.input_path, diagnostic.line, diagnostic.column);
         return status == SYM_DRIVER_INVALID_OPTIONS ? 2 : 1;
     }
     return 0;

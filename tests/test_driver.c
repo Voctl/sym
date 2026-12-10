@@ -130,6 +130,23 @@ static void test_object_only_and_dumps(void){
     assert(run_command(cmd) == 0);
     assert(file_contains(out_path, "ELF64"));
 }
+static void test_io_program(void){
+    const char *compiler = find_compiler();
+    assert(compiler != NULL);
+    char src_path[512];
+    char exe_path[1024];
+    char out_path[512];
+    char cmd[4096];
+    tmp_path(src_path, sizeof(src_path), "sym_driver_io.sym");
+    snprintf(exe_path, sizeof(exe_path), "%s.exe", src_path);
+    tmp_path(out_path, sizeof(out_path), "sym_driver_io.txt");
+    write_text(src_path, "{ let x = input(); print(x * 2) }");
+    snprintf(cmd, sizeof(cmd), "%s %s -o %s", compiler, src_path, exe_path);
+    assert(run_command(cmd) == 0);
+    snprintf(cmd, sizeof(cmd), "printf '21\\n' | %s > %s", exe_path, out_path);
+    assert(run_command(cmd) == 0);
+    assert(file_contains(out_path, "42"));
+}
 static void test_diagnostics(void){
     const char *compiler = find_compiler();
     assert(compiler != NULL);
@@ -144,11 +161,15 @@ static void test_diagnostics(void){
     snprintf(cmd, sizeof(cmd), "%s %s -o %s 2> %s", compiler, src_path, exe_path, err_path);
     assert(run_command(cmd) != 0);
     assert(file_contains(err_path, "parse"));
+    assert(file_contains(err_path, "expected expression but found"));
+    assert(file_contains(err_path, "-->"));
+    assert(file_contains(err_path, "^"));
     tmp_path(src_path, sizeof(src_path), "sym_driver_badsem.sym");
     write_text(src_path, "{ y + 1 }");
     snprintf(cmd, sizeof(cmd), "%s %s -o %s 2> %s", compiler, src_path, exe_path, err_path);
     assert(run_command(cmd) != 0);
     assert(file_contains(err_path, "semantic"));
+    assert(file_contains(err_path, "undefined variable 'y'"));
     tmp_path(src_path, sizeof(src_path), "sym_driver_pow.sym");
     write_text(src_path, "{ pow(2, 10) }");
     snprintf(cmd, sizeof(cmd), "SYM_RUNTIME_LIB=/nonexistent/libsymruntime.a %s %s -o %s 2> %s", compiler, src_path, exe_path, err_path);
@@ -159,6 +180,7 @@ int main(void){
     test_help_version_and_invalid();
     test_compile_and_run();
     test_object_only_and_dumps();
+    test_io_program();
     test_diagnostics();
     puts("compiler driver tests passed");
     return 0;

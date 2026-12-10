@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdio.h>
 #include "parser.h"
 
 static void advance(Parser *parser){
@@ -35,6 +36,21 @@ static void set_error(Parser *parser, const char *message){
         parser->error_line = parser->current.line;
         parser->error_column = parser->current.column;
     }
+}
+static void set_error_expected(Parser *parser, const char *expected){
+    if (parser->error_message)
+        return;
+    if (parser->current.kind == TOKEN_EOF){
+        snprintf(parser->error_buffer, sizeof(parser->error_buffer), "expected %s but found end of input", expected);
+    } else {
+        size_t length = parser->current.length;
+        if (length > 24)
+            length = 24;
+        snprintf(parser->error_buffer, sizeof(parser->error_buffer), "expected %s but found '%.*s'", expected, (int)length, parser->current.start);
+    }
+    parser->error_message = parser->error_buffer;
+    parser->error_line = parser->current.line;
+    parser->error_column = parser->current.column;
 }
 static Expr *located_expr(Expr *expr, Token token){
     if (expr){
@@ -91,7 +107,7 @@ static Expr *parse_call(Parser *parser, Token name){
         goto fail;
     return expr;
 fail:
-    set_error(parser, "expected ')'");
+    set_error_expected(parser, "')'");
     for (size_t i = 0; i < count; i++)
         expr_free(arguments[i]);
     free(arguments);
@@ -114,13 +130,13 @@ static Expr *parse_primary(Parser *parser){
     if (match(parser, TOKEN_LPAREN)){
         Expr *expr = parser_parse_expression(parser);
         if (!expr || !match(parser, TOKEN_RPAREN)){
-            set_error(parser, "expected ')'");
+            set_error_expected(parser, "')'");
             expr_free(expr);
             return NULL;
         }
         return expr;
     }
-    set_error(parser, "expected expression");
+    set_error_expected(parser, "expression");
     return NULL;
 }
 
@@ -133,7 +149,7 @@ static Expr *parse_power(Parser *parser){
         return left;
     Expr *right = parse_unary(parser);
     if (!right){
-        set_error(parser, "expected expression");
+        set_error_expected(parser, "expression");
         expr_free(left);
         return NULL;
     }
@@ -158,7 +174,7 @@ static Expr *parse_unary(Parser *parser){
         return parse_power(parser);
     Expr *operand = parse_unary(parser);
     if (!operand){
-        set_error(parser, "expected expression");
+        set_error_expected(parser, "expression");
         return NULL;
     }
     Expr *expr = located_expr(expr_unary(op, operand), token);
@@ -177,7 +193,7 @@ static Expr *parse_factor(Parser *parser){
         advance(parser);
         Expr *right = parse_unary(parser);
         if (!right){
-            set_error(parser, "expected expression");
+            set_error_expected(parser, "expression");
             expr_free(left);
             return NULL;
         }
@@ -204,7 +220,7 @@ static Expr *parse_additive(Parser *parser){
         advance(parser);
         Expr *right = parse_factor(parser);
         if (!right){
-            set_error(parser, "expected expression");
+            set_error_expected(parser, "expression");
             expr_free(left);
             return NULL;
         }
@@ -233,7 +249,7 @@ static Expr *parse_comparison(Parser *parser){
         advance(parser);
         Expr *right = parse_additive(parser);
         if (!right){
-            set_error(parser, "expected expression");
+            set_error_expected(parser, "expression");
             expr_free(left);
             return NULL;
         }
@@ -267,7 +283,7 @@ static Expr *parse_and(Parser *parser){
         advance(parser);
         Expr *right = parse_comparison(parser);
         if (!right){
-            set_error(parser, "expected expression");
+            set_error_expected(parser, "expression");
             expr_free(left);
             return NULL;
         }
@@ -292,7 +308,7 @@ static Expr *parse_or(Parser *parser){
         advance(parser);
         Expr *right = parse_and(parser);
         if (!right){
-            set_error(parser, "expected expression");
+            set_error_expected(parser, "expression");
             expr_free(left);
             return NULL;
         }
@@ -411,7 +427,7 @@ static Stmt *parse_block(Parser *parser){
         statements[count++] = stmt;
     }
     if (!match(parser, TOKEN_RBRACE)){
-        set_error(parser, "expected '}'");
+        set_error_expected(parser, "'}'");
         goto fail;
     }
     Stmt *stmt = located_stmt(stmt_block(statements, count), token);
@@ -429,14 +445,14 @@ fail:
 /* If statement: if (expression) block [else (block | if)]; TOKEN_IF already consumed */
 static Stmt *parse_if(Parser *parser, Token token){
     if (!match(parser, TOKEN_LPAREN)){
-        set_error(parser, "expected '('");
+        set_error_expected(parser, "'('");
         return NULL;
     }
     Expr *condition = parser_parse_expression(parser);
     if (!condition)
         return NULL;
     if (!match(parser, TOKEN_RPAREN) || !check(parser, TOKEN_LBRACE)){
-        set_error(parser, "expected ')' and '{'");
+        set_error_expected(parser, "')' and '{'");
         expr_free(condition);
         return NULL;
     }
@@ -472,14 +488,14 @@ static Stmt *parse_if(Parser *parser, Token token){
 /* While statement: while (expression) block; TOKEN_WHILE already consumed */
 static Stmt *parse_while(Parser *parser, Token token){
     if (!match(parser, TOKEN_LPAREN)){
-        set_error(parser, "expected '('");
+        set_error_expected(parser, "'('");
         return NULL;
     }
     Expr *condition = parser_parse_expression(parser);
     if (!condition)
         return NULL;
     if (!match(parser, TOKEN_RPAREN) || !check(parser, TOKEN_LBRACE)){
-        set_error(parser, "expected ')' and '{'");
+        set_error_expected(parser, "')' and '{'");
         expr_free(condition);
         return NULL;
     }
@@ -538,7 +554,7 @@ Stmt *parser_parse_statement(Parser *parser){
     if (match(parser, TOKEN_LET)){
         Token name = parser->current;
         if (!match(parser, TOKEN_IDENT) || !match(parser, TOKEN_ASSIGN)){
-            set_error(parser, "expected identifier and '='");
+            set_error_expected(parser, "identifier and '='");
             return NULL;
         }
         Expr *initializer = parser_parse_expression(parser);

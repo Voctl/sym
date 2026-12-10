@@ -1,0 +1,13 @@
+{ fn calc(op, a, b) {
+    if (op == 1) { return a + b }
+    if (op == 2) { return a - b }
+    if (op == 3) { return a * b }
+    if (op == 4) { if (b == 0) { return 0 } return a / b }
+    if (op == 5) { return a ^ b }
+    if (op == 6) { return sqrt(a) }
+    return 0
+  }
+  let op = input()
+  let a = input()
+  let b = input()
+  print(calc(op, a, b)) }

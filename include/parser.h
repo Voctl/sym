@@ -18,6 +18,7 @@ typedef struct {
     size_t error_line;
     size_t error_column;
     const char *error_message;
+    char error_buffer[192];
 } Parser;
 
 void parser_init(Parser *parser, Lexer *lexer);

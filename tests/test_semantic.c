@@ -201,7 +201,7 @@ static void test_short_circuit_still_checked_statically(void){
     check_semantic("{ let x = 1; x > 0 || missing }", SEMANTIC_UNDEFINED_VARIABLE);
 }
 static void test_builtin_arity_left_to_evaluator(void){
-    check_semantic("sin()", SEMANTIC_OK);
+    check_semantic("sin()", SEMANTIC_INVALID_EXPRESSION);
     Environment env;
     double result = 0;
     environment_init(&env);
