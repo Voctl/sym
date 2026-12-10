@@ -227,6 +227,34 @@ static void test_serialize_invalid_inputs(void){
     assert(strcmp(ir_serialize_status_string(IR_SER_UNSUPPORTED_VERSION), "unsupported version") == 0);
     assert(ir_serialize_status_string((IrSerializeStatus)999) != NULL);
 }
+static void test_fuzz_malformed_buffers(void){
+    IrModule *module = lower_ok("{ let x = 40; let y = 2; x + y }");
+    size_t size = 0;
+    unsigned char *good = serialize_ok(module, &size);
+    unsigned int state = 67890u;
+    unsigned char *buffer = malloc(size);
+    assert(buffer != NULL);
+    for (int iter = 0; iter < 1000; iter++){
+        memcpy(buffer, good, size);
+        int mutations = 1 + (int)(state % 4);
+        for (int m = 0; m < mutations; m++){
+            state = state * 1664525u + 1013904223u;
+            size_t at = (state >> 16) % size;
+            buffer[at] = (unsigned char)(state >> 8);
+        }
+        IrModule *copy = NULL;
+        IrSerializeStatus status = ir_deserialize(buffer, size, &copy);
+        if (status == IR_SER_OK){
+            assert(copy != NULL);
+            ir_module_free(copy);
+        } else {
+            assert(copy == NULL);
+        }
+    }
+    free(buffer);
+    ir_serialize_free(good);
+    ir_module_free(module);
+}
 int main(void){
     test_empty_module();
     test_simple_roundtrip_execution();
@@ -237,6 +265,7 @@ int main(void){
     test_bad_magic_version_and_trailing();
     test_invalid_counts_and_opcode();
     test_serialize_invalid_inputs();
+    test_fuzz_malformed_buffers();
     puts("ir serialization tests passed");
     return 0;
 }
