@@ -205,3 +205,57 @@ error channel yet and simply propagates the IEEE value. The header
 carries the ABI version so future runtime changes can be negotiated
 explicitly instead of by symbol accident. Linking a sym object
 needs the runtime archive and libm, in that order.
+
+The compiler driver is a thin orchestration layer over all of the
+above rather than a second implementation of any stage: it reads
+the source file, parses it, runs semantic analysis, lowers to IR,
+validates and optimizes the IR, lowers to MIR, validates that,
+allocates registers, rewrites to allocated MIR, selects x86
+instructions, lays out stack frames, lowers the ABI, validates the
+machine IR, emits machine code, writes the ELF object, and finally
+links. Every stage failure stops the pipeline and is reported with
+the stage name and, where the parser or semantic analyzer knows it,
+the source line and column. The command line is deliberately small:
+an input .sym file, an optional -o output path, -c for object-only
+output, -O and --no-optimize for the IR optimizer, dump flags for
+MIR, machine IR and emitted code, and --help/--version. Compiling
+to an executable links through the system C compiler with a tiny
+generated shim whose main prints the sym program's result; the
+shim's source is written next to the output during the link and
+removed afterwards. Renaming the sym entry point to sym_main_entry
+in the object is what lets the shim provide the real main without a
+symbol collision. The runtime archive is located next to the
+compiler executable first, then in the build directory, and can be
+overridden with SYM_RUNTIME_LIB; a missing archive is a link-stage
+error, not a silent omission. The build system compiles the
+runtime from a clean checkout and copies the compiler binary to
+symc, so no intermediate files ever need to be prepared by hand.
+Optimization is on by default and can be disabled for comparison.
+
+The end-to-end differential suite runs the same source programs
+through the AST evaluator, the IR interpreter, the optimized IR
+interpreter, the MIR interpreter, and a native executable produced
+by the driver, comparing results with a relative tolerance for
+floating point. The corpus is fixed and covers arithmetic and
+precedence, scoping and shadowing, functions and recursion,
+branches, loops, short-circuiting, comparisons, builtins, captures
+that the language can actually express, large generated
+expressions, many-argument calls that spill arguments onto the
+stack, and large constant pools. A seeded generator adds bounded
+random programs on top: fixed default seed, bounded expression
+depth, bounded loop trips, denominators that cannot be zero, and
+failure output that prints the seed, the source, the failing stage
+and every interpreter's result while saving the program to disk for
+reproduction. The one semantic difference the suite pins down
+explicitly instead of hiding is error behavior: the interpreters
+report division by zero and math domain errors as statuses, while
+native code has no error channel yet and propagates IEEE values, so
+1/0 prints inf natively and the domain cases produce NaN through
+libm. Tests assert that divergence is exactly the documented one
+rather than treating the two behaviors as equivalent. Captures in
+native code also carry a known limitation inherited from the frame
+model: a captured variable is accessed through the callee's own
+frame slot, which happens to agree with the interpreter for the
+counter pattern the corpus uses but is not a general closure
+implementation, and programs that mutate a capture from the owner
+between calls can diverge.
