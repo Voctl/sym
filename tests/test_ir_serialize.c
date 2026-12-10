@@ -281,6 +281,38 @@ static void test_large_module_roundtrip(void){
     ir_module_free(module);
     ir_module_free(copy);
 }
+static void test_inputs_unchanged(void){
+    IrModule *module = lower_ok("{ let x = 40; x + 2 }");
+    char before[8192];
+    FILE *file = tmpfile();
+    assert(file != NULL);
+    ir_print(file, module);
+    rewind(file);
+    size_t length = fread(before, 1, sizeof(before) - 1, file);
+    before[length] = '\0';
+    fclose(file);
+    size_t size = 0;
+    unsigned char *data = serialize_ok(module, &size);
+    unsigned char *snapshot = malloc(size);
+    assert(snapshot != NULL);
+    memcpy(snapshot, data, size);
+    IrModule *copy = NULL;
+    assert(ir_deserialize(data, size, &copy) == IR_SER_OK);
+    assert(memcmp(snapshot, data, size) == 0);
+    char after[8192];
+    file = tmpfile();
+    assert(file != NULL);
+    ir_print(file, module);
+    rewind(file);
+    length = fread(after, 1, sizeof(after) - 1, file);
+    after[length] = '\0';
+    fclose(file);
+    assert(strcmp(before, after) == 0);
+    free(snapshot);
+    ir_serialize_free(data);
+    ir_module_free(copy);
+    ir_module_free(module);
+}
 int main(void){
     test_empty_module();
     test_simple_roundtrip_execution();
@@ -293,6 +325,7 @@ int main(void){
     test_serialize_invalid_inputs();
     test_fuzz_malformed_buffers();
     test_large_module_roundtrip();
+    test_inputs_unchanged();
     puts("ir serialization tests passed");
     return 0;
 }
