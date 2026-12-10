@@ -122,11 +122,32 @@ static void test_recursive_and_capture_roundtrip(void){
     ir_module_free(module);
     ir_module_free(copy);
 }
+static void test_locations_preserved(void){
+    IrModule *module = lower_ok("{ let x = 1\nx + 1 }");
+    IrModule *copy = roundtrip(module);
+    assert(copy->function_count == module->function_count);
+    for (size_t f = 0; f < module->function_count; f++){
+        assert(copy->functions[f].instruction_count == module->functions[f].instruction_count);
+        for (size_t i = 0; i < module->functions[f].instruction_count; i++){
+            assert(copy->functions[f].instructions[i].line == module->functions[f].instructions[i].line);
+            assert(copy->functions[f].instructions[i].column == module->functions[f].instructions[i].column);
+        }
+    }
+    int saw_second_line = 0;
+    for (size_t i = 0; i < copy->functions[0].instruction_count; i++){
+        if (copy->functions[0].instructions[i].line == 2)
+            saw_second_line = 1;
+    }
+    assert(saw_second_line);
+    ir_module_free(module);
+    ir_module_free(copy);
+}
 int main(void){
     test_empty_module();
     test_simple_roundtrip_execution();
     test_every_opcode_roundtrip();
     test_recursive_and_capture_roundtrip();
+    test_locations_preserved();
     puts("ir serialization tests passed");
     return 0;
 }
