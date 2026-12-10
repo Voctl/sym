@@ -10,7 +10,7 @@ static void expect_tokens(const char *source, const TokenKind *expected, size_t 
     for (size_t i = 0; i < count; i++) {
         Token token = lexer_next_token(&lexer);
         assert(token.kind == expected[i]);
-        printf("Token: %-3zu | Kind: %d | Text: %.*s\n", i, token.kind, (int)token.length, token.start);
+        printf("Token: %-3zu | Kind: %-3d | Text: %.*s\n", i, token.kind, (int)token.length, token.start);
     }
 }
 
