@@ -155,8 +155,10 @@ X86TargetStatus x86_default_mapping(const MirRegisterPool *pool, X86RegisterMapp
         return X86_TARGET_INVALID_MAP;
     if (pool->register_count && !pool->registers)
         return X86_TARGET_INVALID_MAP;
+    /* R10 is omitted: ABI lowering uses it as the static-link
+     * register for nested functions. */
     static const X86Reg gp_order[] = {
-        X86_RCX, X86_RSI, X86_RDI, X86_R8, X86_R9, X86_R10,
+        X86_RCX, X86_RSI, X86_RDI, X86_R8, X86_R9,
         X86_R11, X86_RBX, X86_R12, X86_R13, X86_R14, X86_R15
     };
     static const X86Reg xmm_order[] = {

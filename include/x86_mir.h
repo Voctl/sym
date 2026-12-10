@@ -151,6 +151,7 @@ typedef struct X86StackFrame {
     X86Reg *saved_registers;
     size_t saved_count;
     int stack_alignment;
+    int64_t static_link_offset;
 } X86StackFrame;
 typedef struct {
     char *name;

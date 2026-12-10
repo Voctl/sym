@@ -82,6 +82,7 @@ X86FrameStatus x86_frame_layout(int function_id, const X86FrameSlotInput *slots,
         frame->slot_count = slot_count;
     }
     int64_t cursor = -(int64_t)(saved_count + 1) * 8;
+    frame->static_link_offset = cursor;
     for (size_t i = 0; i < slot_count; i++){
         int64_t width = slots[i].width_bytes;
         if (cursor < INT64_MIN + width){
@@ -494,6 +495,8 @@ X86FrameStatus x86_frame_validate(const X86MachineModule *module){
         const X86MachineFunction *function = &module->functions[f];
         const X86StackFrame *frame = function->frame;
         if (!frame || frame->function_id != function->id || frame->stack_alignment != 16)
+            return X86_FRAME_INVALID_FRAME;
+        if (frame->static_link_offset != -(int64_t)(frame->saved_count + 1) * 8)
             return X86_FRAME_INVALID_FRAME;
         if (frame->local_size < 0 || frame->total_size < 0 || frame->total_size % 16 != 8)
             return X86_FRAME_INVALID_FRAME;
