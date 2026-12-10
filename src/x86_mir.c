@@ -22,11 +22,14 @@ const char *x86_mnemonic_name(X86Mnemonic op){
     case X86_NOT: return "not";
     case X86_AND: return "and";
     case X86_OR: return "or";
+    case X86_XOR: return "xor";
     case X86_CMP: return "cmp";
     case X86_TEST: return "test";
     case X86_UCOMISD: return "ucomisd";
     case X86_XORPS: return "xorps";
     case X86_XORPD: return "xorpd";
+    case X86_ANDPD: return "andpd";
+    case X86_ORPD: return "orpd";
     case X86_ADDSD: return "addsd";
     case X86_SUBSD: return "subsd";
     case X86_MULSD: return "mulsd";
