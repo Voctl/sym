@@ -402,8 +402,9 @@ static MirRewriteStatus rewrite_function(const MirFunction *function, const MirF
                     dest_physical = temps[0].physical;
                 else {
                     dest_physical = choose_dest_temp(pool, allocation, &instruction_live->live_after, dest_assignment->kind, NULL, 0);
-                    if (dest_physical < 0)
+                    if (dest_physical < 0){
                         status = MIR_REWRITE_NO_TEMP_REGISTER;
+                    }
                 }
             }
             MirAllocatedInstruction rebuilt;

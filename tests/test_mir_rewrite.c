@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -141,12 +142,6 @@ static const MirVRegAssignment *assignment_of(const MirFunctionAllocation *funct
             return &function->assignments[i];
     }
     return NULL;
-}
-static void assert_register(const MirVRegAssignment *assignment, int physical){
-    assert(assignment != NULL);
-    assert(assignment->location == MIR_LOCATION_REGISTER);
-    assert(assignment->physical_register == physical);
-    assert(assignment->spill_slot == -1);
 }
 static void assert_spill(const MirVRegAssignment *assignment, int slot){
     assert(assignment != NULL);
@@ -406,12 +401,574 @@ static void test_no_temp_register(void){
     mir_allocation_free(allocation);
     mir_module_free(module);
 }
+typedef struct {
+    MirValueKind kind;
+    int64_t integer;
+    double floating;
+} AValue;
+typedef struct Frame {
+    const MirAllocatedFunction *function;
+    struct Frame *parent;
+    AValue *phys;
+    unsigned char *phys_defined;
+    AValue *slots;
+    unsigned char *slot_defined;
+    AValue *spills;
+    unsigned char *spill_defined;
+    size_t spill_count;
+} AFrame;
+typedef struct {
+    const MirAllocatedModule *module;
+    const MirRegisterPool *pool;
+    unsigned long long steps;
+    AFrame *top;
+} ACtx;
+static AValue a_int(int64_t value){
+    AValue out;
+    out.kind = MIR_VALUE_INT;
+    out.integer = value;
+    out.floating = 0.0;
+    return out;
+}
+static AValue a_float(double value){
+    AValue out;
+    out.kind = MIR_VALUE_FLOAT;
+    out.integer = 0;
+    out.floating = value;
+    return out;
+}
+static int a_pool_index(const MirRegisterPool *pool, int physical){
+    for (size_t i = 0; i < pool->register_count; i++){
+        if (pool->registers[i].id == physical)
+            return (int)i;
+    }
+    return -1;
+}
+static int a_phys_get(ACtx *ctx, AFrame *frame, int physical, AValue *out){
+    int index = a_pool_index(ctx->pool, physical);
+    if (index < 0 || !frame->phys_defined[index])
+        return 0;
+    *out = frame->phys[index];
+    return 1;
+}
+static int a_phys_set(ACtx *ctx, AFrame *frame, int physical, AValue value){
+    int index = a_pool_index(ctx->pool, physical);
+    if (index < 0)
+        return 0;
+    frame->phys[index] = value;
+    frame->phys_defined[index] = 1;
+    return 1;
+}
+static int a_slot_index(const MirAllocatedFunction *function, int slot_id){
+    for (size_t i = 0; i < function->slot_count; i++){
+        if (function->slots[i].slot_id == slot_id)
+            return (int)i;
+    }
+    return -1;
+}
+static int a_slot_index_by_variable(const MirAllocatedFunction *function, int variable_id){
+    for (size_t i = 0; i < function->slot_count; i++){
+        if (function->slots[i].variable_id == variable_id)
+            return (int)i;
+    }
+    return -1;
+}
+static int a_resolve_slot(AFrame *frame, int slot_id, AFrame **owner_out, size_t *index_out){
+    for (size_t i = 0; i < frame->function->capture_count; i++){
+        const MirCapture *capture = &frame->function->captures[i];
+        if (capture->slot_id != slot_id)
+            continue;
+        for (AFrame *ancestor = frame->parent; ancestor; ancestor = ancestor->parent){
+            if (ancestor->function->id != capture->function_id)
+                continue;
+            int index = a_slot_index_by_variable(ancestor->function, capture->variable_id);
+            if (index < 0)
+                return 0;
+            return a_resolve_slot(ancestor, ancestor->function->slots[index].slot_id, owner_out, index_out);
+        }
+        return 0;
+    }
+    int index = a_slot_index(frame->function, slot_id);
+    if (index < 0)
+        return 0;
+    *owner_out = frame;
+    *index_out = (size_t)index;
+    return 1;
+}
+static int a_slot_load(AFrame *frame, int slot_id, AValue *out){
+    AFrame *owner = NULL;
+    size_t index = 0;
+    if (!a_resolve_slot(frame, slot_id, &owner, &index) || !owner->slot_defined[index])
+        return 0;
+    *out = owner->slots[index];
+    return 1;
+}
+static int a_slot_store(AFrame *frame, int slot_id, AValue value){
+    AFrame *owner = NULL;
+    size_t index = 0;
+    if (!a_resolve_slot(frame, slot_id, &owner, &index))
+        return 0;
+    owner->slots[index] = value;
+    owner->slot_defined[index] = 1;
+    return 1;
+}
+static int a_operand_value(ACtx *ctx, AFrame *frame, const MirAllocatedOperand *operand, AValue *out){
+    if (operand->kind == MIR_OPERAND_REGISTER)
+        return a_phys_get(ctx, frame, operand->physical_register, out);
+    if (operand->kind == MIR_OPERAND_SPILL){
+        if (operand->spill_slot < 0 || (size_t)operand->spill_slot >= frame->spill_count || !frame->spill_defined[operand->spill_slot])
+            return 0;
+        *out = frame->spills[operand->spill_slot];
+        return 1;
+    }
+    if (operand->kind == MIR_OPERAND_IMMEDIATE_INT){
+        *out = a_int(operand->int_value);
+        return 1;
+    }
+    *out = a_float(operand->float_value);
+    return 1;
+}
+static int a_execute(ACtx *ctx, const MirAllocatedFunction *function, const AValue *arguments, size_t argument_count, unsigned depth, AValue *result);
+static int a_call(ACtx *ctx, const MirAllocatedInstruction *instruction, AValue *arguments, size_t argument_count, unsigned depth, AValue *result){
+    if (instruction->function_id < 0){
+        double values[2] = {0.0, 0.0};
+        for (size_t i = 0; i < argument_count && i < 2; i++){
+            if (arguments[i].kind != MIR_VALUE_FLOAT)
+                return 0;
+            values[i] = arguments[i].floating;
+        }
+        double value = 0.0;
+        if (strcmp(instruction->name, "pow") == 0 && argument_count == 2) value = pow(values[0], values[1]);
+        else if (strcmp(instruction->name, "sin") == 0) value = sin(values[0]);
+        else if (strcmp(instruction->name, "cos") == 0) value = cos(values[0]);
+        else if (strcmp(instruction->name, "sqrt") == 0) value = sqrt(values[0]);
+        else if (strcmp(instruction->name, "floor") == 0) value = floor(values[0]);
+        else if (strcmp(instruction->name, "exp") == 0) value = exp(values[0]);
+        else if (strcmp(instruction->name, "abs") == 0) value = fabs(values[0]);
+        else return 0;
+        *result = a_float(value);
+        return 1;
+    }
+    if (depth >= 256)
+        return 0;
+    for (size_t f = 0; f < ctx->module->function_count; f++){
+        if (ctx->module->functions[f].id == instruction->function_id)
+            return a_execute(ctx, &ctx->module->functions[f], arguments, argument_count, depth + 1, result);
+    }
+    return 0;
+}
+static size_t a_spill_count(const MirAllocatedFunction *function){
+    size_t count = 1;
+    for (size_t p = 0; p < function->parameter_count; p++){
+        if (function->parameters[p].location.kind == MIR_OPERAND_SPILL && function->parameters[p].location.spill_slot >= (int)count)
+            count = (size_t)function->parameters[p].location.spill_slot + 1;
+    }
+    for (size_t b = 0; b < function->block_count; b++){
+        for (size_t i = 0; i < function->blocks[b].instruction_count; i++){
+            const MirAllocatedInstruction *instruction = &function->blocks[b].instructions[i];
+            const MirAllocatedOperand *operands[3] = {&instruction->destination, &instruction->source1, &instruction->source2};
+            for (size_t o = 0; o < 3; o++){
+                if (operands[o]->kind == MIR_OPERAND_SPILL && operands[o]->spill_slot >= (int)count)
+                    count = (size_t)operands[o]->spill_slot + 1;
+            }
+            for (size_t a = 0; a < instruction->argument_count; a++){
+                if (instruction->arguments[a].kind == MIR_OPERAND_SPILL && instruction->arguments[a].spill_slot >= (int)count)
+                    count = (size_t)instruction->arguments[a].spill_slot + 1;
+            }
+        }
+    }
+    return count;
+}
+static int a_execute(ACtx *ctx, const MirAllocatedFunction *function, const AValue *arguments, size_t argument_count, unsigned depth, AValue *result){
+    AFrame frame;
+    memset(&frame, 0, sizeof(frame));
+    frame.function = function;
+    size_t pool_count = ctx->pool->register_count;
+    frame.phys = calloc(pool_count ? pool_count : 1, sizeof(*frame.phys));
+    frame.phys_defined = calloc(pool_count ? pool_count : 1, sizeof(*frame.phys_defined));
+    frame.slots = calloc(function->slot_count ? function->slot_count : 1, sizeof(*frame.slots));
+    frame.slot_defined = calloc(function->slot_count ? function->slot_count : 1, sizeof(*frame.slot_defined));
+    frame.spill_count = a_spill_count(function);
+    frame.spills = calloc(frame.spill_count, sizeof(*frame.spills));
+    frame.spill_defined = calloc(frame.spill_count, sizeof(*frame.spill_defined));
+    if (!frame.phys || !frame.phys_defined || !frame.slots || !frame.slot_defined || !frame.spills || !frame.spill_defined)
+        return 0;
+    int ok = 1;
+    for (size_t i = 0; i < argument_count && ok; i++){
+        const MirAllocatedOperand *location = &function->parameters[i].location;
+        if (location->kind == MIR_OPERAND_REGISTER)
+            ok = a_phys_set(ctx, &frame, location->physical_register, arguments[i]);
+        else if (location->spill_slot >= 0 && (size_t)location->spill_slot < frame.spill_count){
+            frame.spills[location->spill_slot] = arguments[i];
+            frame.spill_defined[location->spill_slot] = 1;
+        } else ok = 0;
+    }
+    frame.parent = ctx->top;
+    ctx->top = &frame;
+    size_t block_id = 0;
+    size_t pc = 0;
+    int returned = 0;
+    while (ok && !returned){
+        if (block_id >= function->block_count || pc >= function->blocks[block_id].instruction_count){
+            ok = 0;
+            break;
+        }
+        if (++ctx->steps > 1000000){
+            ok = 0;
+            break;
+        }
+        const MirAllocatedInstruction *instruction = &function->blocks[block_id].instructions[pc];
+        AValue left;
+        AValue right;
+        AValue value;
+        switch (instruction->op){
+        case MIR_ALLOC_CONST_INT:
+            ok = a_phys_set(ctx, &frame, instruction->destination.physical_register, a_int(instruction->int_value));
+            pc++;
+            break;
+        case MIR_ALLOC_CONST_FLOAT:
+            ok = a_phys_set(ctx, &frame, instruction->destination.physical_register, a_float(instruction->float_value));
+            pc++;
+            break;
+        case MIR_ALLOC_RELOAD:
+            ok = a_operand_value(ctx, &frame, &instruction->source1, &value) &&
+                 a_phys_set(ctx, &frame, instruction->destination.physical_register, value);
+            pc++;
+            break;
+        case MIR_ALLOC_SPILL_STORE:
+            ok = a_operand_value(ctx, &frame, &instruction->source1, &value) &&
+                 instruction->destination.spill_slot >= 0 && (size_t)instruction->destination.spill_slot < frame.spill_count;
+            if (ok){
+                frame.spills[instruction->destination.spill_slot] = value;
+                frame.spill_defined[instruction->destination.spill_slot] = 1;
+            }
+            pc++;
+            break;
+        case MIR_ALLOC_MOV:
+            ok = a_operand_value(ctx, &frame, &instruction->source1, &value) &&
+                 a_phys_set(ctx, &frame, instruction->destination.physical_register, value);
+            pc++;
+            break;
+        case MIR_ALLOC_LOAD:
+            ok = a_slot_load(&frame, instruction->slot_id, &value) &&
+                 a_phys_set(ctx, &frame, instruction->destination.physical_register, value);
+            pc++;
+            break;
+        case MIR_ALLOC_STORE:
+            ok = a_operand_value(ctx, &frame, &instruction->source1, &value) && a_slot_store(&frame, instruction->slot_id, value);
+            pc++;
+            break;
+        case MIR_ALLOC_NEG:
+            ok = a_operand_value(ctx, &frame, &instruction->source1, &value);
+            if (ok){
+                value = value.kind == MIR_VALUE_INT ? a_int(-value.integer) : a_float(-value.floating);
+                ok = a_phys_set(ctx, &frame, instruction->destination.physical_register, value);
+            }
+            pc++;
+            break;
+        case MIR_ALLOC_NOT:
+            ok = a_operand_value(ctx, &frame, &instruction->source1, &value);
+            if (ok){
+                int truthy = value.kind == MIR_VALUE_INT ? value.integer != 0 : value.floating != 0.0;
+                value = value.kind == MIR_VALUE_INT ? a_int(truthy ? 0 : 1) : a_float(truthy ? 0.0 : 1.0);
+                ok = a_phys_set(ctx, &frame, instruction->destination.physical_register, value);
+            }
+            pc++;
+            break;
+        case MIR_ALLOC_ADD:
+        case MIR_ALLOC_SUB:
+        case MIR_ALLOC_MUL:
+        case MIR_ALLOC_DIV:
+        case MIR_ALLOC_POW:
+        case MIR_ALLOC_AND:
+        case MIR_ALLOC_OR:
+            ok = a_operand_value(ctx, &frame, &instruction->source1, &left) && a_operand_value(ctx, &frame, &instruction->source2, &right);
+            if (ok){
+                if (left.kind == MIR_VALUE_INT){
+                    int64_t out = 0;
+                    switch (instruction->op){
+                    case MIR_ALLOC_ADD: out = left.integer + right.integer; break;
+                    case MIR_ALLOC_SUB: out = left.integer - right.integer; break;
+                    case MIR_ALLOC_MUL: out = left.integer * right.integer; break;
+                    case MIR_ALLOC_DIV: out = right.integer ? left.integer / right.integer : 0; ok = right.integer != 0; break;
+                    case MIR_ALLOC_AND: out = left.integer && right.integer; break;
+                    default: out = left.integer || right.integer; break;
+                    }
+                    value = a_int(out);
+                } else {
+                    double out = 0.0;
+                    switch (instruction->op){
+                    case MIR_ALLOC_ADD: out = left.floating + right.floating; break;
+                    case MIR_ALLOC_SUB: out = left.floating - right.floating; break;
+                    case MIR_ALLOC_MUL: out = left.floating * right.floating; break;
+                    case MIR_ALLOC_DIV: out = right.floating ? left.floating / right.floating : 0.0; ok = right.floating != 0.0; break;
+                    case MIR_ALLOC_POW: out = pow(left.floating, right.floating); break;
+                    case MIR_ALLOC_AND: out = left.floating != 0.0 && right.floating != 0.0; break;
+                    default: out = left.floating != 0.0 || right.floating != 0.0; break;
+                    }
+                    value = a_float(out);
+                }
+            }
+            if (ok)
+                ok = a_phys_set(ctx, &frame, instruction->destination.physical_register, value);
+            pc++;
+            break;
+        case MIR_ALLOC_CMP: {
+            int outcome = 0;
+            ok = a_operand_value(ctx, &frame, &instruction->source1, &left) && a_operand_value(ctx, &frame, &instruction->source2, &right);
+            if (ok && left.kind == MIR_VALUE_INT){
+                switch (instruction->binary_op){
+                case BINARY_EQ: outcome = left.integer == right.integer; break;
+                case BINARY_NE: outcome = left.integer != right.integer; break;
+                case BINARY_LT: outcome = left.integer < right.integer; break;
+                case BINARY_LE: outcome = left.integer <= right.integer; break;
+                case BINARY_GT: outcome = left.integer > right.integer; break;
+                default: outcome = left.integer >= right.integer; break;
+                }
+            } else if (ok){
+                switch (instruction->binary_op){
+                case BINARY_EQ: outcome = left.floating == right.floating; break;
+                case BINARY_NE: outcome = left.floating != right.floating; break;
+                case BINARY_LT: outcome = left.floating < right.floating; break;
+                case BINARY_LE: outcome = left.floating <= right.floating; break;
+                case BINARY_GT: outcome = left.floating > right.floating; break;
+                default: outcome = left.floating >= right.floating; break;
+                }
+            }
+            if (ok)
+                ok = a_phys_set(ctx, &frame, instruction->destination.physical_register, a_int(outcome));
+            pc++;
+            break;
+        }
+        case MIR_ALLOC_FTOI:
+            ok = a_operand_value(ctx, &frame, &instruction->source1, &value);
+            if (ok)
+                ok = a_phys_set(ctx, &frame, instruction->destination.physical_register, a_int((int64_t)value.floating));
+            pc++;
+            break;
+        case MIR_ALLOC_ITOF:
+            ok = a_operand_value(ctx, &frame, &instruction->source1, &value);
+            if (ok)
+                ok = a_phys_set(ctx, &frame, instruction->destination.physical_register, a_float((double)value.integer));
+            pc++;
+            break;
+        case MIR_ALLOC_CALL: {
+            AValue *args = instruction->argument_count ? malloc(instruction->argument_count * sizeof(*args)) : NULL;
+            if (instruction->argument_count && !args)
+                ok = 0;
+            for (size_t a = 0; a < instruction->argument_count && ok; a++)
+                ok = a_operand_value(ctx, &frame, &instruction->arguments[a], &args[a]);
+            if (ok)
+                ok = a_call(ctx, instruction, args, instruction->argument_count, depth, &value);
+            free(args);
+            if (ok)
+                ok = a_phys_set(ctx, &frame, instruction->destination.physical_register, value);
+            pc++;
+            break;
+        }
+        case MIR_ALLOC_JUMP:
+            block_id = (size_t)instruction->label_id;
+            pc = 0;
+            break;
+        case MIR_ALLOC_BRANCH:
+            ok = a_operand_value(ctx, &frame, &instruction->source1, &value);
+            if (ok){
+                int truthy = value.kind == MIR_VALUE_INT ? value.integer != 0 : value.floating != 0.0;
+                block_id = truthy ? (size_t)instruction->label_id : block_id + 1;
+                pc = 0;
+            }
+            break;
+        case MIR_ALLOC_RETURN:
+            ok = a_operand_value(ctx, &frame, &instruction->source1, &value);
+            if (ok){
+                *result = value;
+                returned = 1;
+            }
+            break;
+        default:
+            ok = 0;
+            break;
+        }
+    }
+    if (ctx->top == &frame)
+        ctx->top = frame.parent;
+    free(frame.phys);
+    free(frame.phys_defined);
+    free(frame.slots);
+    free(frame.slot_defined);
+    free(frame.spills);
+    free(frame.spill_defined);
+    return ok;
+}
+static double allocated_eval(const MirAllocatedModule *module, const MirRegisterPool *pool){
+    ACtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.module = module;
+    ctx.pool = pool;
+    const MirAllocatedFunction *main_fn = NULL;
+    for (size_t i = 0; i < module->function_count; i++){
+        if (strcmp(module->functions[i].name, "main") == 0)
+            main_fn = &module->functions[i];
+    }
+    assert(main_fn != NULL);
+    AValue result;
+    assert(a_execute(&ctx, main_fn, NULL, 0, 0, &result));
+    return result.kind == MIR_VALUE_INT ? (double)result.integer : result.floating;
+}
+static MirModule *lower_mir(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    MirModule *mir = NULL;
+    assert(mir_lower(module, &mir) == MIR_LOWER_OK);
+    ir_module_free(module);
+    return mir;
+}
+static void check_allocated(const char *source, double expected, MirPhysicalRegister *pool_regs, size_t pool_count){
+    MirModule *mir = lower_mir(source);
+    double mir_result = 0.0;
+    assert(mir_interpret(mir, &mir_result) == MIR_INTERPRETER_OK);
+    assert(mir_result == expected);
+    MirRegisterPool pool = {pool_regs, pool_count};
+    MirAllocation *allocation = allocate_ok(mir, &pool);
+    MirAllocatedModule *allocated = rewrite_ok(mir, &pool, allocation);
+    double allocated_result = allocated_eval(allocated, &pool);
+    assert(allocated_result == expected);
+    mir_allocated_free(allocated);
+    mir_allocation_free(allocation);
+    mir_module_free(mir);
+}
+static void test_lowered_equivalence(void){
+    MirPhysicalRegister float2[] = {{20, MIR_VALUE_FLOAT}, {21, MIR_VALUE_FLOAT}, {22, MIR_VALUE_INT}};
+    check_allocated("{ let x = 10; let y = 20; x + y * 2 }", 50, float2, 3);
+    check_allocated("{ let x = 1; { let x = 2 }; x }", 1, float2, 3);
+    check_allocated("{ let x = 5; if (x > 3) { x = 1 } else { x = 2 } x }", 1, float2, 3);
+    check_allocated("{ let i = 0; let acc = 0; while (i < 5) { acc = acc + i; i = i + 1 } acc }", 10, float2, 3);
+    check_allocated("{ fn fact(n) { if (n <= 1) { return 1 } return n * fact(n - 1) } fact(6) }", 720, float2, 3);
+    check_allocated("{ let c = 0; fn inc() { c = c + 1; return c } inc() + inc() + inc() }", 6, float2, 3);
+    check_allocated("{ pow(2, 10) + sqrt(49) }", 1031, float2, 3);
+    MirPhysicalRegister mixed[] = {{20, MIR_VALUE_FLOAT}, {21, MIR_VALUE_FLOAT}, {22, MIR_VALUE_INT}};
+    check_allocated("{ let c = (1 < 2) + 5; c }", 6, mixed, 3);
+}
+static int allocated_equal(const MirAllocatedModule *a, const MirAllocatedModule *b){
+    if (a->function_count != b->function_count)
+        return 0;
+    for (size_t f = 0; f < a->function_count; f++){
+        if (a->functions[f].block_count != b->functions[f].block_count)
+            return 0;
+        for (size_t bl = 0; bl < a->functions[f].block_count; bl++){
+            const MirAllocatedBlock *ba = &a->functions[f].blocks[bl];
+            const MirAllocatedBlock *bb = &b->functions[f].blocks[bl];
+            if (ba->instruction_count != bb->instruction_count || ba->successor_count != bb->successor_count)
+                return 0;
+            for (size_t i = 0; i < ba->instruction_count; i++){
+                const MirAllocatedInstruction *ia = &ba->instructions[i];
+                const MirAllocatedInstruction *ib = &bb->instructions[i];
+                if (ia->op != ib->op || ia->destination.physical_register != ib->destination.physical_register ||
+                    ia->destination.spill_slot != ib->destination.spill_slot ||
+                    ia->source1.physical_register != ib->source1.physical_register ||
+                    ia->source1.spill_slot != ib->source1.spill_slot ||
+                    ia->source2.physical_register != ib->source2.physical_register ||
+                    ia->argument_count != ib->argument_count)
+                    return 0;
+            }
+        }
+    }
+    return 1;
+}
+static void test_determinism_locations_and_invalid(void){
+    MirModule *mir = lower_mir("{\nlet x = 40\nx + 2 }");
+    MirPhysicalRegister pool_regs[] = {{20, MIR_VALUE_FLOAT}, {21, MIR_VALUE_FLOAT}};
+    MirRegisterPool pool = {pool_regs, 2};
+    MirAllocation *allocation = allocate_ok(mir, &pool);
+    MirAllocatedModule *first = rewrite_ok(mir, &pool, allocation);
+    MirAllocatedModule *second = rewrite_ok(mir, &pool, allocation);
+    assert(allocated_equal(first, second));
+    int saw_line2 = 0;
+    for (size_t b = 0; b < first->functions[0].block_count; b++){
+        for (size_t i = 0; i < first->functions[0].blocks[b].instruction_count; i++){
+            if (first->functions[0].blocks[b].instructions[i].line == 2)
+                saw_line2 = 1;
+        }
+    }
+    assert(saw_line2);
+    assert(allocated_eval(first, &pool) == 42.0);
+    MirAllocatedModule *out = (MirAllocatedModule *)1;
+    assert(mir_rewrite_allocate(NULL, &pool, allocation, &out) == MIR_REWRITE_INVALID_MODULE);
+    assert(out == NULL);
+    assert(mir_rewrite_allocate(mir, NULL, allocation, &out) == MIR_REWRITE_INVALID_POOL);
+    assert(mir_allocated_validate(mir, &pool, allocation, NULL) == MIR_REWRITE_INVALID_ALLOCATION);
+    assert(strcmp(mir_rewrite_status_string(MIR_REWRITE_NO_TEMP_REGISTER), "no temporary register") == 0);
+    assert(mir_rewrite_status_string((MirRewriteStatus)999) != NULL);
+    mir_allocated_free(first);
+    mir_allocated_free(second);
+    mir_allocation_free(allocation);
+    mir_module_free(mir);
+}
+static void test_allocated_validator_rejects(void){
+    MirModule *module = make_straightline();
+    MirPhysicalRegister pool_regs[] = {{5, MIR_VALUE_INT}, {6, MIR_VALUE_INT}};
+    MirRegisterPool pool = {pool_regs, 2};
+    MirAllocation *allocation = allocate_ok(module, &pool);
+    MirAllocatedModule *allocated = rewrite_ok(module, &pool, allocation);
+    MirAllocatedInstruction *add = NULL;
+    MirAllocatedInstruction *mul = NULL;
+    MirAllocatedInstruction *reload = NULL;
+    MirAllocatedInstruction *spill_store = NULL;
+    MirAllocatedBlock *block = &allocated->functions[0].blocks[0];
+    for (size_t i = 0; i < block->instruction_count; i++){
+        switch (block->instructions[i].op){
+        case MIR_ALLOC_ADD: add = &block->instructions[i]; break;
+        case MIR_ALLOC_MUL: mul = &block->instructions[i]; break;
+        case MIR_ALLOC_RELOAD: reload = &block->instructions[i]; break;
+        case MIR_ALLOC_SPILL_STORE: spill_store = &block->instructions[i]; break;
+        default: break;
+        }
+    }
+    assert(add && mul && reload && spill_store);
+    add->source1.physical_register = 999;
+    assert(mir_allocated_validate(module, &pool, allocation, allocated) == MIR_REWRITE_INVALID_ALLOCATION);
+    add->source1.physical_register = assignment_of(&allocation->functions[0], 0)->physical_register;
+    spill_store->destination.spill_slot = 7;
+    assert(mir_allocated_validate(module, &pool, allocation, allocated) == MIR_REWRITE_INVALID_ALLOCATION);
+    spill_store->destination.spill_slot = 0;
+    mul->source1.value_kind = MIR_VALUE_FLOAT;
+    assert(mir_allocated_validate(module, &pool, allocation, allocated) == MIR_REWRITE_INVALID_ALLOCATION);
+    mul->source1.value_kind = MIR_VALUE_INT;
+    MirAllocatedInstruction tmp = *reload;
+    size_t reload_index = (size_t)(reload - block->instructions);
+    size_t mul_index = (size_t)(mul - block->instructions);
+    block->instructions[reload_index] = block->instructions[mul_index];
+    block->instructions[mul_index] = tmp;
+    assert(mir_allocated_validate(module, &pool, allocation, allocated) == MIR_REWRITE_INVALID_ALLOCATION);
+    mir_allocated_free(allocated);
+    mir_allocation_free(allocation);
+    mir_module_free(module);
+    module = make_straightline();
+    allocation = allocate_ok(module, &pool);
+    allocation->functions[0].assignments[0].physical_register = 999;
+    MirAllocatedModule *out = (MirAllocatedModule *)1;
+    assert(mir_rewrite_allocate(module, &pool, allocation, &out) == MIR_REWRITE_INVALID_ALLOCATION);
+    assert(out == NULL);
+    mir_allocation_free(allocation);
+    mir_module_free(module);
+}
 int main(void){
     test_no_spill_rewrite();
     test_one_spilled_operand();
     test_multiple_spilled_operands();
     test_repeated_use_same_spilled_register();
     test_no_temp_register();
+    test_lowered_equivalence();
+    test_determinism_locations_and_invalid();
+    test_allocated_validator_rejects();
     puts("mir rewrite tests passed");
     return 0;
 }
