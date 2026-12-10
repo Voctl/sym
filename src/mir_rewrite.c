@@ -198,6 +198,31 @@ static int choose_temp(const MirRegisterPool *pool, const MirFunctionAllocation 
     }
     return -1;
 }
+/* A spilled destination's temp only has to avoid registers whose
+ * assigned values are still needed after this instruction; registers
+ * read by this instruction are consumed before the result is written. */
+static int choose_dest_temp(const MirRegisterPool *pool, const MirFunctionAllocation *function, const MirRegisterSet *live_after, MirValueKind kind, const int *excluded, size_t excluded_count){
+    for (size_t p = 0; p < pool->register_count; p++){
+        int physical = pool->registers[p].id;
+        if (pool->registers[p].kind != kind)
+            continue;
+        if (physical_is_excluded(excluded, excluded_count, physical))
+            continue;
+        int conflict = 0;
+        for (size_t a = 0; a < function->assignment_count; a++){
+            const MirVRegAssignment *assignment = &function->assignments[a];
+            if (assignment->location != MIR_LOCATION_REGISTER || assignment->physical_register != physical)
+                continue;
+            if (set_contains(live_after, assignment->vreg)){
+                conflict = 1;
+                break;
+            }
+        }
+        if (!conflict)
+            return physical;
+    }
+    return -1;
+}
 static MirRewriteStatus append_instruction(MirAllocatedBlock *block, const MirAllocatedInstruction *instruction){
     if (block->instruction_count == SIZE_MAX / sizeof(*block->instructions))
         return MIR_REWRITE_OUT_OF_MEMORY;
@@ -308,6 +333,15 @@ static MirRewriteStatus rewrite_function(const MirFunction *function, const MirF
                 if (!excluded)
                     status = MIR_REWRITE_OUT_OF_MEMORY;
             }
+            const MirVRegAssignment *dest_assignment = NULL;
+            int dest_assigned_physical = -1;
+            if (status == MIR_REWRITE_OK && is_definition_op(instruction->op)){
+                dest_assignment = find_assignment(allocation, instruction->destination);
+                if (!dest_assignment)
+                    status = MIR_REWRITE_INVALID_ALLOCATION;
+                else if (dest_assignment->location == MIR_LOCATION_REGISTER)
+                    dest_assigned_physical = dest_assignment->physical_register;
+            }
             for (size_t u = 0; u < use_count && status == MIR_REWRITE_OK; u++){
                 int vreg = instruction_use_at(instruction, u);
                 const MirVRegAssignment *assignment = find_assignment(allocation, vreg);
@@ -325,18 +359,28 @@ static MirRewriteStatus rewrite_function(const MirFunction *function, const MirF
                     }
                     if (seen)
                         continue;
-                    size_t scratch_excluded_count = excluded_count + temp_count;
-                    int *scratch_excluded = scratch_excluded_count ? malloc(scratch_excluded_count * sizeof(*scratch_excluded)) : NULL;
-                    if (scratch_excluded_count && !scratch_excluded){
-                        status = MIR_REWRITE_OUT_OF_MEMORY;
-                        break;
+                    /* The destination's own register is a valid temp
+                     * for the first spilled source: the instruction
+                     * reads its sources before writing its result. */
+                    int physical = -1;
+                    if (!temp_count && dest_assigned_physical >= 0 && (int)dest_assignment->kind == (int)assignment->kind){
+                        physical = dest_assigned_physical;
+                    } else {
+                        size_t scratch_excluded_count = excluded_count + temp_count + (dest_assigned_physical >= 0 ? 1 : 0);
+                        int *scratch_excluded = scratch_excluded_count ? malloc(scratch_excluded_count * sizeof(*scratch_excluded)) : NULL;
+                        if (scratch_excluded_count && !scratch_excluded){
+                            status = MIR_REWRITE_OUT_OF_MEMORY;
+                            break;
+                        }
+                        for (size_t e = 0; e < excluded_count; e++)
+                            scratch_excluded[e] = excluded[e];
+                        for (size_t t = 0; t < temp_count; t++)
+                            scratch_excluded[excluded_count + t] = temps[t].physical;
+                        if (dest_assigned_physical >= 0)
+                            scratch_excluded[excluded_count + temp_count] = dest_assigned_physical;
+                        physical = choose_temp(pool, allocation, &instruction_live->live_before, &instruction_live->live_after, assignment->kind, scratch_excluded, scratch_excluded_count);
+                        free(scratch_excluded);
                     }
-                    for (size_t e = 0; e < excluded_count; e++)
-                        scratch_excluded[e] = excluded[e];
-                    for (size_t t = 0; t < temp_count; t++)
-                        scratch_excluded[excluded_count + t] = temps[t].physical;
-                    int physical = choose_temp(pool, allocation, &instruction_live->live_before, &instruction_live->live_after, assignment->kind, scratch_excluded, scratch_excluded_count);
-                    free(scratch_excluded);
                     if (physical < 0){
                         status = MIR_REWRITE_NO_TEMP_REGISTER;
                         break;
@@ -348,10 +392,8 @@ static MirRewriteStatus rewrite_function(const MirFunction *function, const MirF
                     temp_count++;
                 }
             }
-            const MirVRegAssignment *dest_assignment = NULL;
             int dest_physical = -1;
             if (status == MIR_REWRITE_OK && is_definition_op(instruction->op)){
-                dest_assignment = find_assignment(allocation, instruction->destination);
                 if (!dest_assignment)
                     status = MIR_REWRITE_INVALID_ALLOCATION;
                 else if (dest_assignment->location == MIR_LOCATION_REGISTER)
@@ -359,7 +401,7 @@ static MirRewriteStatus rewrite_function(const MirFunction *function, const MirF
                 else if (temp_count)
                     dest_physical = temps[0].physical;
                 else {
-                    dest_physical = choose_temp(pool, allocation, &instruction_live->live_before, &instruction_live->live_after, dest_assignment->kind, excluded, excluded_count);
+                    dest_physical = choose_dest_temp(pool, allocation, &instruction_live->live_after, dest_assignment->kind, NULL, 0);
                     if (dest_physical < 0)
                         status = MIR_REWRITE_NO_TEMP_REGISTER;
                 }
