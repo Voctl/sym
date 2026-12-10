@@ -204,6 +204,29 @@ static void test_invalid_counts_and_opcode(void){
     ir_serialize_free(good);
     ir_module_free(module);
 }
+static void test_serialize_invalid_inputs(void){
+    unsigned char *data = (unsigned char *)1;
+    size_t size = 99;
+    assert(ir_serialize(NULL, &data, &size) == IR_SER_INVALID_MODULE);
+    assert(data == NULL && size == 0);
+    IrModule *module = lower_ok("if (true) { 1 } else { 2 }");
+    int first_label = -1;
+    for (size_t i = 0; i < module->functions[0].instruction_count; i++){
+        if (module->functions[0].instructions[i].op == IR_LABEL){
+            if (first_label < 0)
+                first_label = module->functions[0].instructions[i].label;
+            else
+                module->functions[0].instructions[i].label = first_label;
+        }
+    }
+    data = (unsigned char *)1;
+    size = 99;
+    assert(ir_serialize(module, &data, &size) == IR_SER_INVALID_MODULE);
+    assert(data == NULL && size == 0);
+    ir_module_free(module);
+    assert(strcmp(ir_serialize_status_string(IR_SER_UNSUPPORTED_VERSION), "unsupported version") == 0);
+    assert(ir_serialize_status_string((IrSerializeStatus)999) != NULL);
+}
 int main(void){
     test_empty_module();
     test_simple_roundtrip_execution();
@@ -213,6 +236,7 @@ int main(void){
     test_truncated_buffers();
     test_bad_magic_version_and_trailing();
     test_invalid_counts_and_opcode();
+    test_serialize_invalid_inputs();
     puts("ir serialization tests passed");
     return 0;
 }
