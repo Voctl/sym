@@ -221,12 +221,49 @@ kinds and pool classes disagree, where hulls or graph edges conflict
 on a shared physical register, or where overlapping spilled hulls
 share a slot.
 
+Applying an allocation produces a second, allocated representation
+rather than overwriting the MIR in place, because the virtual
+registers are still the form every analysis speaks about. Each
+operand in the allocated form says explicitly where its value lives:
+a physical register id from the caller's pool, a spill slot in the
+allocator's own namespace, or an immediate constant, and every operand
+also remembers which virtual register it came from and what kind of
+value it holds. Instructions whose virtual registers stayed in
+registers are rewritten operand by operand to the assigned physical
+registers, preserving locations, slot ids for local loads and stores,
+call targets and arguments, branch targets, and the block structure
+itself, successors and predecessors included. Spilled registers are
+the interesting half. Before an instruction that reads a spilled
+register, a reload copies its slot into a temporary physical register
+of the matching class, and the instruction then reads the temporary;
+after an instruction that defines a spilled register, a spill store
+copies the temporary it defined into the slot. The same spilled
+register read twice by one instruction gets one reload and shares the
+temporary, and a spilled destination may reuse the temporary of its
+first spilled source, since an instruction reads its operands before
+it writes its result. Temporary selection is the safety-critical
+part: a physical register may only be borrowed if no register
+assigned to it is live before or after the instruction being
+rewritten, so a scratch can never overwrite a value that is still
+needed, and if the pool has no such register for some instruction the
+rewrite fails instead of guessing. The destination of an instruction
+is allowed one extra freedom that sources are not: overwriting a
+register whose value dies at that very instruction is safe, because
+the reads already happened. The allocated form is validated against
+the original module, the pool and the allocation together, by
+walking the filtered instruction sequence of each block in lockstep
+with the original and checking that every reload precedes its uses
+and has not been overwritten since, every spill store immediately
+follows the definition it belongs to and names the assigned slot,
+every physical operand belongs to the pool with the matching class,
+and control flow, calls and returns still match the source module.
+
 The limitations are worth stating plainly. The MIR interpreter
 executes validated MIR directly, with the same instruction and call
 depth limits as the IR interpreter, and the linear scan allocator
-computes assignments and spill slots, but neither of them emits
-machine code and the allocator does not rewrite instructions to
-perform its spills. All values the lowering produces are
+computes assignments and spill slots which the rewrite pass then
+applies to produce an allocated representation, but neither of them
+emits machine code. All values the lowering produces are
 floating point except the transient integer result of a comparison.
 Slot ids equal variable ids, which is simple but ties the MIR slot
 namespace to the IR's; a future stage that wants denser slots can
