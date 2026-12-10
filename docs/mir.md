@@ -157,6 +157,35 @@ sets stay empty, matching how the validator already declines to check
 uses there. Every set is emitted sorted, so analyzing the same module
 twice gives byte-for-byte the same answer.
 
+The interference graph is built directly from those liveness sets
+and is the shape a register allocator will eventually color. Each
+virtual register is a node, slots never become nodes, and an
+undirected edge joins two registers exactly when one of them is
+defined at a point where the other is still live afterwards. That
+single rule, applied at every instruction in every reachable block,
+covers the interesting cases without special-casing them: a register
+defined in both arms of a branch interferes with whatever was live
+across the branch on each arm separately, loop-carried registers
+interfere with everything live at their back-edge definitions, and a
+dead definition still interferes with the registers that were live
+when it was computed, because it occupies a register at that point
+even if nothing reads it later. Parameters need one extra rule,
+since they have no defining instruction: the registers live at
+function entry are all live together, so they form a clique. MOV
+instructions get the usual bias in favor of a future coalescing pass.
+A move records a preference between its source and destination
+registers instead of an edge, and the destination does not interfere
+with the source even when the source is still live after the move,
+while every other register live after the move does interfere as
+usual. Preferences are deduplicated and kept as separate metadata on
+the graph; nothing coalesces them yet. Edges are normalized, sorted
+and deduplicated during construction, neighbor lists come out in
+register order, and unreachable blocks contribute nodes but no edges,
+since their liveness sets are empty by design. The result is a
+deterministic graph per function: building it twice from the same
+module gives the same nodes, the same edges in the same order, and
+the same move preferences.
+
 The limitations are worth stating plainly. The MIR interpreter
 executes validated MIR directly, with the same instruction and call
 depth limits as the IR interpreter, but there is still no register
