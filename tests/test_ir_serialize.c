@@ -84,9 +84,36 @@ static void test_simple_roundtrip_execution(void){
     ir_module_free(module);
     ir_module_free(copy);
 }
+static void test_every_opcode_roundtrip(void){
+    IrModule *module = lower_ok("{ fn f(x) { if (x > 0) { return x + 1 } return -x } let a = f(10); let b = a; b = b + 1; let i = 0; while (i < 2) { i = i + 1 } let c = !false && true || false; c }");
+    const IrOp opcodes[] = {
+        IR_CONST, IR_LOAD, IR_STORE, IR_UNARY, IR_BINARY, IR_CALL,
+        IR_LABEL, IR_JUMP, IR_BRANCH, IR_RETURN, IR_MOV, IR_DECLARE
+    };
+    for (size_t o = 0; o < sizeof(opcodes) / sizeof(opcodes[0]); o++){
+        int found = 0;
+        for (size_t f = 0; f < module->function_count; f++){
+            for (size_t i = 0; i < module->functions[f].instruction_count; i++){
+                if (module->functions[f].instructions[i].op == opcodes[o])
+                    found = 1;
+            }
+        }
+        assert(found);
+    }
+    assert_bytes_equal_roundtrip(module);
+    IrModule *copy = roundtrip(module);
+    double before = 0.0;
+    double after = 0.0;
+    assert(ir_interpret(module, &before) == IR_INTERPRETER_OK);
+    assert(ir_interpret(copy, &after) == IR_INTERPRETER_OK);
+    assert(before == after);
+    ir_module_free(module);
+    ir_module_free(copy);
+}
 int main(void){
     test_empty_module();
     test_simple_roundtrip_execution();
+    test_every_opcode_roundtrip();
     puts("ir serialization tests passed");
     return 0;
 }
