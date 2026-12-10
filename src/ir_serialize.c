@@ -7,7 +7,7 @@
 #include <string.h>
 #include "ir_serialize.h"
 #include "ir_validate.h"
-#define IR_FORMAT_VERSION 2u
+#define IR_FORMAT_VERSION 3u
 #define IR_FORMAT_NULL_STRING UINT32_MAX
 typedef struct {
     unsigned char *data;
@@ -107,8 +107,8 @@ static void writer_instruction(Writer *writer, const IrInstruction *instruction)
     writer_double(writer, instruction->constant_value);
     writer_i32(writer, instruction->unary_op);
     writer_i32(writer, instruction->binary_op);
-    writer_u8(writer, instruction->is_int ? 1 : 0);
-    writer_u8(writer, instruction->source_is_int ? 1 : 0);
+    writer_u8(writer, instruction->is_bool ? 2 : instruction->is_int ? 1 : 0);
+    writer_u8(writer, instruction->source_is_bool ? 2 : instruction->source_is_int ? 1 : 0);
     writer_u64(writer, (uint64_t)instruction->int_value);
     if (writer->status != IR_SER_OK)
         return;
@@ -138,6 +138,7 @@ static void writer_function(Writer *writer, const IrFunction *function){
         writer_i32(writer, function->captures[i].function_id);
         writer_i32(writer, function->captures[i].variable_id);
         writer_i32(writer, function->captures[i].is_int);
+        writer_i32(writer, function->captures[i].is_bool);
     }
     writer_count(writer, function->instruction_count);
     if (writer->status != IR_SER_OK)
@@ -245,7 +246,7 @@ static char *reader_string(Reader *reader){
 }
 static void reader_instruction(Reader *reader, IrInstruction *instruction){
     unsigned char opcode = 0;
-    if (!reader_bytes(reader, &opcode, 1) || opcode > IR_CAST){
+    if (!reader_bytes(reader, &opcode, 1) || opcode > IR_TRUNC32){
         if (reader->status == IR_SER_OK)
             reader->status = IR_SER_INVALID_DATA;
         return;
@@ -267,12 +268,14 @@ static void reader_instruction(Reader *reader, IrInstruction *instruction){
         unsigned char kind_flags[2];
         if (!reader_bytes(reader, kind_flags, sizeof(kind_flags)))
             return;
-        if (kind_flags[0] > 1 || kind_flags[1] > 1){
+        if (kind_flags[0] > 2 || kind_flags[1] > 2){
             reader->status = IR_SER_INVALID_DATA;
             return;
         }
-        instruction->is_int = kind_flags[0];
-        instruction->source_is_int = kind_flags[1];
+        instruction->is_int = kind_flags[0] == 1;
+        instruction->is_bool = kind_flags[0] == 2;
+        instruction->source_is_int = kind_flags[1] == 1;
+        instruction->source_is_bool = kind_flags[1] == 2;
     }
     instruction->int_value = (int64_t)reader_u64(reader);
     instruction->name = reader_string(reader);
@@ -314,7 +317,7 @@ static void reader_function(Reader *reader, IrFunction *function){
                 return;
         }
     }
-    function->capture_count = reader_count(reader, 100000u, 16);
+    function->capture_count = reader_count(reader, 100000u, 20);
     if (function->capture_count && reader->status == IR_SER_OK){
         function->captures = malloc(function->capture_count * sizeof(*function->captures));
         if (!function->captures){
@@ -326,7 +329,10 @@ static void reader_function(Reader *reader, IrFunction *function){
             function->captures[i].function_id = reader_i32(reader);
             function->captures[i].variable_id = reader_i32(reader);
             function->captures[i].is_int = reader_i32(reader);
-            if (function->captures[i].is_int != 0 && function->captures[i].is_int != 1)
+            function->captures[i].is_bool = reader_i32(reader);
+            if ((function->captures[i].is_int != 0 && function->captures[i].is_int != 1) ||
+                (function->captures[i].is_bool != 0 && function->captures[i].is_bool != 1) ||
+                (function->captures[i].is_int && function->captures[i].is_bool))
                 reader->status = IR_SER_INVALID_DATA;
         }
     }

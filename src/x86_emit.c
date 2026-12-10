@@ -371,6 +371,19 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
             status = emit_rm(ctx, op0->reg, op1, 0, 0);
         return status;
     }
+    case X86_MOVSXD: {
+        if (instruction->operand_count != 2 || op0->kind != X86_OPERAND_REGISTER ||
+            op0->width_bits != 64 || op1->width_bits != 32)
+            return X86_EMIT_INVALID_OPERAND;
+        X86EmitStatus status = emit_rex(ctx, 1, op0->reg, op1, 0);
+        if (status == X86_EMIT_OK){
+            uint8_t opcode[2] = {0x0F, 0x63};
+            status = emit_bytes(ctx, opcode, sizeof(opcode));
+        }
+        if (status == X86_EMIT_OK)
+            status = emit_rm(ctx, op0->reg, op1, 0, 0);
+        return status;
+    }
     case X86_XCHG: {
         if (instruction->operand_count != 2 || op0->kind != X86_OPERAND_REGISTER || op1->kind != X86_OPERAND_REGISTER)
             return X86_EMIT_INVALID_OPERAND;

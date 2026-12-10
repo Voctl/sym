@@ -52,12 +52,20 @@ object when `-c` is given. Separate compilation is a design goal:
 each translation unit is compiled independently against the
 declarations it imports, and linking resolves what remains.
 
-Today the compiler accepts the legacy single-statement program form
-as well: a single block expression whose value is the program
-result. That form is part of the transition described in
-`docs/migration.md`, not part of the target language. New programs
-should be written as declarations with an entry point; the
-transition rules below state exactly how the two forms interact
+A program is a sequence of top-level declarations. Its entry
+point, when it has one, is a function named `main` with the
+signature `fn main() -> i32` and no parameters: the generated
+executable's process entry calls it through a small C shim and
+returns its `i32` result as the process exit status (the operating
+system keeps the low eight bits, so return values outside
+`0..255` wrap modulo 256 and negative values appear as their
+two's-complement low byte, exactly as for a C `main`). A program
+without a typed `main` keeps the legacy form: a single block
+expression whose value the driver prints. The two forms are
+distinguished by the compiler — presence of a top-level
+`fn main() -> i32` selects the typed entry, and the synthetic
+legacy root function is renamed out of the entry symbol's way —
+and the transition rules below state exactly how they interact
 during the migration.
 
 ## Types
@@ -138,14 +146,19 @@ hoisted: a name is visible only after its declaration, except that
 function names are visible throughout their containing block, which
 is what makes mutual recursion work.
 
-Conditions must have a boolean or numeric type. In the current
-implementation a comparison produces the legacy numeric result
-`1.0` or `0.0` everywhere, including in integer contexts, and a
-condition is true when it is not zero. The target language gives
-comparisons the type `bool` and requires conditions to be `bool`;
-the numeric-bool interoperation of the transition period is
-spelled out in the migration document so that no program's meaning
-depends on which layer you read.
+Comparisons produce `bool`, and in a typed (annotated) function
+the condition of an `if` or `while` must have type `bool`;
+`true`/`false` literals, boolean variables, parameters, and return
+values are all genuine `bool`s, stored as a normalized 0 or 1 in a
+general-purpose register or word slot (see the type-system
+document). Parentheses around a condition are optional.
+Short-circuit `&&`/`||` semantics are exactly the branch lowering:
+the right operand of `&&` is evaluated only when the left is true,
+and of `||` only when the left is false. In legacy (unannotated)
+functions, conditions may still be numeric and boolean values
+still convert to the numbers `0.0`/`1.0` at legacy boundaries;
+the migration document spells out that interoperation so that no
+program's meaning depends on which layer you read.
 
 ## Memory model
 

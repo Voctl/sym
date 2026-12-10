@@ -41,7 +41,7 @@ void mir_module_free(MirModule *module){
     free(module);
 }
 static const char *kind_name(MirValueKind kind){
-    return kind == MIR_VALUE_INT ? "int" : "float";
+    return kind == MIR_VALUE_INT ? "int" : kind == MIR_VALUE_BOOL ? "bool" : "float";
 }
 static void print_instruction(FILE *stream, const MirInstruction *instruction){
     const char *name = instruction->name ? instruction->name : "?";
@@ -71,9 +71,10 @@ static void print_instruction(FILE *stream, const MirInstruction *instruction){
     case MIR_SUB:
     case MIR_MUL:
     case MIR_DIV:
+    case MIR_MOD:
     case MIR_POW: {
         const char *symbol = instruction->op == MIR_ADD ? "add" : instruction->op == MIR_SUB ? "sub" :
-            instruction->op == MIR_MUL ? "mul" : instruction->op == MIR_DIV ? "div" : "pow";
+            instruction->op == MIR_MUL ? "mul" : instruction->op == MIR_DIV ? "div" : instruction->op == MIR_MOD ? "mod" : "pow";
         fprintf(stream, "    %%%d = %s_%s %%%d, %%%d\n", instruction->destination, symbol, kind_name(instruction->kind), instruction->source1, instruction->source2);
         break;
     }
@@ -95,6 +96,15 @@ static void print_instruction(FILE *stream, const MirInstruction *instruction){
     case MIR_OR:
         fprintf(stream, "    %%%d = %s_%s %%%d, %%%d\n", instruction->destination,
             instruction->op == MIR_AND ? "and" : "or", kind_name(instruction->kind), instruction->source1, instruction->source2);
+        break;
+    case MIR_TRUNC32:
+        fprintf(stream, "    %%%d = trunc32 %%%d\n", instruction->destination, instruction->source1);
+        break;
+    case MIR_BTOI:
+        fprintf(stream, "    %%%d = btoi %%%d\n", instruction->destination, instruction->source1);
+        break;
+    case MIR_ITOB:
+        fprintf(stream, "    %%%d = itob %%%d\n", instruction->destination, instruction->source1);
         break;
     case MIR_FTOI:
         fprintf(stream, "    %%%d = ftoi %%%d\n", instruction->destination, instruction->source1);

@@ -53,12 +53,16 @@ static int is_definition_op(MirOp op){
     case MIR_SUB:
     case MIR_MUL:
     case MIR_DIV:
+    case MIR_MOD:
     case MIR_POW:
     case MIR_CMP:
     case MIR_AND:
     case MIR_OR:
     case MIR_FTOI:
     case MIR_ITOF:
+    case MIR_BTOI:
+    case MIR_ITOB:
+    case MIR_TRUNC32:
     case MIR_CALL:
         return 1;
     default:
@@ -87,7 +91,7 @@ static int expected_dest_kind(const MirModule *module, const MirFunction *functi
     int source1 = instruction->source1 >= 0 ? kind_of(live, kinds, instruction->source1) : -1;
     int source2 = instruction->source2 >= 0 ? kind_of(live, kinds, instruction->source2) : -1;
     switch (instruction->op){
-    case MIR_CONST_INT: return MIR_VALUE_INT;
+    case MIR_CONST_INT: return instruction->kind == MIR_VALUE_BOOL ? MIR_VALUE_BOOL : MIR_VALUE_INT;
     case MIR_CONST_FLOAT: return MIR_VALUE_FLOAT;
     case MIR_MOV: return source1;
     case MIR_LOAD:
@@ -108,13 +112,20 @@ static int expected_dest_kind(const MirModule *module, const MirFunction *functi
         if (source1 < 0 || source2 < 0)
             return -1;
         return source1 == source2 ? source1 : -2;
+    case MIR_MOD:
+        if (source1 < 0 || source2 < 0)
+            return -1;
+        return source1 == MIR_VALUE_INT && source2 == MIR_VALUE_INT ? MIR_VALUE_INT : -2;
     case MIR_POW:
         if (source1 < 0 || source2 < 0)
             return -1;
         return source1 == MIR_VALUE_FLOAT && source2 == MIR_VALUE_FLOAT ? MIR_VALUE_FLOAT : -2;
-    case MIR_CMP: return MIR_VALUE_INT;
+    case MIR_CMP: return instruction->kind == MIR_VALUE_BOOL ? MIR_VALUE_BOOL : MIR_VALUE_INT;
     case MIR_FTOI: return source1 == MIR_VALUE_FLOAT ? MIR_VALUE_INT : (source1 < 0 ? -1 : -2);
-    case MIR_ITOF: return source1 == MIR_VALUE_INT ? MIR_VALUE_FLOAT : (source1 < 0 ? -1 : -2);
+    case MIR_ITOF: return source1 == MIR_VALUE_INT || source1 == MIR_VALUE_BOOL ? MIR_VALUE_FLOAT : (source1 < 0 ? -1 : -2);
+    case MIR_BTOI: return source1 == MIR_VALUE_BOOL ? MIR_VALUE_INT : (source1 < 0 ? -1 : -2);
+    case MIR_ITOB: return source1 == MIR_VALUE_INT || source1 == MIR_VALUE_FLOAT ? MIR_VALUE_BOOL : (source1 < 0 ? -1 : -2);
+    case MIR_TRUNC32: return source1 == MIR_VALUE_INT ? MIR_VALUE_INT : (source1 < 0 ? -1 : -2);
     case MIR_CALL:
         if (instruction->function_id >= 0){
             for (size_t i = 0; i < module->function_count; i++){
@@ -197,12 +208,16 @@ static void compute_hull(const MirFunction *function, const MirRegisterLiveness 
             case MIR_SUB:
             case MIR_MUL:
             case MIR_DIV:
+            case MIR_MOD:
             case MIR_POW:
             case MIR_CMP:
             case MIR_AND:
             case MIR_OR:
             case MIR_FTOI:
             case MIR_ITOF:
+            case MIR_BTOI:
+            case MIR_ITOB:
+            case MIR_TRUNC32:
             case MIR_CALL:
                 definition = instruction->destination;
                 break;
@@ -237,7 +252,11 @@ static MirAllocStatus validate_pool(const MirRegisterPool *pool){
     }
     return MIR_ALLOC_OK;
 }
+static int pool_kind_for(int kind){
+    return kind == MIR_VALUE_BOOL ? MIR_VALUE_INT : kind;
+}
 static int find_free_physical(const MirRegisterPool *pool, const Interval *intervals, const size_t *active, size_t active_count, int kind){
+    kind = pool_kind_for(kind);
     for (size_t p = 0; p < pool->register_count; p++){
         if ((int)pool->registers[p].kind != kind)
             continue;
@@ -353,7 +372,7 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
                     if (intervals[iv].vreg != graph->moves[m].source || intervals[iv].physical_index < 0)
                         continue;
                     int candidate = intervals[iv].physical_index;
-                    if ((int)pool->registers[candidate].kind != current->kind)
+                    if ((int)pool->registers[candidate].kind != pool_kind_for(current->kind))
                         continue;
                     int in_use = 0;
                     for (size_t a = 0; a < active_count; a++){
@@ -596,7 +615,7 @@ MirAllocStatus mir_allocation_validate(const MirModule *module, const MirRegiste
                     if (pool->registers[p].id == assignment->physical_register)
                         pool_index = (int)p;
                 }
-                if (pool_index < 0 || (int)pool->registers[pool_index].kind != (int)assignment->kind || assignment->spill_slot != -1)
+                if (pool_index < 0 || (int)pool->registers[pool_index].kind != pool_kind_for((int)assignment->kind) || assignment->spill_slot != -1)
                     status = MIR_ALLOC_INVALID_ALLOCATION;
             } else if (assignment->location == MIR_LOCATION_SPILL){
                 if (assignment->spill_slot < 0 || assignment->physical_register != -1)

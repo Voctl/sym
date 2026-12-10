@@ -13,6 +13,7 @@ typedef struct {
     double value;
     int64_t ivalue;
     int is_int;
+    int is_bool;
 } EnvEntry;
 typedef struct {
     char *name;
@@ -43,5 +44,8 @@ int environment_set_function_typed(Environment *env, const char *name, char *con
 int environment_set_int(Environment *env, const char *name, int64_t value);
 int environment_assign_int(Environment *env, const char *name, int64_t value);
 int environment_is_int_var(const Environment *env, const char *name);
+int environment_set_bool(Environment *env, const char *name, int value);
+int environment_assign_bool(Environment *env, const char *name, int value);
+int environment_is_bool_var(const Environment *env, const char *name);
 const FunctionEntry *environment_get_function(const Environment *env, const char *name);
 #endif

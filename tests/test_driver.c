@@ -74,6 +74,20 @@ static void compile_and_run(const char *compiler, const char *source_name, const
     double got = read_double_output(out_path);
     assert(got == expected);
 }
+static void compile_and_exit(const char *compiler, const char *source_name, const char *source, int expected_status){
+    char src_path[512];
+    char exe_path[1024];
+    char cmd[4096];
+    tmp_path(src_path, sizeof(src_path), source_name);
+    snprintf(exe_path, sizeof(exe_path), "%s.exe", src_path);
+    write_text(src_path, source);
+    snprintf(cmd, sizeof(cmd), "%s %s -o %s", compiler, src_path, exe_path);
+    assert(run_command(cmd) == 0);
+    int status = system(exe_path);
+    assert(status != -1);
+    assert(WIFEXITED(status));
+    assert(WEXITSTATUS(status) == expected_status);
+}
 static void test_help_version_and_invalid(void){
     const char *compiler = find_compiler();
     assert(compiler != NULL);
@@ -113,6 +127,12 @@ static void test_compile_and_run(void){
     compile_and_run(compiler, "sym_driver_typed_add.sym", "{ fn add(a: i64, b: i64) -> i64 { return a + b } to_f64(add(40, 2)) }", 42);
     compile_and_run(compiler, "sym_driver_typed_fact.sym", "{ fn fact(n: i64) -> i64 { if (n <= 1) { return 1 } return n * fact(n - 1) } to_f64(fact(10)) }", 3628800);
     compile_and_run(compiler, "sym_driver_typed_loop.sym", "{ let s: i64 = 0; let i: i64 = 1; while (i <= 100) { s = s + i; i = i + 1 } to_f64(s) }", 5050);
+    compile_and_exit(compiler, "sym_driver_main_zero.sym", "fn main() -> i32 { return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_main_even.sym", "fn is_even(n: i64) -> bool { return n % 2 == 0; } fn main() -> i32 { if is_even(42) { return 0; } return 1; }", 0);
+    compile_and_exit(compiler, "sym_driver_main_odd.sym", "fn is_even(n: i64) -> bool { return n % 2 == 0; } fn main() -> i32 { if is_even(41) { return 0; } return 1; }", 1);
+    compile_and_exit(compiler, "sym_driver_main_300.sym", "fn main() -> i32 { return 300; }", 44);
+    compile_and_exit(compiler, "sym_driver_main_neg.sym", "fn main() -> i32 { return -1; }", 255);
+    compile_and_exit(compiler, "sym_driver_main_bool_live.sym", "fn pos(x: i64) -> bool { return x > 0; } fn main() -> i32 { let b: bool = pos(5); let y: i64 = 40 + 2; if (b && y == 42) { return 7; } return 3; }", 7);
 }
 static void test_object_only_and_dumps(void){
     const char *compiler = find_compiler();

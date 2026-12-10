@@ -201,8 +201,8 @@ static void test_simplify_boolean(void){
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++){
         Expr *expr = parse_expr(cases[i].source);
         Expr *result = expr_simplify(expr);
-        assert(result != NULL && result->kind == EXPR_NUMBER);
-        assert(strtod(result->as.number.lexeme, NULL) == cases[i].expected);
+        assert(result != NULL && (result->kind == EXPR_NUMBER || result->kind == EXPR_BOOL));
+        assert((result->kind == EXPR_BOOL ? (double)result->as.boolean.value : strtod(result->as.number.lexeme, NULL)) == cases[i].expected);
         expr_free(expr);
         expr_free(result);
     }

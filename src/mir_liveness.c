@@ -40,12 +40,16 @@ static int instruction_definition(const MirInstruction *instruction){
     case MIR_SUB:
     case MIR_MUL:
     case MIR_DIV:
+    case MIR_MOD:
     case MIR_POW:
     case MIR_CMP:
     case MIR_AND:
     case MIR_OR:
     case MIR_FTOI:
     case MIR_ITOF:
+    case MIR_BTOI:
+    case MIR_ITOB:
+    case MIR_TRUNC32:
     case MIR_CALL:
         return instruction->destination;
     default:
@@ -60,6 +64,9 @@ static size_t instruction_use_count(const MirInstruction *instruction){
     case MIR_NOT:
     case MIR_FTOI:
     case MIR_ITOF:
+    case MIR_BTOI:
+    case MIR_ITOB:
+    case MIR_TRUNC32:
     case MIR_BRANCH:
     case MIR_RETURN:
         return 1;
@@ -67,6 +74,7 @@ static size_t instruction_use_count(const MirInstruction *instruction){
     case MIR_SUB:
     case MIR_MUL:
     case MIR_DIV:
+    case MIR_MOD:
     case MIR_POW:
     case MIR_CMP:
     case MIR_AND:
@@ -86,6 +94,9 @@ static int instruction_use_at(const MirInstruction *instruction, size_t index){
     case MIR_NOT:
     case MIR_FTOI:
     case MIR_ITOF:
+    case MIR_BTOI:
+    case MIR_ITOB:
+    case MIR_TRUNC32:
     case MIR_BRANCH:
     case MIR_RETURN:
         return instruction->source1;

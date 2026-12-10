@@ -11,12 +11,18 @@
 /*
  * Machine-independent IR (MIR): explicit basic blocks, virtual registers,
  * local stack slots, and typed arithmetic. See docs/mir.md.
- * Value kinds are carried per virtual register at definition sites;
- * all values produced by lowering sym IR are floating point.
+ * Value kinds are carried per virtual register at definition sites.
+ * Boolean values are a distinct kind: they occupy a general-purpose
+ * register or word slot holding the normalized values 0 and 1, and
+ * are allocated from the integer register pool. Conversions between
+ * bool and int are explicit BTOI/ITOB instructions; bool and float
+ * conversions go through ITOF (bool source) and ITOB (float source,
+ * normalized by a nonzero test).
  */
 typedef enum {
     MIR_VALUE_INT,
-    MIR_VALUE_FLOAT
+    MIR_VALUE_FLOAT,
+    MIR_VALUE_BOOL
 } MirValueKind;
 typedef enum {
     MIR_CONST_INT,
@@ -30,12 +36,16 @@ typedef enum {
     MIR_SUB,
     MIR_MUL,
     MIR_DIV,
+    MIR_MOD,
     MIR_POW,
     MIR_CMP,
     MIR_AND,
     MIR_OR,
     MIR_FTOI,
     MIR_ITOF,
+    MIR_BTOI,
+    MIR_ITOB,
+    MIR_TRUNC32,
     MIR_CALL,
     MIR_JUMP,
     MIR_BRANCH,

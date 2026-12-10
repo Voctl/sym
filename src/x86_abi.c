@@ -136,9 +136,9 @@ static X86AbiStatus emit_rsp_imm(InstrList *list, const X86Instruction *source, 
     return list_append(list, &instruction);
 }
 static X86AbiStatus emit_mov2(InstrList *list, const X86Instruction *source, X86Operand destination, X86Operand input){
-    X86Instruction instruction = make_instr(destination.value_kind == MIR_VALUE_INT || input.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, source);
+    X86Instruction instruction = make_instr(destination.value_kind != MIR_VALUE_FLOAT || input.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, source);
     if (destination.kind == X86_OPERAND_MEMORY || input.kind == X86_OPERAND_MEMORY)
-        instruction.op = destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD;
+        instruction.op = destination.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD;
     instruction.operands[0] = destination;
     instruction.operands[1] = input;
     instruction.operand_count = 2;
@@ -151,7 +151,7 @@ static void classify_args(const MirValueKind *kinds, size_t count, ArgClass *out
     size_t xmm_next = 0;
     int stack_offset = 0;
     for (size_t i = 0; i < count; i++){
-        if (kinds[i] == MIR_VALUE_INT){
+        if (kinds[i] != MIR_VALUE_FLOAT){
             if (gp_next < 6){
                 out[i].is_stack = 0;
                 out[i].reg = int_regs[gp_next++];
@@ -519,7 +519,7 @@ static X86AbiStatus build_call_setup(const X86MachineModule *module, const X86Ma
     for (size_t i = 0; i < count; i++){
         if (!classes[i].is_stack && kinds[i] == MIR_VALUE_FLOAT)
             float_stage_count++;
-        if (!classes[i].is_stack && kinds[i] == MIR_VALUE_INT)
+        if (!classes[i].is_stack && kinds[i] != MIR_VALUE_FLOAT)
             int_reg_count++;
     }
     size_t gp_bytes = gp_count * 8;
@@ -538,14 +538,14 @@ static X86AbiStatus build_call_setup(const X86MachineModule *module, const X86Ma
     for (size_t i = 0; i < gp_count && status == X86_ABI_OK; i++)
         status = emit_push(setup, call, reg_op(gp_preserved[i], 64, -1, MIR_VALUE_INT));
     for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
-        if (!classes[i].is_stack && kinds[i] == MIR_VALUE_INT)
+        if (!classes[i].is_stack && kinds[i] != MIR_VALUE_FLOAT)
             status = emit_push(setup, call, call->arguments[i]);
     }
     if (status == X86_ABI_OK && combined)
         status = emit_rsp_imm(setup, call, X86_SUB, (int64_t)combined);
     for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
         if (classes[i].is_stack){
-            int width = kinds[i] == MIR_VALUE_INT ? 64 : 128;
+            int width = kinds[i] != MIR_VALUE_FLOAT ? 64 : 128;
             X86Operand memory = rsp_mem_op(classes[i].stack_offset, width, call->arguments[i].virtual_register, kinds[i]);
             status = emit_mov2(setup, call, memory, call->arguments[i]);
         }
@@ -571,7 +571,7 @@ static X86AbiStatus build_call_setup(const X86MachineModule *module, const X86Ma
         status = emit_rsp_imm(setup, call, X86_ADD, (int64_t)combined);
     for (size_t rev = count; rev > 0 && status == X86_ABI_OK; rev--){
         size_t i = rev - 1;
-        if (!classes[i].is_stack && kinds[i] == MIR_VALUE_INT){
+        if (!classes[i].is_stack && kinds[i] != MIR_VALUE_FLOAT){
             int width = 64;
             status = emit_pop(setup, call, reg_op(classes[i].reg, width, call->arguments[i].virtual_register, kinds[i]));
         }
@@ -624,8 +624,8 @@ static X86AbiStatus build_call_setup(const X86MachineModule *module, const X86Ma
         }
     }
     X86Operand destination = call->operand_count ? call->operands[0] : reg_op(X86_RAX, 64, -1, MIR_VALUE_INT);
-    X86Operand return_reg = destination.value_kind == MIR_VALUE_INT ?
-        reg_op(X86_RAX, 64, destination.virtual_register, MIR_VALUE_INT) :
+    X86Operand return_reg = destination.value_kind != MIR_VALUE_FLOAT ?
+        reg_op(X86_RAX, 64, destination.virtual_register, destination.value_kind) :
         reg_op(X86_XMM0, 128, destination.virtual_register, MIR_VALUE_FLOAT);
     if (status == X86_ABI_OK){
         if (!preserved_count){
@@ -782,7 +782,7 @@ static X86AbiStatus build_entry_moves(const X86MachineFunction *function, InstrL
      * integer arguments by pushes, floating arguments by stores into
      * a reserved area below rsp. */
     for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
-        if (!classes[i].is_stack && kinds[i] == MIR_VALUE_INT)
+        if (!classes[i].is_stack && kinds[i] != MIR_VALUE_FLOAT)
             status = emit_push(out, NULL, reg_op(classes[i].reg, 64, function->parameters[i].vreg, MIR_VALUE_INT));
     }
     if (status == X86_ABI_OK && float_stage_bytes)
@@ -802,11 +802,11 @@ static X86AbiStatus build_entry_moves(const X86MachineFunction *function, InstrL
             continue;
         const X86MachineParameter *param = &function->parameters[i];
         X86Operand *location = (X86Operand *)&param->location;
-        X86Operand memory = rbp_mem_op(16 + classes[i].stack_offset, param->kind == MIR_VALUE_INT ? 64 : 128, param->vreg, param->kind);
+        X86Operand memory = rbp_mem_op(16 + classes[i].stack_offset, param->kind != MIR_VALUE_FLOAT ? 64 : 128, param->vreg, param->kind);
         if (location->kind == X86_OPERAND_REGISTER){
             status = emit_mov2(out, NULL, *location, memory);
         } else {
-            X86Operand temp = reg_op(param->kind == MIR_VALUE_INT ? X86_RAX : X86_XMM0, param->kind == MIR_VALUE_INT ? 64 : 128, param->vreg, param->kind);
+            X86Operand temp = reg_op(param->kind != MIR_VALUE_FLOAT ? X86_RAX : X86_XMM0, param->kind != MIR_VALUE_FLOAT ? 64 : 128, param->vreg, param->kind);
             status = emit_mov2(out, NULL, temp, memory);
             if (status == X86_ABI_OK)
                 status = emit_mov2(out, NULL, *location, temp);

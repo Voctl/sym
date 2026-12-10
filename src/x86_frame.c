@@ -49,7 +49,7 @@ X86FrameStatus x86_frame_layout(int function_id, const X86FrameSlotInput *slots,
         const X86FrameSlotInput *slot = &slots[i];
         if (slot->slot_kind == X86_SLOT_NONE || slot->slot_id < 0 || slot->width_bytes <= 0 ||
             slot->alignment <= 0 || (slot->alignment & (slot->alignment - 1)) != 0 ||
-            (slot->value_kind != MIR_VALUE_INT && slot->value_kind != MIR_VALUE_FLOAT))
+            (slot->value_kind != MIR_VALUE_INT && slot->value_kind != MIR_VALUE_FLOAT && slot->value_kind != MIR_VALUE_BOOL))
             return X86_FRAME_INVALID_FRAME;
         for (size_t j = 0; j < i; j++){
             if (slots[j].slot_kind == slot->slot_kind && slots[j].slot_id == slot->slot_id)

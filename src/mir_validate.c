@@ -3,12 +3,13 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "mir_validate.h"
 #include "eval.h"
 static int kind_valid(MirValueKind kind){
-    return kind == MIR_VALUE_INT || kind == MIR_VALUE_FLOAT;
+    return kind == MIR_VALUE_INT || kind == MIR_VALUE_FLOAT || kind == MIR_VALUE_BOOL;
 }
 static const MirFunction *find_by_id(const MirModule *module, int id){
     for (size_t i = 0; i < module->function_count; i++){
@@ -108,6 +109,9 @@ static MirValidateStatus validate_instruction_operands(const MirModule *module, 
     case MIR_NOT:
     case MIR_FTOI:
     case MIR_ITOF:
+    case MIR_BTOI:
+    case MIR_ITOB:
+    case MIR_TRUNC32:
         return instruction->destination >= 0 && instruction->source1 >= 0 ? MIR_VALID_OK : MIR_VALID_INVALID_INSTRUCTION;
     case MIR_LOAD:
         return instruction->destination >= 0 && instruction->slot_id >= 0 ? MIR_VALID_OK : MIR_VALID_INVALID_INSTRUCTION;
@@ -117,6 +121,7 @@ static MirValidateStatus validate_instruction_operands(const MirModule *module, 
     case MIR_SUB:
     case MIR_MUL:
     case MIR_DIV:
+    case MIR_MOD:
     case MIR_POW:
     case MIR_AND:
     case MIR_OR:
@@ -316,12 +321,16 @@ static int mir_instruction_definition(const MirInstruction *instruction){
     case MIR_SUB:
     case MIR_MUL:
     case MIR_DIV:
+    case MIR_MOD:
     case MIR_POW:
     case MIR_CMP:
     case MIR_AND:
     case MIR_OR:
     case MIR_FTOI:
     case MIR_ITOF:
+    case MIR_BTOI:
+    case MIR_ITOB:
+    case MIR_TRUNC32:
     case MIR_CALL:
         return instruction->destination;
     default:
@@ -343,7 +352,7 @@ static int expected_dest_kind(const MirModule *module, const MirFunction *functi
             src2_kind = kinds[col];
     }
     switch (instruction->op){
-    case MIR_CONST_INT: return MIR_VALUE_INT;
+    case MIR_CONST_INT: return instruction->kind == MIR_VALUE_BOOL ? MIR_VALUE_BOOL : MIR_VALUE_INT;
     case MIR_CONST_FLOAT: return MIR_VALUE_FLOAT;
     case MIR_MOV: return src_kind;
     case MIR_LOAD: {
@@ -362,14 +371,24 @@ static int expected_dest_kind(const MirModule *module, const MirFunction *functi
         if (src_kind < 0 || src2_kind < 0)
             return -1;
         return src_kind == src2_kind ? src_kind : -2;
+    case MIR_MOD:
+        if (src_kind < 0 || src2_kind < 0)
+            return -1;
+        return src_kind == MIR_VALUE_INT && src2_kind == MIR_VALUE_INT ? MIR_VALUE_INT : -2;
     case MIR_POW:
         return src_kind == MIR_VALUE_FLOAT && src2_kind == MIR_VALUE_FLOAT ? MIR_VALUE_FLOAT : (src_kind < 0 || src2_kind < 0 ? -1 : -2);
     case MIR_CMP:
-        return MIR_VALUE_INT;
+        return instruction->kind == MIR_VALUE_BOOL ? MIR_VALUE_BOOL : MIR_VALUE_INT;
     case MIR_FTOI:
         return src_kind == MIR_VALUE_FLOAT ? MIR_VALUE_INT : (src_kind < 0 ? -1 : -2);
     case MIR_ITOF:
-        return src_kind == MIR_VALUE_INT ? MIR_VALUE_FLOAT : (src_kind < 0 ? -1 : -2);
+        return src_kind == MIR_VALUE_INT || src_kind == MIR_VALUE_BOOL ? MIR_VALUE_FLOAT : (src_kind < 0 ? -1 : -2);
+    case MIR_BTOI:
+        return src_kind == MIR_VALUE_BOOL ? MIR_VALUE_INT : (src_kind < 0 ? -1 : -2);
+    case MIR_ITOB:
+        return src_kind == MIR_VALUE_INT || src_kind == MIR_VALUE_FLOAT ? MIR_VALUE_BOOL : (src_kind < 0 ? -1 : -2);
+    case MIR_TRUNC32:
+        return src_kind == MIR_VALUE_INT ? MIR_VALUE_INT : (src_kind < 0 ? -1 : -2);
     case MIR_CALL: {
         if (instruction->function_id >= 0){
             for (size_t i = 0; i < module->function_count; i++){
@@ -405,6 +424,9 @@ static MirValidateStatus validate_registers(const MirModule *module, const MirFu
             case MIR_NOT:
             case MIR_FTOI:
             case MIR_ITOF:
+            case MIR_BTOI:
+            case MIR_ITOB:
+            case MIR_TRUNC32:
             case MIR_BRANCH:
             case MIR_RETURN:
                 status = push_mir_id(&ids, &id_count, &id_capacity, instruction->source1);
@@ -415,6 +437,7 @@ static MirValidateStatus validate_registers(const MirModule *module, const MirFu
             case MIR_SUB:
             case MIR_MUL:
             case MIR_DIV:
+            case MIR_MOD:
             case MIR_POW:
             case MIR_CMP:
             case MIR_AND:
@@ -611,6 +634,9 @@ static MirValidateStatus validate_registers(const MirModule *module, const MirFu
                 case MIR_NOT:
                 case MIR_FTOI:
                 case MIR_ITOF:
+                case MIR_BTOI:
+                case MIR_ITOB:
+                case MIR_TRUNC32:
                 case MIR_BRANCH:
                 case MIR_RETURN: {
                     int column = mir_temp_column(ids, id_count, instruction->source1);
@@ -621,6 +647,7 @@ static MirValidateStatus validate_registers(const MirModule *module, const MirFu
                 case MIR_SUB:
                 case MIR_MUL:
                 case MIR_DIV:
+                case MIR_MOD:
                 case MIR_POW:
                 case MIR_CMP:
                 case MIR_AND:

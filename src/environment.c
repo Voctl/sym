@@ -22,6 +22,9 @@ static Expr *clone_expr(const Expr *expr){
     case EXPR_NUMBER:
         copy = expr_number(expr->as.number.lexeme, strlen(expr->as.number.lexeme));
         break;
+    case EXPR_BOOL:
+        copy = expr_bool(expr->as.boolean.value);
+        break;
     case EXPR_SYMBOL:
         copy = expr_symbol(expr->as.symbol.name, strlen(expr->as.symbol.name));
         break;
@@ -293,6 +296,7 @@ int environment_set(Environment *env, const char *name, double value){
         if (strcmp(env->entries[i].name, name) == 0){
             env->entries[i].value = value;
             env->entries[i].is_int = 0;
+            env->entries[i].is_bool = 0;
             return 1;
         }
     }
@@ -317,6 +321,7 @@ int environment_set(Environment *env, const char *name, double value){
     env->entries[env->count].value = value;
     env->entries[env->count].ivalue = 0;
     env->entries[env->count].is_int = 0;
+    env->entries[env->count].is_bool = 0;
     env->count++;
     return 1;
 }
@@ -354,6 +359,7 @@ int environment_set_int(Environment *env, const char *name, int64_t value){
             env->entries[i].ivalue = value;
             env->entries[i].value = (double)value;
             env->entries[i].is_int = 1;
+            env->entries[i].is_bool = 0;
             return 1;
         }
     }
@@ -403,6 +409,70 @@ int environment_is_int_var(const Environment *env, const char *name){
         for (size_t i = 0; i < scope->count; i++){
             if (strcmp(scope->entries[i].name, name) == 0)
                 return scope->entries[i].is_int ? 1 : 0;
+        }
+    }
+    return -1;
+}
+int environment_set_bool(Environment *env, const char *name, int value){
+    if (!env || !name)
+        return 0;
+    for (size_t i = 0; i < env->count; i++){
+        if (strcmp(env->entries[i].name, name) == 0){
+            env->entries[i].ivalue = value ? 1 : 0;
+            env->entries[i].value = value ? 1.0 : 0.0;
+            env->entries[i].is_int = 0;
+            env->entries[i].is_bool = 1;
+            return 1;
+        }
+    }
+    char *copy = copy_string(name);
+    if (!copy)
+        return 0;
+    if (env->count == env->capacity){
+        size_t capacity = env->capacity ? env->capacity * 2 : 8;
+        if (capacity < env->capacity || capacity > SIZE_MAX / sizeof(*env->entries)){
+            free(copy);
+            return 0;
+        }
+        EnvEntry *entries = realloc(env->entries, capacity * sizeof(*entries));
+        if (!entries){
+            free(copy);
+            return 0;
+        }
+        env->entries = entries;
+        env->capacity = capacity;
+    }
+    env->entries[env->count].name = copy;
+    env->entries[env->count].value = value ? 1.0 : 0.0;
+    env->entries[env->count].ivalue = value ? 1 : 0;
+    env->entries[env->count].is_int = 0;
+    env->entries[env->count].is_bool = 1;
+    env->count++;
+    return 1;
+}
+int environment_assign_bool(Environment *env, const char *name, int value){
+    if (!env || !name)
+        return 0;
+    for (Environment *scope = env; scope; scope = (Environment *)scope->parent){
+        for (size_t i = 0; i < scope->count; i++){
+            if (strcmp(scope->entries[i].name, name) == 0){
+                scope->entries[i].ivalue = value ? 1 : 0;
+                scope->entries[i].value = value ? 1.0 : 0.0;
+                scope->entries[i].is_int = 0;
+                scope->entries[i].is_bool = 1;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+int environment_is_bool_var(const Environment *env, const char *name){
+    if (!env || !name)
+        return -1;
+    for (const Environment *scope = env; scope; scope = scope->parent){
+        for (size_t i = 0; i < scope->count; i++){
+            if (strcmp(scope->entries[i].name, name) == 0)
+                return scope->entries[i].is_bool ? 1 : 0;
         }
     }
     return -1;

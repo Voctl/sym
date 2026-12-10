@@ -192,7 +192,7 @@ static void test_nested_loop_total_limit(void){
 }
 static void test_syntax_errors(void){
     const char *sources[] = {
-        "while true { 1 }", "while (true) 1", "while () { 1 }",
+        "while (true) 1", "while () { 1 }",
         "while (true) { 1 ", "x + 1 = 5", "1 = 5", "x = = 5",
         "x = ", "while (true) { 1 } else { 2 }"
     };

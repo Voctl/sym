@@ -101,7 +101,19 @@ static void test_branches_and_loops(void){
     assert(main_fn->block_count >= 3);
     assert(count_op(mir, MIR_BRANCH) >= 1);
     assert(count_op(mir, MIR_CMP) >= 1);
-    assert(count_op(mir, MIR_ITOF) >= 1);
+    {
+        int saw_bool_cmp = 0;
+        for (size_t f = 0; f < mir->function_count; f++){
+            for (size_t b = 0; b < mir->functions[f].block_count; b++){
+                for (size_t i = 0; i < mir->functions[f].blocks[b].instruction_count; i++){
+                    const MirInstruction *instruction = &mir->functions[f].blocks[b].instructions[i];
+                    if (instruction->op == MIR_CMP && instruction->kind == MIR_VALUE_BOOL)
+                        saw_bool_cmp = 1;
+                }
+            }
+        }
+        assert(saw_bool_cmp);
+    }
     int saw_two_successors = 0;
     for (size_t b = 0; b < main_fn->block_count; b++){
         if (main_fn->blocks[b].instruction_count &&
@@ -130,7 +142,19 @@ static void test_unary_logical_and_conversions(void){
     assert(count_op(mir, MIR_NEG) >= 1);
     assert(count_op(mir, MIR_NOT) >= 1);
     assert(count_op(mir, MIR_CMP) >= 1);
-    assert(count_op(mir, MIR_ITOF) >= 1);
+    {
+        int saw_bool_cmp = 0;
+        for (size_t f = 0; f < mir->function_count; f++){
+            for (size_t b = 0; b < mir->functions[f].block_count; b++){
+                for (size_t i = 0; i < mir->functions[f].blocks[b].instruction_count; i++){
+                    const MirInstruction *instruction = &mir->functions[f].blocks[b].instructions[i];
+                    if (instruction->op == MIR_CMP && instruction->kind == MIR_VALUE_BOOL)
+                        saw_bool_cmp = 1;
+                }
+            }
+        }
+        assert(saw_bool_cmp);
+    }
     assert(count_op(mir, MIR_POW) >= 1);
     mir_module_free(mir);
     mir = lower_mir("{ let x = sin(0) + pow(2, 3); x }");

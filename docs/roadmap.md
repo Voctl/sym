@@ -41,20 +41,36 @@ results are still legacy numeric `1.0`/`0.0`; conversions are the
 double-backed and therefore exact only below 2^53, where the
 interpreters and native code are exact at full width.
 
-## Next: syntax hardening and `bool`
+## Done: boolean semantics, `%`, and the native entry point
 
-Make statements in the new dialect require semicolons, introduce
-the `fn main(...) -> i32` entry form alongside the legacy program
-form, and give comparisons the type `bool` with conditions
-required to be `bool` in annotated functions (legacy functions
-keep numeric conditions during the transition). This increment
-decides the `bool` representation in MIR (a dedicated kind or a
-defined `i8`-style representation with its own ABI rules) and
-updates the branch fusion and the checker together. Acceptance:
-typed examples written end-to-end (a calculator that parses its
-own input and returns an exit status), differential tests over
-boolean programs in all interpreters, and the migration document
-updated with the exact compatibility rules.
+`bool` is a genuine type at every layer: `true`/`false` literals,
+variables, parameters, returns, `!`, short-circuit `&&`/`||`
+(branch lowering in IR, `AND`/`OR` in MIR), and comparisons that
+produce `bool` (a dedicated `MIR_VALUE_BOOL`, allocated from the
+integer pool, normalized 0/1, with explicit `BTOI`/`ITOB`
+conversions). Integer `%` landed with it (truncating remainder,
+lowered to the IDIV remainder), conditions in typed functions
+must be `bool` (legacy functions keep numeric conditions and read
+booleans as 1.0/0.0 at legacy boundaries), and conditions may omit
+parentheses. The native entry point is `fn main() -> i32`:
+top-level `fn main() -> i32` selects it, the ELF writer exports it
+as the entry symbol with the synthetic legacy root renamed away,
+and a generated C shim returns its result as the process exit
+status (low eight bits, as for C). `i32` annotations are supported
+only in that signature (plus `to_i32` conversions); the IR binary
+format is version 3. Acceptance was the is_even program from the
+task statement returning exit status 0 for 42 and 1 for 41, plus
+`tests/test_typed.c` checker/interpreter cases, driver
+exit-status tests (including 300 -> 44 and -1 -> 255), and the
+full differential suites over legacy programs with comparisons in
+arithmetic positions.
+
+## Next: syntax hardening
+
+Make statements in the new dialect require semicolons where the
+design calls for them, and decide the remaining entry-point
+questions (process arguments for `main`) when the process library
+needs them.
 
 ## Then: pointers, arrays, and the memory interface
 

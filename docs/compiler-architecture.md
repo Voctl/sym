@@ -31,10 +31,13 @@ source-level types beyond what lowering needs.
 
 IR is a flat instruction list per function with explicit temps,
 variable ids, captures, and labels (`include/ir.h`). Since the
-typed increment, every IR instruction carries an integer/float
-kind flag (`is_int`), constants carry an `int_value` beside the
-legacy double, and explicit conversions are `IR_CAST` instructions
-with both endpoint kinds recorded. The IR interpreter executes this
+typed increments, every IR instruction carries a three-way kind
+(float, integer, or boolean — the `is_int`/`is_bool` flag pair),
+constants carry an `int_value` beside the legacy double, and
+explicit conversions are `IR_CAST` instructions with both endpoint
+kinds recorded. Integer modulo is `BINARY_MOD`, lowered only for
+integer operands, and `to_i32` is a dedicated `IR_TRUNC32`
+instruction (truncate to the low 32 bits, sign-extend). The IR interpreter executes this
 form directly, with int64 arithmetic (wrapping, truncating
 division) beside the original double arithmetic. The IR optimizer
 folds constants and propagates copies only within basic blocks and
@@ -42,12 +45,19 @@ only for floating-point instructions in the current increment —
 integer instructions are a barrier to folding, which is a
 conservative choice the optimizer's own tests pin down. IR also has
 a binary serialization (`src/ir_serialize.c`, format `SYMI` version
-2 since the typed increment; version 1 is rejected cleanly) used
+3 since the boolean increment; older versions are rejected cleanly) used
 for testing round-trips, not for distribution.
 
 MIR (`include/mir.h`) is the machine-independent backend IR:
 explicit basic blocks in CFG form, virtual registers, local slots,
-and per-instruction value kinds (`MIR_VALUE_INT`/`MIR_VALUE_FLOAT`).
+and per-instruction value kinds (integer, float, or bool — booleans
+are a distinct kind allocated from the integer register pool and
+stored normalized as 0/1 in a register or word slot, with explicit
+`BTOI`/`ITOB` conversion instructions where a checked conversion
+crosses the boundary). Comparisons in typed code lower to a
+boolean `CMP` directly; the legacy float result is produced by an
+explicit conversion at the legacy boundary, never by typing the
+comparison itself as a float.
 MIR lowering from IR now derives slot, parameter, and return kinds
 from the IR kind flags, so an `i64` variable occupies an integer
 slot and an `i64` function returns through the integer path all the

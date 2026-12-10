@@ -9,6 +9,7 @@ static int precedence(const Expr *expr){
     if (!expr) return 0;
     switch (expr->kind){
     case EXPR_NUMBER:
+    case EXPR_BOOL:
     case EXPR_SYMBOL:
     case EXPR_CALL:
         return 6;
@@ -32,6 +33,7 @@ static int precedence(const Expr *expr){
             return 3;
         case BINARY_MUL:
         case BINARY_DIV:
+        case BINARY_MOD:
             return 4;
         case BINARY_POW:
             return 6;
@@ -46,6 +48,7 @@ static const char *binary_operator(BinaryOp op){
     case BINARY_SUB: return "-";
     case BINARY_MUL: return "*";
     case BINARY_DIV: return "/";
+    case BINARY_MOD: return "%";
     case BINARY_POW: return "^";
     case BINARY_EQ: return "==";
     case BINARY_NE: return "!=";
@@ -73,6 +76,9 @@ static void print_node(FILE *stream, const Expr *expr, int parent_precedence, in
     switch (expr->kind){
     case EXPR_NUMBER:
         fputs(expr->as.number.lexeme, stream);
+        break;
+    case EXPR_BOOL:
+        fputs(expr->as.boolean.value ? "true" : "false", stream);
         break;
     case EXPR_SYMBOL:
         fputs(expr->as.symbol.name, stream);

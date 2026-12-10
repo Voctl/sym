@@ -52,12 +52,12 @@ static void test_statement_locations(void){
 static void test_parser_error_location(void){
     Lexer lexer;
     Parser parser;
-    lexer_init(&lexer, "if true { 1 }");
+    lexer_init(&lexer, "if (true) 1");
     parser_init(&parser, &lexer);
     Stmt *stmt = parser_parse_statement(&parser);
     assert(stmt == NULL);
     assert(parser.error_message != NULL);
-    assert(parser.error_line == 1 && parser.error_column == 4);
+    assert(parser.error_line == 1 && parser.error_column == 11);
 }
 static void test_semantic_undefined_variable_diag(void){
     Stmt *stmt = parse_stmt("{ let x = 1\nx + missing }");

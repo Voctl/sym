@@ -1,0 +1,10 @@
+fn is_even(n: i64) -> bool {
+    return n % 2 == 0;
+}
+
+fn main() -> i32 {
+    if is_even(42) {
+        return 0;
+    }
+    return 1;
+}

@@ -146,7 +146,7 @@ static X86SelectStatus translate_register(const MirRegisterPool *pool, const Mir
     const X86RegisterInfo *info = x86_register_info((X86Reg)operand->physical_register);
     if (!info || (int)info->reg_class != expected_class)
         return X86_SELECT_INVALID_OPERAND;
-    int width = operand->value_kind == MIR_VALUE_INT ? 64 : 128;
+    int width = operand->value_kind != MIR_VALUE_FLOAT ? 64 : 128;
     *out = reg_operand((X86Reg)operand->physical_register, width, operand->virtual_register, operand->value_kind);
     return X86_SELECT_OK;
 }
@@ -216,6 +216,8 @@ static int phys_mapped_vreg_live(const MirAllocatedFunction *function, int physi
     return 0;
 }
 static int choose_live_scratch(const MirAllocatedFunction *function, const MirRegisterPool *pool, const ScratchInfo *scratch, size_t instr_index, MirValueKind kind, const int *excluded, size_t excluded_count){
+    if (kind == MIR_VALUE_BOOL)
+        kind = MIR_VALUE_INT;
     if (!scratch->live_before_all || instr_index >= scratch->live_total){
         return -1;
     }
@@ -757,9 +759,9 @@ static X86SelectStatus emit_two_address(const MirAllocatedFunction *function, co
             sub.width_bits = 64;
             X86SelectStatus status = emit(block, &sub);
             if (status == X86_SELECT_OK)
-                status = emit_mov(block, input, destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, stack_slot, source2);
+                status = emit_mov(block, input, destination.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, stack_slot, source2);
             if (status == X86_SELECT_OK)
-                status = emit_mov(block, input, destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, destination, source1);
+                status = emit_mov(block, input, destination.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, destination, source1);
             if (status == X86_SELECT_OK)
                 status = emit_binary_reg(block, input, op, destination, stack_slot);
             if (status == X86_SELECT_OK){
@@ -773,14 +775,14 @@ static X86SelectStatus emit_two_address(const MirAllocatedFunction *function, co
             return status;
         }
         X86Operand scratch_op = reg_operand((X86Reg)gp_scratch, destination.width_bits, source2.virtual_register, destination.value_kind);
-        X86SelectStatus status = emit_mov(block, input, destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, scratch_op, source2);
+        X86SelectStatus status = emit_mov(block, input, destination.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, scratch_op, source2);
         if (status == X86_SELECT_OK)
-            status = emit_mov(block, input, destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, destination, source1);
+            status = emit_mov(block, input, destination.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, destination, source1);
         if (status == X86_SELECT_OK)
             status = emit_binary_reg(block, input, op, destination, scratch_op);
         return status;
     }
-    X86SelectStatus status = emit_mov(block, input, destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, destination, source1);
+    X86SelectStatus status = emit_mov(block, input, destination.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, destination, source1);
     if (status == X86_SELECT_OK)
         status = emit_binary_reg(block, input, op, destination, source2);
     return status;
@@ -831,35 +833,35 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         return emit(out_block, &instruction);
     }
     case MIR_ALLOC_MOV:
-        return emit_mov(out_block, input, input->destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, destination, source1);
+        return emit_mov(out_block, input, input->destination.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, destination, source1);
     case MIR_ALLOC_RELOAD: {
         X86Operand memory = mem_operand(X86_SLOT_SPILL, input->source1.spill_slot, destination.width_bits, destination.value_kind, NULL);
         if (!memory.symbol && input->source1.spill_slot >= 0 && 0)
             return X86_SELECT_OUT_OF_MEMORY;
         free(memory.symbol);
         memory.symbol = NULL;
-        return emit_mov(out_block, input, destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, destination, memory);
+        return emit_mov(out_block, input, destination.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, destination, memory);
     }
     case MIR_ALLOC_SPILL_STORE: {
         X86Operand memory = mem_operand(X86_SLOT_SPILL, input->destination.spill_slot, source1.width_bits, source1.value_kind, NULL);
         free(memory.symbol);
         memory.symbol = NULL;
-        return emit_mov(out_block, input, source1.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, memory, source1);
+        return emit_mov(out_block, input, source1.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, memory, source1);
     }
     case MIR_ALLOC_LOAD: {
         X86Operand memory = mem_operand(X86_SLOT_LOCAL, input->slot_id, destination.width_bits, destination.value_kind, NULL);
         free(memory.symbol);
         memory.symbol = NULL;
-        return emit_mov(out_block, input, destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, destination, memory);
+        return emit_mov(out_block, input, destination.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, destination, memory);
     }
     case MIR_ALLOC_STORE: {
         X86Operand memory = mem_operand(X86_SLOT_LOCAL, input->slot_id, source1.width_bits, source1.value_kind, NULL);
         free(memory.symbol);
         memory.symbol = NULL;
-        return emit_mov(out_block, input, source1.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, memory, source1);
+        return emit_mov(out_block, input, source1.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, memory, source1);
     }
     case MIR_ALLOC_NEG:
-        if (destination.value_kind == MIR_VALUE_INT){
+        if (destination.value_kind != MIR_VALUE_FLOAT){
             status = emit_mov(out_block, input, X86_MOV, destination, source1);
             if (status == X86_SELECT_OK)
                 status = emit_unary(out_block, input, X86_NEG, destination);
@@ -874,7 +876,7 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         }
         return status;
     case MIR_ALLOC_NOT:
-        if (destination.value_kind == MIR_VALUE_INT){
+        if (destination.value_kind != MIR_VALUE_FLOAT){
             int gp_scratch = choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_INT, (int[]){(int)source1.reg}, 1);
             if (gp_scratch < 0)
                 return X86_SELECT_NO_TEMP_REGISTER;
@@ -1010,8 +1012,9 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
             return status;
         }
         return emit_two_address(function, pool, scratch, instr_index, out_block, input, input->op == MIR_ALLOC_ADD ? X86_ADD : input->op == MIR_ALLOC_SUB ? X86_SUB : X86_IMUL, destination, source1, source2);
+    case MIR_ALLOC_MOD:
     case MIR_ALLOC_DIV: {
-        if (destination.value_kind == MIR_VALUE_FLOAT){
+        if (destination.value_kind == MIR_VALUE_FLOAT && input->op == MIR_ALLOC_DIV){
             return emit_two_address(function, pool, scratch, instr_index, out_block, input, X86_DIVSD, destination, source1, source2);
         }
         int source1_vreg = input->source1.virtual_register;
@@ -1049,8 +1052,52 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
             instruction.implicit_registers[instruction.implicit_count++] = X86_RDX;
             status = emit(out_block, &instruction);
         }
-        if (status == X86_SELECT_OK && destination.reg != X86_RAX)
-            status = emit_mov(out_block, input, X86_MOV, destination, reg_operand(X86_RAX, 64, dest_vreg, MIR_VALUE_INT));
+        {
+            X86Reg result_reg = input->op == MIR_ALLOC_MOD ? X86_RDX : X86_RAX;
+            if (status == X86_SELECT_OK && destination.reg != result_reg)
+                status = emit_mov(out_block, input, X86_MOV, destination, reg_operand(result_reg, 64, input->op == MIR_ALLOC_MOD ? -1 : dest_vreg, MIR_VALUE_INT));
+        }
+        return status;
+    }
+    case MIR_ALLOC_TRUNC32: {
+        X86Operand src32 = reg_operand(source1.reg, 32, source1.virtual_register, MIR_VALUE_INT);
+        X86Instruction instruction = make_instruction(X86_MOVSXD, input);
+        instruction.operands[0] = destination;
+        instruction.operands[1] = src32;
+        instruction.operand_count = 2;
+        instruction.width_bits = 64;
+        return emit(out_block, &instruction);
+    }
+    case MIR_ALLOC_BTOI:
+        return emit_mov(out_block, input, X86_MOV, destination, source1);
+    case MIR_ALLOC_ITOB: {
+        X86Operand dest32 = reg_operand(destination.reg, 32, destination.virtual_register, MIR_VALUE_INT);
+        X86Operand dest8 = reg_operand(destination.reg, 8, destination.virtual_register, MIR_VALUE_INT);
+        X86Operand dest64 = reg_operand(destination.reg, 64, destination.virtual_register, MIR_VALUE_INT);
+        status = emit_binary_reg(out_block, input, X86_XOR, dest32, dest32);
+        if (status == X86_SELECT_OK){
+            if (source1.value_kind == MIR_VALUE_FLOAT){
+                int xmm_scratch = choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_FLOAT, (int[]){(int)destination.reg, (int)source1.reg}, 2);
+                if (xmm_scratch < 0)
+                    return X86_SELECT_NO_TEMP_REGISTER;
+                X86Operand zero_xmm = reg_operand((X86Reg)xmm_scratch, 128, -1, MIR_VALUE_FLOAT);
+                status = emit_binary_reg(out_block, input, X86_XORPS, zero_xmm, zero_xmm);
+                if (status == X86_SELECT_OK)
+                    status = emit_binary_reg(out_block, input, X86_UCOMISD, source1, zero_xmm);
+            } else {
+                status = emit_binary_reg(out_block, input, X86_TEST, source1, source1);
+            }
+        }
+        if (status == X86_SELECT_OK)
+            status = emit_unary(out_block, input, X86_SETNE, dest8);
+        if (status == X86_SELECT_OK){
+            X86Instruction instruction = make_instruction(X86_MOVZX, input);
+            instruction.operands[0] = dest64;
+            instruction.operands[1] = dest32;
+            instruction.operand_count = 2;
+            instruction.width_bits = 64;
+            status = emit(out_block, &instruction);
+        }
         return status;
     }
     case MIR_ALLOC_POW: {
@@ -1173,7 +1220,7 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
             instruction.operand_count = 1;
             return emit(out_block, &instruction);
         }
-        if (source1.value_kind == MIR_VALUE_INT){
+        if (source1.value_kind != MIR_VALUE_FLOAT){
             X86Instruction instruction = make_instruction(X86_TEST, input);
             instruction.operands[0] = source1;
             instruction.operands[1] = source1;
@@ -1198,11 +1245,11 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         return status;
     }
     case MIR_ALLOC_RETURN: {
-        X86Operand return_reg = source1.value_kind == MIR_VALUE_INT ?
+        X86Operand return_reg = source1.value_kind != MIR_VALUE_FLOAT ?
             reg_operand(X86_RAX, 64, source1.virtual_register, MIR_VALUE_INT) :
             reg_operand(X86_XMM0, 128, source1.virtual_register, MIR_VALUE_FLOAT);
         if (source1.reg != return_reg.reg){
-            status = emit_mov(out_block, input, source1.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, return_reg, source1);
+            status = emit_mov(out_block, input, source1.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, return_reg, source1);
             if (status != X86_SELECT_OK)
                 return status;
         }
@@ -1323,7 +1370,7 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
                 status = translate_register(pool, &input->destination, &dest_op);
                 if (status == X86_SELECT_OK){
                     X86Operand src_op = reg_operand((X86Reg)forward_map[slot_index], dest_op.width_bits, -1, dest_op.value_kind);
-                    status = emit_mov(out_block, input, dest_op.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, dest_op, src_op);
+                    status = emit_mov(out_block, input, dest_op.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, dest_op, src_op);
                     forwarded = status == X86_SELECT_OK;
                 }
             }

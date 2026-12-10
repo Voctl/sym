@@ -27,6 +27,7 @@ typedef enum {
     TOKEN_STAR,       /* * */
     TOKEN_SLASH,      /* / */
     TOKEN_CARET,      /* ^ */
+    TOKEN_PERCENT,    /* % */
 
     TOKEN_ASSIGN,     /* = */
     TOKEN_ARROW,      /* -> */

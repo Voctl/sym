@@ -36,6 +36,9 @@ static Expr *clone_expr(const Expr *expr, DiffStatus *status, unsigned depth){
     }
     Expr *result = NULL;
     switch (expr->kind){
+    case EXPR_BOOL:
+        result = expr_bool(expr->as.boolean.value);
+        break;
     case EXPR_NUMBER:
         result = expr_number(expr->as.number.lexeme, strlen(expr->as.number.lexeme));
         break;
@@ -125,6 +128,7 @@ static int depends_on(const Expr *expr, const char *variable, unsigned depth){
     if (!expr)
         return 0;
     switch (expr->kind){
+    case EXPR_BOOL:
     case EXPR_NUMBER:
         return 0;
     case EXPR_SYMBOL:
@@ -174,6 +178,11 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
         return NULL;
     }
     switch (expr->kind){
+    case EXPR_BOOL: {
+        Expr *result = make_number(0.0);
+        if (!result) *status = DIFF_OUT_OF_MEMORY;
+        return result;
+    }
     case EXPR_NUMBER: {
         double value;
         if (!number_value(expr, &value)){

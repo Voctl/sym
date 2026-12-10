@@ -56,7 +56,7 @@ int x86_register_is_valid(X86Reg reg){
     return reg >= 0 && reg < X86_REGISTER_COUNT;
 }
 int x86_class_for_kind(MirValueKind kind){
-    if (kind == MIR_VALUE_INT)
+    if (kind == MIR_VALUE_INT || kind == MIR_VALUE_BOOL)
         return X86_CLASS_GP;
     if (kind == MIR_VALUE_FLOAT)
         return X86_CLASS_XMM;

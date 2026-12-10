@@ -93,9 +93,9 @@ size_t sym_type_alignment(SymType type){
     return size ? size : 1;
 }
 int sym_type_lowering_supported(SymType type){
-    return type == SYM_TYPE_I64 || type == SYM_TYPE_F64;
+    return type == SYM_TYPE_I64 || type == SYM_TYPE_F64 || type == SYM_TYPE_BOOL;
 }
 const char *sym_type_status_note(SymType type){
     (void)type;
-    return "only i64 and f64 annotations are lowered in this increment";
+    return "only i64, f64 and bool annotations are lowered in this increment (i32 only as a main return type)";
 }

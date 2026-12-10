@@ -34,6 +34,7 @@ typedef struct {
     SymType current_return;
     const char *current_function;
     int in_function;
+    int typed;
     TypeDiagnostic *diag;
 } Checker;
 static void diag_expr(Checker *checker, TypecheckStatus status, const Expr *expr, SymType expected, SymType actual){
@@ -227,12 +228,22 @@ static int func_declare(Checker *checker, const Stmt *function_stmt){
         ? function_stmt->as.function.return_type : SYM_TYPE_F64;
     return 1;
 }
-static int compatible(SymType expected, SymType actual, int actual_is_literal){
+static int compatible(const Checker *checker, SymType expected, SymType actual, int actual_is_literal){
     if (expected == SYM_TYPE_INVALID)
-        return actual == SYM_TYPE_F64 || actual == SYM_TYPE_I64;
+        return actual == SYM_TYPE_F64 || actual == SYM_TYPE_I64 || actual == SYM_TYPE_BOOL;
     if (expected == actual)
         return 1;
     if (expected == SYM_TYPE_F64 && actual == SYM_TYPE_I64 && actual_is_literal)
+        return 1;
+    /* Integer literals also fit an i32 expectation (the main return
+     * type), and an i32 value widens to i64 losslessly. */
+    if (expected == SYM_TYPE_I32 && actual == SYM_TYPE_I64 && actual_is_literal)
+        return 1;
+    if (expected == SYM_TYPE_I64 && actual == SYM_TYPE_I32)
+        return 1;
+    /* Legacy contexts keep the original numeric meaning of boolean
+     * values (0.0/1.0); typed contexts never convert implicitly. */
+    if (!checker->typed && expected == SYM_TYPE_F64 && actual == SYM_TYPE_BOOL)
         return 1;
     return 0;
 }
@@ -266,6 +277,19 @@ static TypecheckStatus check_call(Checker *checker, const Expr *expr, SymType *o
             *out_type = SYM_TYPE_I64;
             return TYPECHECK_OK;
         }
+        if (strcmp(name, "to_i32") == 0){
+            if (count != 1){
+                diag_expr(checker, TYPECHECK_WRONG_ARGUMENT_COUNT, expr, SYM_TYPE_I32, SYM_TYPE_INVALID);
+                return TYPECHECK_WRONG_ARGUMENT_COUNT;
+            }
+            SymType arg = SYM_TYPE_INVALID;
+            int literal = 0;
+            TypecheckStatus status = check_expr(checker, expr->as.call.arguments[0], &arg, &literal);
+            if (status != TYPECHECK_OK)
+                return status;
+            *out_type = SYM_TYPE_I32;
+            return TYPECHECK_OK;
+        }
         if (strcmp(name, "to_f64") == 0){
             if (count != 1){
                 diag_expr(checker, TYPECHECK_WRONG_ARGUMENT_COUNT, expr, SYM_TYPE_F64, SYM_TYPE_INVALID);
@@ -291,7 +315,7 @@ static TypecheckStatus check_call(Checker *checker, const Expr *expr, SymType *o
             TypecheckStatus status = check_expr(checker, expr->as.call.arguments[i], &arg, &literal);
             if (status != TYPECHECK_OK)
                 return status;
-            if (!compatible(SYM_TYPE_F64, arg, literal)){
+            if (!compatible(checker, SYM_TYPE_F64, arg, literal)){
                 diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, SYM_TYPE_F64, arg);
                 return TYPECHECK_TYPE_MISMATCH;
             }
@@ -317,7 +341,7 @@ static TypecheckStatus check_call(Checker *checker, const Expr *expr, SymType *o
         TypecheckStatus status = check_expr(checker, expr->as.call.arguments[i], &arg, &literal);
         if (status != TYPECHECK_OK)
             return status;
-        if (!compatible(target->parameter_types[i], arg, literal)){
+        if (!compatible(checker, target->parameter_types[i], arg, literal)){
             diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, target->parameter_types[i], arg);
             return TYPECHECK_TYPE_MISMATCH;
         }
@@ -339,20 +363,45 @@ static TypecheckStatus check_binary(Checker *checker, const Expr *expr, SymType 
         return status;
     BinaryOp op = expr->as.binary.op;
     if (op == BINARY_AND || op == BINARY_OR){
-        *out_type = SYM_TYPE_F64;
+        if (checker->typed){
+            if (!compatible(checker, SYM_TYPE_BOOL, left, left_literal)){
+                diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, SYM_TYPE_BOOL, left);
+                return TYPECHECK_TYPE_MISMATCH;
+            }
+            if (!compatible(checker, SYM_TYPE_BOOL, right, right_literal)){
+                diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, SYM_TYPE_BOOL, right);
+                return TYPECHECK_TYPE_MISMATCH;
+            }
+            *out_type = SYM_TYPE_BOOL;
+        } else {
+            *out_type = SYM_TYPE_BOOL;
+        }
         return TYPECHECK_OK;
+    }
+    if (op == BINARY_MOD){
+        if (left == SYM_TYPE_I64 && right == SYM_TYPE_I64){
+            *out_type = SYM_TYPE_I64;
+            *out_literal = left_literal && right_literal;
+            return TYPECHECK_OK;
+        }
+        diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, SYM_TYPE_I64,
+                  left != SYM_TYPE_I64 ? left : right);
+        return TYPECHECK_TYPE_MISMATCH;
     }
     if (op == BINARY_EQ || op == BINARY_NE || op == BINARY_LT ||
         op == BINARY_LE || op == BINARY_GT || op == BINARY_GE){
-        if (!compatible(left, right, right_literal) && !compatible(right, left, left_literal)){
+        if (!checker->typed){
+            /* Legacy comparisons accept any numeric/boolean mix:
+             * boolean values are the numbers 0 and 1 here. */
+        } else if (!compatible(checker, left, right, right_literal) && !compatible(checker, right, left, left_literal)){
             diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, left, right);
             return TYPECHECK_TYPE_MISMATCH;
         }
-        *out_type = SYM_TYPE_F64;
+        *out_type = SYM_TYPE_BOOL;
         return TYPECHECK_OK;
     }
     if (op == BINARY_POW){
-        if (!compatible(SYM_TYPE_F64, left, left_literal) || !compatible(SYM_TYPE_F64, right, right_literal)){
+        if (!compatible(checker, SYM_TYPE_F64, left, left_literal) || !compatible(checker, SYM_TYPE_F64, right, right_literal)){
             diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, SYM_TYPE_F64,
                       left == SYM_TYPE_I64 && !left_literal ? left : right);
             return TYPECHECK_TYPE_MISMATCH;
@@ -379,6 +428,25 @@ static TypecheckStatus check_binary(Checker *checker, const Expr *expr, SymType 
         *out_type = SYM_TYPE_F64;
         return TYPECHECK_OK;
     }
+    if (!checker->typed && left == SYM_TYPE_BOOL && right == SYM_TYPE_F64){
+        *out_type = SYM_TYPE_F64;
+        return TYPECHECK_OK;
+    }
+    if (!checker->typed && left == SYM_TYPE_F64 && right == SYM_TYPE_BOOL){
+        *out_type = SYM_TYPE_F64;
+        return TYPECHECK_OK;
+    }
+    if (!checker->typed && (left == SYM_TYPE_BOOL || right == SYM_TYPE_BOOL)){
+        SymType other = left == SYM_TYPE_BOOL ? right : left;
+        if (other == SYM_TYPE_BOOL || other == SYM_TYPE_F64){
+            *out_type = SYM_TYPE_F64;
+            return TYPECHECK_OK;
+        }
+        if (other == SYM_TYPE_I64){
+            *out_type = SYM_TYPE_F64;
+            return TYPECHECK_OK;
+        }
+    }
     diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, left, right);
     return TYPECHECK_TYPE_MISMATCH;
 }
@@ -396,6 +464,10 @@ static TypecheckStatus check_expr(Checker *checker, const Expr *expr, SymType *o
             return TYPECHECK_INVALID_EXPRESSION;
         }
         *out_type = is_float_literal(expr->as.number.lexeme) ? SYM_TYPE_F64 : SYM_TYPE_I64;
+        *out_literal = 1;
+        return TYPECHECK_OK;
+    case EXPR_BOOL:
+        *out_type = SYM_TYPE_BOOL;
         *out_literal = 1;
         return TYPECHECK_OK;
     case EXPR_SYMBOL: {
@@ -417,8 +489,26 @@ static TypecheckStatus check_expr(Checker *checker, const Expr *expr, SymType *o
         TypecheckStatus status = check_expr(checker, expr->as.unary.operand, &operand, &literal);
         if (status != TYPECHECK_OK)
             return status;
-        *out_type = expr->as.unary.op == UNARY_NOT ? SYM_TYPE_F64 : operand;
-        *out_literal = expr->as.unary.op != UNARY_NOT && literal;
+        if (expr->as.unary.op == UNARY_NOT){
+            if (checker->typed && !compatible(checker, SYM_TYPE_BOOL, operand, literal)){
+                diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, SYM_TYPE_BOOL, operand);
+                return TYPECHECK_TYPE_MISMATCH;
+            }
+            *out_type = SYM_TYPE_BOOL;
+            *out_literal = 0;
+            return TYPECHECK_OK;
+        }
+        if (operand == SYM_TYPE_BOOL && !checker->typed && expr->as.unary.op == UNARY_NEGATIVE){
+            *out_type = SYM_TYPE_F64;
+            *out_literal = 0;
+            return TYPECHECK_OK;
+        }
+        if (operand == SYM_TYPE_BOOL && checker->typed){
+            diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, SYM_TYPE_I64, operand);
+            return TYPECHECK_TYPE_MISMATCH;
+        }
+        *out_type = operand;
+        *out_literal = literal;
         return TYPECHECK_OK;
     }
     case EXPR_BINARY:
@@ -466,7 +556,7 @@ static TypecheckStatus check_function_body_implicit(Checker *checker, const Stmt
     TypecheckStatus status = check_expr(checker, last->as.expression, &type, &literal);
     if (status != TYPECHECK_OK)
         return status;
-    if (!compatible(return_type, type, literal)){
+    if (!compatible(checker, return_type, type, literal)){
         diag_expr(checker, TYPECHECK_TYPE_MISMATCH, last->as.expression, return_type, type);
         return TYPECHECK_TYPE_MISMATCH;
     }
@@ -497,7 +587,7 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
         if (status != TYPECHECK_OK)
             return status;
         SymType declared = stmt->as.let.type;
-        if (declared != SYM_TYPE_INVALID && !compatible(declared, type, literal)){
+        if (declared != SYM_TYPE_INVALID && !compatible(checker, declared, type, literal)){
             diag_expr(checker, TYPECHECK_TYPE_MISMATCH, stmt->as.let.initializer, declared, type);
             return TYPECHECK_TYPE_MISMATCH;
         }
@@ -534,9 +624,19 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
                     return status;
             }
         }
-        TypecheckStatus status = check_annotation(checker, stmt, stmt->as.function.return_type);
-        if (status != TYPECHECK_OK)
-            return status;
+        TypecheckStatus status;
+        if (stmt->as.function.return_type == SYM_TYPE_I32){
+            int is_entry_main = strcmp(stmt->as.function.name, "main") == 0 && !checker->in_function;
+            if (!is_entry_main || count != 0){
+                diag_stmt(checker, TYPECHECK_UNSUPPORTED_TYPE, stmt, SYM_TYPE_INVALID, SYM_TYPE_I32);
+                return TYPECHECK_UNSUPPORTED_TYPE;
+            }
+            status = TYPECHECK_OK;
+        } else {
+            status = check_annotation(checker, stmt, stmt->as.function.return_type);
+            if (status != TYPECHECK_OK)
+                return status;
+        }
         if (!func_declare(checker, stmt)){
             diag_stmt(checker, TYPECHECK_OUT_OF_MEMORY, stmt, SYM_TYPE_INVALID, SYM_TYPE_INVALID);
             return TYPECHECK_OUT_OF_MEMORY;
@@ -544,13 +644,21 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
         SymType saved_return = checker->current_return;
         const char *saved_function = checker->current_function;
         int saved_in_function = checker->in_function;
+        int saved_typed = checker->typed;
+        int fn_typed = checker->typed || stmt->as.function.return_type != SYM_TYPE_INVALID;
+        for (size_t pi = 0; pi < count && !fn_typed; pi++){
+            if (stmt->as.function.parameter_types && stmt->as.function.parameter_types[pi] != SYM_TYPE_INVALID)
+                fn_typed = 1;
+        }
         checker->current_return = stmt->as.function.return_type;
         checker->current_function = stmt->as.function.name;
         checker->in_function = 1;
+        checker->typed = fn_typed;
         if (!var_scope_enter(checker)){
             checker->current_return = saved_return;
             checker->current_function = saved_function;
             checker->in_function = saved_in_function;
+            checker->typed = saved_typed;
             diag_stmt(checker, TYPECHECK_OUT_OF_MEMORY, stmt, SYM_TYPE_INVALID, SYM_TYPE_INVALID);
             return TYPECHECK_OUT_OF_MEMORY;
         }
@@ -569,6 +677,7 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
         checker->current_return = saved_return;
         checker->current_function = saved_function;
         checker->in_function = saved_in_function;
+        checker->typed = saved_typed;
         return status;
     }
     case STMT_BLOCK:
@@ -579,6 +688,10 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
         TypecheckStatus status = check_expr(checker, stmt->as.if_statement.condition, &type, &literal);
         if (status != TYPECHECK_OK)
             return status;
+        if (checker->typed && type != SYM_TYPE_BOOL){
+            diag_expr(checker, TYPECHECK_TYPE_MISMATCH, stmt->as.if_statement.condition, SYM_TYPE_BOOL, type);
+            return TYPECHECK_TYPE_MISMATCH;
+        }
         status = check_stmt(checker, stmt->as.if_statement.then_branch);
         if (status != TYPECHECK_OK)
             return status;
@@ -592,6 +705,10 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
         TypecheckStatus status = check_expr(checker, stmt->as.while_statement.condition, &type, &literal);
         if (status != TYPECHECK_OK)
             return status;
+        if (checker->typed && type != SYM_TYPE_BOOL){
+            diag_expr(checker, TYPECHECK_TYPE_MISMATCH, stmt->as.while_statement.condition, SYM_TYPE_BOOL, type);
+            return TYPECHECK_TYPE_MISMATCH;
+        }
         return check_stmt(checker, stmt->as.while_statement.body);
     }
     case STMT_ASSIGN: {
@@ -609,7 +726,7 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
             diag_stmt(checker, TYPECHECK_UNDEFINED_VARIABLE, stmt, SYM_TYPE_INVALID, type);
             return TYPECHECK_UNDEFINED_VARIABLE;
         }
-        if (!compatible(declared, type, literal)){
+        if (!compatible(checker, declared, type, literal)){
             diag_expr(checker, TYPECHECK_TYPE_MISMATCH, stmt->as.assign.value, declared, type);
             return TYPECHECK_TYPE_MISMATCH;
         }
@@ -633,7 +750,7 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
         if (status != TYPECHECK_OK)
             return status;
         if (checker->current_return != SYM_TYPE_INVALID &&
-            !compatible(checker->current_return, type, literal)){
+            !compatible(checker, checker->current_return, type, literal)){
             diag_expr(checker, TYPECHECK_TYPE_MISMATCH, stmt->as.return_statement.value, checker->current_return, type);
             return TYPECHECK_TYPE_MISMATCH;
         }

@@ -23,7 +23,7 @@
  *  RETURN: source1
  *  MOV: destination, source1
  *  CAST: destination, source1 (explicit conversion; is_int is the
- *        destination kind, source_is_int the source kind)
+ *        destination kind, source_is_int/source_is_bool the source kind)
  * The is_int flag on every other instruction is the kind of the
  * value it defines (or, for STORE/DECLARE, of the variable it
  * writes). source_is_int is meaningful only for CAST.
@@ -44,7 +44,8 @@ typedef enum {
     IR_RETURN,
     IR_MOV,
     IR_DECLARE,
-    IR_CAST
+    IR_CAST,
+    IR_TRUNC32
 } IrOp;
 typedef struct {
     IrOp op;
@@ -57,7 +58,9 @@ typedef struct {
     int variable_id;
     int function_id;
     int is_int;
+    int is_bool;
     int source_is_int;
+    int source_is_bool;
     int64_t int_value;
     double constant_value;
     char *name;
@@ -76,6 +79,7 @@ typedef struct {
     int function_id;
     int variable_id;
     int is_int;
+    int is_bool;
 } IrCapture;
 typedef struct {
     int id;

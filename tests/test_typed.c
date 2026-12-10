@@ -100,6 +100,22 @@ static void test_typechecking(void){
     check_typecheck("{ let x = 1.5; let y: i64 = x; y }", TYPECHECK_TYPE_MISMATCH);
     check_typecheck("{ let x: i64 = 1; x = 2.5 }", TYPECHECK_TYPE_MISMATCH);
     check_typecheck("{ let x: i64 = 1; x = 2; x }", TYPECHECK_OK);
+    /* Boolean semantics. */
+    check_typecheck("{ let b: bool = true; b }", TYPECHECK_OK);
+    check_typecheck("{ let b: bool = 1 < 2; b }", TYPECHECK_OK);
+    check_typecheck("{ fn f(b: bool) -> bool { return !b } f(true) }", TYPECHECK_OK);
+    check_typecheck("{ fn f(b: bool) -> bool { return b && true } f(false) }", TYPECHECK_OK);
+    check_typecheck("{ fn f(x: i64) -> i64 { if (x) { return 1 } return 0 } f(1) }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ fn f(x: i64) -> i64 { if (x < 2) { return 1 } return 0 } f(1) }", TYPECHECK_OK);
+    check_typecheck("{ fn f() -> bool { return 1 } f() }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let b: bool = 1; b }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ fn f(b: bool) -> i64 { return b + 1 } f(true) }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ fn f(b: bool) -> i64 { if (b) { return 1 } return 0 } f(2) }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let x: i64 = 7 % 2; x }", TYPECHECK_OK);
+    check_typecheck("{ let x: f64 = 7.5 % 2; x }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ fn main() -> i32 { return 0 } }", TYPECHECK_OK);
+    check_typecheck("{ fn main(a: i64) -> i32 { return 0 } }", TYPECHECK_UNSUPPORTED_TYPE);
+    check_typecheck("{ fn f() -> i32 { return 0 } f() }", TYPECHECK_UNSUPPORTED_TYPE);
     /* Legacy unannotated programs keep working unchanged. */
     check_typecheck("{ let x = 7 / 2; x }", TYPECHECK_OK);
     check_typecheck("{ fn f(a) { return a + 1 } f(2.5) }", TYPECHECK_OK);
@@ -116,6 +132,13 @@ static void test_typed_execution(void){
     check_three("{ fn cmp(a: i64, b: i64) -> i64 { if (a < b) { return 1 } return 0 } to_f64(cmp(3, 4)) }", 1);
     check_three("{ let x: i64 = to_i64(2.9); to_f64(x) }", 2);
     check_three("{ let x: f64 = to_f64(3) + 0.5; x }", 3.5);
+    check_three("{ fn is_even(n: i64) -> bool { return n % 2 == 0 } if (is_even(42)) { 1 } else { 0 } }", 1);
+    check_three("{ fn is_even(n: i64) -> bool { return n % 2 == 0 } if is_even(41) { 1 } else { 0 } }", 0);
+    check_three("{ let b: bool = true && false || true; if (b) { 7 } else { 9 } }", 7);
+    check_three("{ let b: bool = !false; if (b) { 5 } else { 6 } }", 5);
+    check_three("{ fn f(x: f64) -> bool { return x < 1.5 } if (f(1.25)) { 3 } else { 4 } }", 3);
+    check_three("{ let b: bool = false && (1 / 0 == 0); if (b) { 1 } else { 2 } }", 2);
+    check_three("{ let b: bool = true || (1 / 0 == 0); if (b) { 1 } else { 2 } }", 1);
 }
 int main(void){
     test_type_names();

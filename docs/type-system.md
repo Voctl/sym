@@ -25,8 +25,10 @@ appears only as a return type. These are C-compatible shapes:
 which is what lets a sym function and a C function call each other
 through the System V AMD64 ABI without conversion shims.
 
-In the current increment only `i64` and `f64` annotations are
-lowered. Every other built-in type name is accepted by the parser
+In the current increment `i64`, `f64`, and `bool` annotations are
+lowered, and `i32` is lowered in exactly one place: as the return
+type of a top-level `fn main() -> i32`, where the value is
+truncated to 32 bits at the process boundary (see below). Every other built-in type name is accepted by the parser
 and understood by the type checker, and then rejected with a
 diagnostic that names the type and states the limitation. Widening
 the lowered set is a backend increment (each width needs its
@@ -89,14 +91,20 @@ must be `f64`-compatible (an integer literal is acceptable, an
 `i64` variable is not), and the result is `f64`.
 
 Comparison operators (`==`, `!=`, `<`, `<=`, `>`, `>=`) apply to two
-operands of the same type (again with literal adaptation) and, in
-the target language, produce `bool`. During the transition they
-produce the legacy numeric result `1`/`0` typed as `f64`, which is
-what every existing program already observes; the migration
-document records the exact compatibility rules, and no typed
-program may store a comparison result into an `i64` variable
-because the checker's rule for that already matches the target
-language's spirit (comparison results are not integers).
+operands of the same type (again with literal adaptation) and
+produce `bool` in every context — there is no mode in which a
+comparison yields an integer or a float. What differs between
+contexts is only how a `bool` value may be *used*: in a typed
+function it can be stored in a `bool` variable, passed to a `bool`
+parameter, returned from a `bool` function, negated, combined
+with `&&`/`||`, used as a condition, or compared with `==`/`!=`
+against another `bool`, and nothing else. In a legacy function,
+a `bool` value additionally converts to the legacy numbers
+`1.0`/`0.0` at arithmetic boundaries, conditions, and unannotated
+assignments, which is what keeps 1.0 programs observing exactly
+the values they always observed. Conditions in `if`, `else if`,
+and `while` must have type `bool` inside a typed function; a
+numeric condition there is a type error naming both types.
 
 Integer comparisons are signed for signed types and unsigned for
 unsigned types. The current backend implements the signed rules
@@ -105,13 +113,19 @@ unsigned condition codes when that width is lowered, and the
 checker already refuses to mix signedness so no program can depend
 on the wrong interpretation in the meantime.
 
-Logical `&&` and `||` short-circuit and produce a boolean result
-(legacy-numeric during the transition). `!` is logical negation.
-Unary `-` preserves the operand type; unary `+` is a no-op. There
-is no `%` operator yet. Integer modulo is planned with the
-unsigned-arithmetic increment, defined as the remainder of
-truncating division so that `a == (a / b) * b + a % b` holds for
-every `b != 0`, including negative operands.
+Logical `&&` and `||` short-circuit and produce `bool`; `!` is
+logical negation and produces `bool`. In a typed function their
+operands must be `bool`; in a legacy function any numeric operand
+is accepted and read as false-when-zero, as before. Unary `-`
+preserves the operand type (integer negation wraps); unary `+` is
+a no-op. The `%` operator is integer modulo: both operands must
+have the same integer type (in practice `i64`, or integer
+literals), the result has that type, and it is the remainder of
+truncating division, so `a == (a / b) * b + a % b` holds for every
+`b != 0`, including negative operands — the sign of the result is
+the sign of the dividend. Floating-point operands to `%` are a
+type error. Division by zero (for both `/` and `%`) is a runtime
+error in the interpreters and a hardware trap in native code.
 
 ## Overflow, division, and floating point
 
@@ -156,7 +170,27 @@ reinterpretation, and both are available in every interpreter.
 A cast syntax (`x as i64`) is the planned long-term spelling; the
 builtins remain correct in the meantime and their semantics will
 not change under cast syntax, which is why the type checker treats
-them as ordinary checked builtins rather than parser magic.
+them as ordinary checked builtins rather than parser magic. There
+is also `to_i32(x)`, which truncates its argument to the low 32
+bits and sign-extends, yielding an `i32` value; it exists for the
+`main` return type below, and an `i32` value widens to `i64`
+losslessly wherever an `i64` is expected. Outside a `main`
+signature, `i32` annotations are rejected like the other
+not-yet-lowered widths.
+
+## The `main` signature and exit status
+
+A program's entry point is `fn main() -> i32`: no parameters, a
+32-bit integer result. The generated executable's C-runtime entry
+calls it (through a three-line generated shim that declares it as
+an ordinary C `int` function, so the truncation to 32 bits happens
+by the ordinary ABI rule for `int` returns) and returns its value
+from C `main`; the operating system then keeps the low eight bits
+as the process exit status. Returning `300` therefore exits with
+status 44, and returning `-1` with status 255 — the documented
+platform policy, identical to a C program returning the same
+values. An integer literal is compatible with the `i32` return
+type, as is any `i64` expression passed through `to_i32(...)`.
 
 Conversion of a floating value that does not fit in `i64` follows
 the hardware conversion instruction in native code and truncation
@@ -170,7 +204,10 @@ the relevant cases are added.
 
 Programs written before annotations existed type-check under one
 additional rule: an unannotated function, variable, or parameter
-has type `f64`, and comparison results are `f64`. Everything else
+has type `f64`. Comparison results are `bool` in legacy programs
+too, but a legacy context reads a `bool` as the number `1.0`/`0.0`
+wherever the original language would have produced that number,
+so unannotated code observes no change at all. Everything else
 — the operator rules, the no-implicit-conversion rule, the literal
 rule — already applies to annotated code inside such programs. A
 legacy program that calls an annotated function must pass `i64`

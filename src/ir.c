@@ -27,6 +27,7 @@ static const char *binary_symbol(BinaryOp op){
     case BINARY_GE: return ">=";
     case BINARY_AND: return "&&";
     case BINARY_OR: return "||";
+    case BINARY_MOD: return "%";
     }
     return "?";
 }
@@ -77,6 +78,9 @@ static void print_instruction(FILE *stream, const IrInstruction *instruction){
         break;
     case IR_MOV:
         fprintf(stream, "    %%%d = mov %%%d\n", instruction->destination, instruction->source1);
+        break;
+    case IR_TRUNC32:
+        fprintf(stream, "    %%%d = trunc32 %%%d\n", instruction->destination, instruction->source1);
         break;
     case IR_CAST:
         fprintf(stream, "    %%%d = cast%s %%%d\n", instruction->destination,

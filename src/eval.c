@@ -8,6 +8,7 @@
 #include <math.h>
 #include "eval.h"
 #include <stdio.h>
+#include <stdint.h>
 
 #define MAX_EVAL_DEPTH 256
 #define MAX_STMT_DEPTH 256
@@ -17,6 +18,10 @@ static unsigned long loop_iterations;
 typedef double (*MathFunction)(double);
 static double builtin_identity(double value){
     return value;
+}
+static double builtin_trunc32(double value){
+    uint32_t bits = (uint32_t)(int64_t)value;
+    return bits <= 2147483647u ? (double)bits : (double)((int64_t)bits - 4294967296LL);
 }
 static double builtin_print(double value){
     printf("%.17g\n", value);
@@ -58,7 +63,8 @@ static const BuiltinFunction builtins[] = {
     {"round", round},
     {"print", builtin_print},
     {"to_i64", trunc},
-    {"to_f64", builtin_identity}
+    {"to_f64", builtin_identity},
+    {"to_i32", builtin_trunc32}
 };
 
 int eval_is_builtin_function(const char *name){
@@ -86,7 +92,8 @@ static int expr_is_int_literal_like(const Expr *expr){
         return expr->as.unary.op == UNARY_NEGATIVE && expr_is_int_literal_like(expr->as.unary.operand);
     case EXPR_BINARY:
         if (expr->as.binary.op == BINARY_ADD || expr->as.binary.op == BINARY_SUB ||
-            expr->as.binary.op == BINARY_MUL || expr->as.binary.op == BINARY_DIV)
+            expr->as.binary.op == BINARY_MUL || expr->as.binary.op == BINARY_DIV ||
+            expr->as.binary.op == BINARY_MOD)
             return expr_is_int_literal_like(expr->as.binary.left) && expr_is_int_literal_like(expr->as.binary.right);
         return 0;
     default:
@@ -103,7 +110,8 @@ static int expr_is_typed_int(const Expr *expr, const Environment *env){
         return expr->as.unary.op == UNARY_NEGATIVE && expr_is_typed_int(expr->as.unary.operand, env);
     case EXPR_BINARY:
         if (expr->as.binary.op == BINARY_ADD || expr->as.binary.op == BINARY_SUB ||
-            expr->as.binary.op == BINARY_MUL || expr->as.binary.op == BINARY_DIV)
+            expr->as.binary.op == BINARY_MUL || expr->as.binary.op == BINARY_DIV ||
+            expr->as.binary.op == BINARY_MOD)
             return expr_is_typed_int(expr->as.binary.left, env) && expr_is_typed_int(expr->as.binary.right, env);
         return 0;
     case EXPR_CALL: {
@@ -188,7 +196,11 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
         }
         int param_is_int = function->parameter_types &&
             function->parameter_types[i] == SYM_TYPE_I64;
-        int stored = param_is_int
+        int param_is_bool = function->parameter_types &&
+            function->parameter_types[i] == SYM_TYPE_BOOL;
+        int stored = param_is_bool
+            ? environment_set_bool(&local, function->parameters[i], argument != 0.0)
+            : param_is_int
             ? environment_set_int(&local, function->parameters[i], (int64_t)argument)
             : environment_set(&local, function->parameters[i], argument);
         if (!stored){
@@ -201,6 +213,8 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
     if (status == EVAL_RETURN){
         if (function->return_type == SYM_TYPE_I64)
             *result = (double)(int64_t)*result;
+        else if (function->return_type == SYM_TYPE_BOOL)
+            *result = *result != 0.0 ? 1.0 : 0.0;
         return EVAL_OK;
     }
     return status;
@@ -221,6 +235,9 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
         *result = value;
         return EVAL_OK;
     }
+    case EXPR_BOOL:
+        *result = expr->as.boolean.value ? 1.0 : 0.0;
+        return EVAL_OK;
     case EXPR_SYMBOL:
         if (!environment_get(env, expr->as.symbol.name, result))
             return EVAL_UNDEFINED_SYMBOL;
@@ -277,6 +294,11 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
                     return EVAL_MATH_ERROR;
                 ivalue = ileft / iright;
                 break;
+            case BINARY_MOD:
+                if (iright == 0)
+                    return EVAL_DIVISION_BY_ZERO;
+                ivalue = iright == -1 ? 0 : ileft % iright;
+                break;
             case BINARY_EQ: ivalue = ileft == iright ? 1 : 0; break;
             case BINARY_NE: ivalue = ileft != iright ? 1 : 0; break;
             case BINARY_LT: ivalue = ileft < iright ? 1 : 0; break;
@@ -304,6 +326,8 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
                 return EVAL_DIVISION_BY_ZERO;
             value = left / right;
             break;
+        case BINARY_MOD:
+            return EVAL_INVALID_EXPRESSION;
         case BINARY_POW:
             errno = 0;
             value = pow(left, right);
@@ -379,6 +403,13 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
             *result = (double)ivalue;
             return EVAL_OK;
         }
+        if (stmt->as.let.type == SYM_TYPE_BOOL){
+            int bvalue = value != 0.0;
+            if (!environment_set_bool(env, stmt->as.let.name, bvalue))
+                return EVAL_OUT_OF_MEMORY;
+            *result = bvalue ? 1.0 : 0.0;
+            return EVAL_OK;
+        }
         if (stmt->as.let.type != SYM_TYPE_INVALID && stmt->as.let.type != SYM_TYPE_F64)
             return EVAL_INVALID_EXPRESSION;
         if (!environment_set(env, stmt->as.let.name, value))
@@ -436,6 +467,13 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         EvalStatus status = eval_node(stmt->as.assign.value, env, &value, depth);
         if (status != EVAL_OK)
             return status;
+        if (environment_is_bool_var(env, stmt->as.assign.name) == 1){
+            int bvalue = value != 0.0;
+            if (!environment_assign_bool(env, stmt->as.assign.name, bvalue))
+                return EVAL_UNDEFINED_SYMBOL;
+            *result = bvalue ? 1.0 : 0.0;
+            return EVAL_OK;
+        }
         if (environment_is_int_var(env, stmt->as.assign.name) == 1){
             int64_t ivalue = (int64_t)value;
             if (!environment_assign_int(env, stmt->as.assign.name, ivalue))

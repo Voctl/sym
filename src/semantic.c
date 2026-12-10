@@ -53,6 +53,8 @@ static SemanticStatus analyze_expr(const Expr *expr, const Environment *scope, S
     switch (expr->kind){
     case EXPR_NUMBER:
         return SEMANTIC_OK;
+    case EXPR_BOOL:
+        return SEMANTIC_OK;
     case EXPR_SYMBOL:
         if (!expr->as.symbol.name || !expr->as.symbol.name[0]){
             diag_set_expr(diag, SEMANTIC_INVALID_EXPRESSION, expr, function_name);

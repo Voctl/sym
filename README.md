@@ -42,9 +42,12 @@ Implemented today, on top of everything below: type annotations
 (`let x: i64 = 5;`, `fn add(a: i64, b: i64) -> i64 { ... }`) checked
 by a type checker that runs as a compiler stage, native 64-bit
 integer arithmetic through the full IR/MIR/x86-64 pipeline
-(separate integer registers, IDIV division, wrapping overflow),
-truncating integer division in integer contexts, and explicit
-`to_i64`/`to_f64` conversions. Unannotated 1.0 programs compile
+(separate integer registers, IDIV division, wrapping overflow,
+integer `%`), a genuine `bool` type (comparisons produce `bool`,
+typed conditions must be `bool`, short-circuit `&&`/`||`), and a
+native program entry point — `fn main() -> i32 { ... }` at the top
+level compiles to an executable whose process exit status is
+`main`'s return value (see `examples/is_even_main.sym`). Unannotated 1.0 programs compile
 and behave exactly as they always have; the migration document
 lists precisely what changes for annotated code and what is
 sequenced next (`bool` as its own type, the `fn main` entry form,

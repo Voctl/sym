@@ -249,11 +249,42 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         Parser parser;
         lexer_init(&lexer, source);
         parser_init(&parser, &lexer);
-        stmt = parser_parse_statement(&parser);
-        if (!stmt || parser.current.kind != TOKEN_EOF){
+        /* A program is a sequence of top-level statements (usually
+         * declarations); a single statement keeps its legacy form,
+         * several are wrapped in a block so the rest of the pipeline
+         * sees the same shape either way. */
+        Stmt **top_level = NULL;
+        size_t top_count = 0;
+        size_t top_capacity = 0;
+        int parse_failed = 0;
+        while (parser.current.kind != TOKEN_EOF){
+            Stmt *next = parser_parse_statement(&parser);
+            if (!next){
+                parse_failed = 1;
+                break;
+            }
+            if (top_count == top_capacity){
+                size_t next_capacity = top_capacity ? top_capacity * 2 : 8;
+                Stmt **items = realloc(top_level, next_capacity * sizeof(*items));
+                if (!items){
+                    stmt_free(next);
+                    parse_failed = 1;
+                    break;
+                }
+                top_level = items;
+                top_capacity = next_capacity;
+            }
+            top_level[top_count++] = next;
+        }
+        if (!parse_failed && !top_count)
+            parse_failed = 1;
+        if (parse_failed){
             static char parse_message[192];
             const char *message = parser.error_message ? parser.error_message : "parse error";
             snprintf(parse_message, sizeof(parse_message), "%s", message);
+            for (size_t i = 0; i < top_count; i++)
+                stmt_free(top_level[i]);
+            free(top_level);
             stage = SYM_STAGE_PARSE;
             status = SYM_DRIVER_PARSE_ERROR;
             set_diag(diagnostic, stage, status,
@@ -261,6 +292,39 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
                      parser.error_line ? parser.error_line : parser.current.line,
                      parser.error_column ? parser.error_column : parser.current.column);
             goto done;
+        }
+        if (top_count == 1){
+            stmt = top_level[0];
+        } else {
+            stmt = stmt_block(top_level, top_count);
+            top_level = NULL;
+            if (!stmt){
+                stage = SYM_STAGE_PARSE;
+                status = SYM_DRIVER_OUT_OF_MEMORY;
+                set_diag(diagnostic, stage, status, "out of memory", 0, 0);
+                goto done;
+            }
+        }
+        free(top_level);
+    }
+    /* Typed entry point: a top-level `fn main() -> i32` becomes the
+     * process entry (through the generated C shim); anything else
+     * keeps the legacy result-printing entry. */
+    int typed_main = 0;
+    {
+        const Stmt *candidate = stmt;
+        if (candidate->kind == STMT_BLOCK){
+            for (size_t i = 0; i < candidate->as.block.statement_count && !typed_main; i++){
+                const Stmt *child = candidate->as.block.statements[i];
+                if (child && child->kind == STMT_FUNCTION && child->as.function.name &&
+                    strcmp(child->as.function.name, "main") == 0 &&
+                    child->as.function.return_type == SYM_TYPE_I32)
+                    typed_main = 1;
+            }
+        } else if (candidate->kind == STMT_FUNCTION && candidate->as.function.name &&
+                   strcmp(candidate->as.function.name, "main") == 0 &&
+                   candidate->as.function.return_type == SYM_TYPE_I32) {
+            typed_main = 1;
         }
     }
     {
@@ -474,6 +538,25 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
             goto done;
         }
     }
+    if (typed_main && machine){
+        /* The synthetic root function (id 0, also named "main") must
+         * not claim the global entry symbol: rename it locally so
+         * the user's main becomes the entry. */
+        for (size_t i = 0; i < machine->function_count; i++){
+            if (machine->functions[i].id == 0){
+                char *root_name = malloc(sizeof("sym_root"));
+                if (!root_name){
+                    stage = SYM_STAGE_SELECT;
+                    status = SYM_DRIVER_OUT_OF_MEMORY;
+                    set_diag(diagnostic, stage, status, "out of memory", 0, 0);
+                    goto done;
+                }
+                memcpy(root_name, "sym_root", sizeof("sym_root"));
+                free(machine->functions[i].name);
+                machine->functions[i].name = root_name;
+            }
+        }
+    }
     if (options->dump_machine_path){
         status = dump_text_file(options->dump_machine_path, 1, machine);
         if (status != SYM_DRIVER_OK){
@@ -595,10 +678,14 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
             goto done;
         }
         {
-            static const char shim_text[] =
+            static const char legacy_shim_text[] =
                 "#include <stdio.h>\n"
                 "extern double sym_main_entry(void);\n"
                 "int main(void) { double result = sym_main_entry(); printf(\"%.17g\\n\", result); return 0; }\n";
+            static const char typed_shim_text[] =
+                "extern int sym_main_entry(void);\n"
+                "int main(void) { return sym_main_entry(); }\n";
+            const char *shim_text = typed_main ? typed_shim_text : legacy_shim_text;
             if (!write_file(shim_path, shim_text, strlen(shim_text))){
                 stage = SYM_STAGE_LINK;
                 status = SYM_DRIVER_IO_ERROR;

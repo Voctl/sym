@@ -214,6 +214,7 @@ Token lexer_next_token(Lexer *lexer)
             return make_token(lexer, TOKEN_MINUS, start, line, column);
 
         case '*': return make_token(lexer, TOKEN_STAR, start, line, column);
+        case '%': return make_token(lexer, TOKEN_PERCENT, start, line, column);
         case '/': return make_token(lexer, TOKEN_SLASH, start, line, column);
         case '^': return make_token(lexer, TOKEN_CARET, start, line, column);
         case '=':

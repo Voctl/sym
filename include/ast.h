@@ -8,6 +8,7 @@
 #include "sym_types.h"
 typedef enum {
     EXPR_NUMBER,
+    EXPR_BOOL,
     EXPR_SYMBOL,
     EXPR_UNARY,
     EXPR_BINARY,
@@ -31,7 +32,8 @@ typedef enum {
     BINARY_GT,
     BINARY_GE,
     BINARY_AND,
-    BINARY_OR
+    BINARY_OR,
+    BINARY_MOD
 } BinaryOp;
 typedef struct Expr Expr;
 struct Expr {
@@ -40,6 +42,7 @@ struct Expr {
     size_t column;
     union {
         struct { char *lexeme; } number;
+        struct { int value; } boolean;
         struct { char *name; } symbol;
         struct { UnaryOp op; Expr *operand; } unary;
         struct { BinaryOp op; Expr *left; Expr *right; } binary;
@@ -103,6 +106,7 @@ struct Stmt {
     } as;
 };
 Expr *expr_number(const char *lexeme, size_t length);
+Expr *expr_bool(int value);
 Expr *expr_symbol(const char *name, size_t length);
 Expr *expr_unary(UnaryOp op, Expr *operand);
 Expr *expr_binary(BinaryOp op, Expr *left, Expr *right);

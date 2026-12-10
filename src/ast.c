@@ -25,6 +25,14 @@ Expr *expr_number(const char *lexeme, size_t length){
     expr->kind = EXPR_NUMBER;
     return expr;
 }
+Expr *expr_bool(int value){
+    Expr *expr = calloc(1, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->kind = EXPR_BOOL;
+    expr->as.boolean.value = value ? 1 : 0;
+    return expr;
+}
 Expr *expr_symbol(const char *name, size_t length){
     Expr *expr = calloc(1, sizeof(*expr));
     if (!expr)
@@ -76,6 +84,8 @@ void expr_free(Expr *expr){
     switch (expr->kind){
     case EXPR_NUMBER:
         free(expr->as.number.lexeme);
+        break;
+    case EXPR_BOOL:
         break;
     case EXPR_SYMBOL:
         free(expr->as.symbol.name);

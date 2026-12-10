@@ -68,12 +68,16 @@ static int is_definition_op(MirOp op){
     case MIR_SUB:
     case MIR_MUL:
     case MIR_DIV:
+    case MIR_MOD:
     case MIR_POW:
     case MIR_CMP:
     case MIR_AND:
     case MIR_OR:
     case MIR_FTOI:
     case MIR_ITOF:
+    case MIR_BTOI:
+    case MIR_ITOB:
+    case MIR_TRUNC32:
     case MIR_CALL:
         return 1;
     default:
@@ -100,6 +104,9 @@ static MirInterpreterStatus collect_regs(const MirFunction *function, int **ids_
             case MIR_NOT:
             case MIR_FTOI:
             case MIR_ITOF:
+            case MIR_BTOI:
+            case MIR_ITOB:
+            case MIR_TRUNC32:
             case MIR_BRANCH:
             case MIR_RETURN:
                 if (status == MIR_INTERPRETER_OK)
@@ -109,6 +116,7 @@ static MirInterpreterStatus collect_regs(const MirFunction *function, int **ids_
             case MIR_SUB:
             case MIR_MUL:
             case MIR_DIV:
+            case MIR_MOD:
             case MIR_POW:
             case MIR_CMP:
             case MIR_AND:
@@ -236,6 +244,13 @@ static MirValue make_int(int64_t value){
     out.floating = 0.0;
     return out;
 }
+static MirValue make_bool(int value){
+    MirValue out;
+    out.kind = MIR_VALUE_BOOL;
+    out.integer = value ? 1 : 0;
+    out.floating = value ? 1.0 : 0.0;
+    return out;
+}
 static MirValue make_float(double value){
     MirValue out;
     out.kind = MIR_VALUE_FLOAT;
@@ -244,7 +259,7 @@ static MirValue make_float(double value){
     return out;
 }
 static int truthy(MirValue value){
-    return value.kind == MIR_VALUE_INT ? value.integer != 0 : value.floating != 0.0;
+    return value.kind != MIR_VALUE_FLOAT ? value.integer != 0 : value.floating != 0.0;
 }
 static MirInterpreterStatus apply_float_arith(MirOp op, double left, double right, double *result){
     double value = 0.0;
@@ -274,32 +289,30 @@ static MirInterpreterStatus apply_float_arith(MirOp op, double left, double righ
     return MIR_INTERPRETER_OK;
 }
 static MirInterpreterStatus apply_int_arith(MirOp op, int64_t left, int64_t right, int64_t *result){
+    /* Integer overflow wraps (two's complement), matching native
+     * code and the IR interpreter: the arithmetic is done in
+     * unsigned space so the compiler's own C code has no undefined
+     * behavior. Division by zero is a runtime error here and a
+     * hardware trap natively (documented divergence). */
     switch (op){
     case MIR_ADD:
-        if ((right > 0 && left > INT64_MAX - right) || (right < 0 && left < INT64_MIN - right))
-            return MIR_INTERPRETER_RUNTIME_ERROR;
-        *result = left + right;
+        *result = (int64_t)((uint64_t)left + (uint64_t)right);
         return MIR_INTERPRETER_OK;
     case MIR_SUB:
-        if ((right < 0 && left > INT64_MAX + right) || (right > 0 && left < INT64_MIN + right))
-            return MIR_INTERPRETER_RUNTIME_ERROR;
-        *result = left - right;
+        *result = (int64_t)((uint64_t)left - (uint64_t)right);
         return MIR_INTERPRETER_OK;
     case MIR_MUL:
-        if (left > 0 && right > 0 && left > INT64_MAX / right)
-            return MIR_INTERPRETER_RUNTIME_ERROR;
-        if (left > 0 && right < 0 && right < INT64_MIN / left)
-            return MIR_INTERPRETER_RUNTIME_ERROR;
-        if (left < 0 && right > 0 && left < INT64_MIN / right)
-            return MIR_INTERPRETER_RUNTIME_ERROR;
-        if (left < 0 && right < 0 && left < INT64_MAX / right)
-            return MIR_INTERPRETER_RUNTIME_ERROR;
-        *result = left * right;
+        *result = (int64_t)((uint64_t)left * (uint64_t)right);
         return MIR_INTERPRETER_OK;
     case MIR_DIV:
         if (right == 0 || (left == INT64_MIN && right == -1))
             return MIR_INTERPRETER_RUNTIME_ERROR;
         *result = left / right;
+        return MIR_INTERPRETER_OK;
+    case MIR_MOD:
+        if (right == 0)
+            return MIR_INTERPRETER_RUNTIME_ERROR;
+        *result = right == -1 ? 0 : left % right;
         return MIR_INTERPRETER_OK;
     case MIR_AND:
         *result = left != 0 && right != 0 ? 1 : 0;
@@ -314,12 +327,12 @@ static MirInterpreterStatus apply_int_arith(MirOp op, int64_t left, int64_t righ
 static int compare_values(BinaryOp op, MirValue left, MirValue right, int *result){
     int outcome = 0;
     switch (op){
-    case BINARY_EQ: outcome = left.kind == MIR_VALUE_INT ? left.integer == right.integer : left.floating == right.floating; break;
-    case BINARY_NE: outcome = left.kind == MIR_VALUE_INT ? left.integer != right.integer : left.floating != right.floating; break;
-    case BINARY_LT: outcome = left.kind == MIR_VALUE_INT ? left.integer < right.integer : left.floating < right.floating; break;
-    case BINARY_LE: outcome = left.kind == MIR_VALUE_INT ? left.integer <= right.integer : left.floating <= right.floating; break;
-    case BINARY_GT: outcome = left.kind == MIR_VALUE_INT ? left.integer > right.integer : left.floating > right.floating; break;
-    case BINARY_GE: outcome = left.kind == MIR_VALUE_INT ? left.integer >= right.integer : left.floating >= right.floating; break;
+    case BINARY_EQ: outcome = left.kind != MIR_VALUE_FLOAT ? left.integer == right.integer : left.floating == right.floating; break;
+    case BINARY_NE: outcome = left.kind != MIR_VALUE_FLOAT ? left.integer != right.integer : left.floating != right.floating; break;
+    case BINARY_LT: outcome = left.kind != MIR_VALUE_FLOAT ? left.integer < right.integer : left.floating < right.floating; break;
+    case BINARY_LE: outcome = left.kind != MIR_VALUE_FLOAT ? left.integer <= right.integer : left.floating <= right.floating; break;
+    case BINARY_GT: outcome = left.kind != MIR_VALUE_FLOAT ? left.integer > right.integer : left.floating > right.floating; break;
+    case BINARY_GE: outcome = left.kind != MIR_VALUE_FLOAT ? left.integer >= right.integer : left.floating >= right.floating; break;
     default: return 0;
     }
     *result = outcome;
@@ -523,7 +536,7 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
         }
         switch (instruction->op){
         case MIR_CONST_INT:
-            status = reg_set(&frame, instruction->destination, make_int(instruction->int_value));
+            status = reg_set(&frame, instruction->destination, instruction->kind == MIR_VALUE_BOOL ? make_bool(instruction->int_value != 0) : make_int(instruction->int_value));
             pc++;
             break;
         case MIR_CONST_FLOAT:
@@ -563,11 +576,10 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
             status = reg_get(&frame, instruction->source1, &value);
             if (status == MIR_INTERPRETER_OK){
                 if (instruction->op == MIR_NEG){
-                    if (value.kind == MIR_VALUE_INT){
-                        if (value.integer == INT64_MIN)
-                            status = MIR_INTERPRETER_RUNTIME_ERROR;
-                        else
-                            status = reg_set(&frame, instruction->destination, make_int(-value.integer));
+                    if (value.kind == MIR_VALUE_BOOL){
+                        status = reg_set(&frame, instruction->destination, make_bool(value.integer == 0));
+                    } else if (value.kind == MIR_VALUE_INT){
+                        status = reg_set(&frame, instruction->destination, make_int((int64_t)(0ULL - (uint64_t)value.integer)));
                     } else {
                         double negated = -value.floating;
                         if (!isfinite(negated))
@@ -575,6 +587,8 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
                         else
                             status = reg_set(&frame, instruction->destination, make_float(negated));
                     }
+                } else if (value.kind == MIR_VALUE_BOOL) {
+                    status = reg_set(&frame, instruction->destination, make_bool(value.integer == 0));
                 } else if (value.kind == MIR_VALUE_INT) {
                     status = reg_set(&frame, instruction->destination, make_int(value.integer == 0 ? 1 : 0));
                 } else {
@@ -588,6 +602,7 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
         case MIR_SUB:
         case MIR_MUL:
         case MIR_DIV:
+        case MIR_MOD:
         case MIR_POW:
         case MIR_AND:
         case MIR_OR: {
@@ -599,6 +614,11 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
             if (status == MIR_INTERPRETER_OK){
                 if (left.kind != right.kind){
                     status = MIR_INTERPRETER_RUNTIME_ERROR;
+                } else if (left.kind == MIR_VALUE_BOOL){
+                    int64_t int_value = 0;
+                    status = apply_int_arith(instruction->op, left.integer, right.integer, &int_value);
+                    if (status == MIR_INTERPRETER_OK)
+                        status = reg_set(&frame, instruction->destination, make_bool(int_value != 0));
                 } else if (left.kind == MIR_VALUE_INT){
                     int64_t value = 0;
                     if (instruction->op == MIR_POW)
@@ -630,6 +650,8 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
                     status = MIR_INTERPRETER_RUNTIME_ERROR;
                 else if (!compare_values(instruction->binary_op, left, right, &outcome))
                     status = MIR_INTERPRETER_INVALID_MIR;
+                else if (instruction->kind == MIR_VALUE_BOOL)
+                    status = reg_set(&frame, instruction->destination, make_bool(outcome != 0));
                 else
                     status = reg_set(&frame, instruction->destination, make_int(outcome ? 1 : 0));
             }
@@ -652,11 +674,46 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
             MirValue value;
             status = reg_get(&frame, instruction->source1, &value);
             if (status == MIR_INTERPRETER_OK){
-                if (value.kind != MIR_VALUE_INT)
+                if (value.kind != MIR_VALUE_INT && value.kind != MIR_VALUE_BOOL)
                     status = MIR_INTERPRETER_RUNTIME_ERROR;
                 else
-                    status = reg_set(&frame, instruction->destination, make_float((double)value.integer));
+                    status = reg_set(&frame, instruction->destination, make_float(value.kind == MIR_VALUE_BOOL ? (value.integer ? 1.0 : 0.0) : (double)value.integer));
             }
+            pc++;
+            break;
+        }
+        case MIR_TRUNC32: {
+            MirValue value;
+            status = reg_get(&frame, instruction->source1, &value);
+            if (status == MIR_INTERPRETER_OK){
+                if (value.kind != MIR_VALUE_INT)
+                    status = MIR_INTERPRETER_RUNTIME_ERROR;
+                else {
+                    uint32_t bits = (uint32_t)value.integer;
+                    int64_t truncated = bits <= 2147483647u ? (int64_t)bits : (int64_t)bits - 4294967296LL;
+                    status = reg_set(&frame, instruction->destination, make_int(truncated));
+                }
+            }
+            pc++;
+            break;
+        }
+        case MIR_BTOI: {
+            MirValue value;
+            status = reg_get(&frame, instruction->source1, &value);
+            if (status == MIR_INTERPRETER_OK){
+                if (value.kind != MIR_VALUE_BOOL)
+                    status = MIR_INTERPRETER_RUNTIME_ERROR;
+                else
+                    status = reg_set(&frame, instruction->destination, make_int(value.integer));
+            }
+            pc++;
+            break;
+        }
+        case MIR_ITOB: {
+            MirValue value;
+            status = reg_get(&frame, instruction->source1, &value);
+            if (status == MIR_INTERPRETER_OK)
+                status = reg_set(&frame, instruction->destination, make_bool(truthy(value)));
             pc++;
             break;
         }
@@ -792,7 +849,7 @@ MirInterpreterStatus mir_interpret_diag(const MirModule *module, double *result,
     MirValue value = make_float(0.0);
     MirInterpreterStatus status = execute_function(&ctx, main_function, main_index, NULL, 0, 0, &value);
     if (status == MIR_INTERPRETER_OK)
-        *result = value.kind == MIR_VALUE_INT ? (double)value.integer : value.floating;
+        *result = value.kind != MIR_VALUE_FLOAT ? (double)value.integer : value.floating;
     if (diagnostic && diagnostic->status == MIR_INTERPRETER_OK)
         diagnostic->status = status;
     return status;

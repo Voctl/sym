@@ -115,28 +115,31 @@ static int append_temp_id(int **ids, size_t *count, size_t *capacity, int id){
 static int is_definition_op(IrOp op){
     return op == IR_CONST || op == IR_LOAD || op == IR_UNARY || op == IR_BINARY || op == IR_CALL || op == IR_MOV || op == IR_CAST;
 }
-static int variable_is_int_of(const IrFunction *function, int variable_id){
+static int variable_kind_of(const IrFunction *function, int variable_id){
     for (size_t i = 0; i < function->capture_count; i++){
         if (function->captures[i].local_id == variable_id)
-            return function->captures[i].is_int;
+            return function->captures[i].is_bool ? 2 : function->captures[i].is_int ? 1 : 0;
     }
     for (size_t i = 0; i < function->instruction_count; i++){
         const IrInstruction *instruction = &function->instructions[i];
         if ((instruction->op == IR_LOAD || instruction->op == IR_STORE || instruction->op == IR_DECLARE) &&
             instruction->variable_id == variable_id)
-            return instruction->is_int;
+            return instruction->is_bool ? 2 : instruction->is_int ? 1 : 0;
     }
     return 0;
 }
-static int function_return_is_int(const IrFunction *function){
+static int function_return_kind(const IrFunction *function){
     for (size_t i = 0; i < function->instruction_count; i++){
         if (function->instructions[i].op == IR_RETURN)
-            return function->instructions[i].is_int;
+            return function->instructions[i].is_bool ? 2 : function->instructions[i].is_int ? 1 : 0;
     }
     return 0;
 }
-static MirValueKind kind_of(int is_int){
-    return is_int ? MIR_VALUE_INT : MIR_VALUE_FLOAT;
+static MirValueKind kind_of(int kind){
+    return kind == 2 ? MIR_VALUE_BOOL : kind == 1 ? MIR_VALUE_INT : MIR_VALUE_FLOAT;
+}
+static int ir_kind_of(const IrInstruction *instruction){
+    return instruction->is_bool ? 2 : instruction->is_int ? 1 : 0;
 }
 static int collect_temps(const IrFunction *function, TempMap *map){
     memset(map, 0, sizeof(*map));
@@ -238,7 +241,7 @@ static MirLowerStatus build_slots(const IrFunction *function, MirFunction *out){
             memset(slot, 0, sizeof(*slot));
             slot->slot_id = variables[i];
             slot->variable_id = variables[i];
-            slot->kind = kind_of(variable_is_int_of(function, variables[i]));
+            slot->kind = kind_of(variable_kind_of(function, variables[i]));
             slot->name = copy_string(name);
             if (!slot->name){
                 status = MIR_LOWER_OUT_OF_MEMORY;
@@ -280,7 +283,7 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
     memset(out, 0, sizeof(*out));
     out->id = function->id;
     out->lexical_parent_id = function->lexical_parent_id;
-    out->return_kind = kind_of(function_return_is_int(function));
+    out->return_kind = kind_of(function_return_kind(function));
     out->name = copy_string(function->name);
     if (!out->name)
         return MIR_LOWER_OUT_OF_MEMORY;
@@ -296,7 +299,7 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
             MirParameter *param = &out->parameters[i];
             param->vreg = (int)i;
             param->variable_id = function->parameter_ids[i];
-            param->kind = kind_of(variable_is_int_of(function, function->parameter_ids[i]));
+            param->kind = kind_of(variable_kind_of(function, function->parameter_ids[i]));
             param->name = copy_string(function->parameters[i]);
             if (!param->name)
                 return MIR_LOWER_OUT_OF_MEMORY;
@@ -355,8 +358,8 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
             case IR_CONST:
                 destination = def_temp(&map, instruction->destination);
                 out_instruction.destination = destination;
-                out_instruction.kind = kind_of(instruction->is_int);
-                if (instruction->is_int){
+                out_instruction.kind = kind_of(ir_kind_of(instruction));
+                if (instruction->is_int || instruction->is_bool){
                     out_instruction.op = MIR_CONST_INT;
                     out_instruction.int_value = instruction->int_value;
                 } else {
@@ -368,14 +371,14 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                 source1 = use_temp(&map, instruction->source1);
                 destination = def_temp(&map, instruction->destination);
                 out_instruction.op = MIR_MOV;
-                out_instruction.kind = kind_of(instruction->is_int);
+                out_instruction.kind = kind_of(ir_kind_of(instruction));
                 out_instruction.destination = destination;
                 out_instruction.source1 = source1;
                 break;
             case IR_LOAD:
                 destination = def_temp(&map, instruction->destination);
                 out_instruction.op = MIR_LOAD;
-                out_instruction.kind = kind_of(instruction->is_int);
+                out_instruction.kind = kind_of(ir_kind_of(instruction));
                 out_instruction.destination = destination;
                 out_instruction.slot_id = instruction->variable_id;
                 out_instruction.name = copy_string(instruction->name);
@@ -387,7 +390,7 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                 source1 = use_temp(&map, instruction->source1);
                 MirInstruction store = base_instruction(instruction);
                 store.op = MIR_STORE;
-                store.kind = kind_of(instruction->is_int);
+                store.kind = kind_of(ir_kind_of(instruction));
                 store.source1 = source1;
                 store.slot_id = instruction->variable_id;
                 store.name = copy_string(instruction->name);
@@ -400,16 +403,32 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                 }
                 continue;
             }
+            case IR_TRUNC32:
+                source1 = use_temp(&map, instruction->source1);
+                destination = def_temp(&map, instruction->destination);
+                out_instruction.op = MIR_TRUNC32;
+                out_instruction.kind = MIR_VALUE_INT;
+                out_instruction.destination = destination;
+                out_instruction.source1 = source1;
+                break;
             case IR_CAST:
                 source1 = use_temp(&map, instruction->source1);
                 destination = def_temp(&map, instruction->destination);
-                out_instruction.kind = kind_of(instruction->is_int);
-                if (instruction->is_int && !instruction->source_is_int)
-                    out_instruction.op = MIR_FTOI;
-                else if (!instruction->is_int && instruction->source_is_int)
-                    out_instruction.op = MIR_ITOF;
-                else
-                    out_instruction.op = MIR_MOV;
+                out_instruction.kind = kind_of(ir_kind_of(instruction));
+                {
+                    int dest_kind = ir_kind_of(instruction);
+                    int src_kind = instruction->source_is_bool ? 2 : instruction->source_is_int ? 1 : 0;
+                    if (dest_kind == 1 && src_kind == 0)
+                        out_instruction.op = MIR_FTOI;
+                    else if (dest_kind == 1 && src_kind == 2)
+                        out_instruction.op = MIR_BTOI;
+                    else if (dest_kind == 0 && src_kind != 0)
+                        out_instruction.op = MIR_ITOF;
+                    else if (dest_kind == 2 && src_kind != 2)
+                        out_instruction.op = MIR_ITOB;
+                    else
+                        out_instruction.op = MIR_MOV;
+                }
                 out_instruction.destination = destination;
                 out_instruction.source1 = source1;
                 break;
@@ -426,7 +445,7 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                     status = MIR_LOWER_INVALID_IR;
                     break;
                 }
-                out_instruction.kind = kind_of(instruction->is_int);
+                out_instruction.kind = kind_of(ir_kind_of(instruction));
                 out_instruction.destination = destination;
                 out_instruction.source1 = source1;
                 break;
@@ -438,12 +457,13 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                 out_instruction.source1 = source1;
                 out_instruction.source2 = source2;
                 out_instruction.binary_op = instruction->binary_op;
-                out_instruction.kind = kind_of(instruction->is_int);
+                out_instruction.kind = kind_of(ir_kind_of(instruction));
                 switch (instruction->binary_op){
                 case BINARY_ADD: out_instruction.op = MIR_ADD; break;
                 case BINARY_SUB: out_instruction.op = MIR_SUB; break;
                 case BINARY_MUL: out_instruction.op = MIR_MUL; break;
                 case BINARY_DIV: out_instruction.op = MIR_DIV; break;
+                case BINARY_MOD: out_instruction.op = MIR_MOD; break;
                 case BINARY_POW: out_instruction.op = MIR_POW; break;
                 case BINARY_AND: out_instruction.op = MIR_AND; break;
                 case BINARY_OR: out_instruction.op = MIR_OR; break;
@@ -453,6 +473,13 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                 case BINARY_LE:
                 case BINARY_GT:
                 case BINARY_GE: {
+                    if (ir_kind_of(instruction) == 2){
+                        /* Typed comparison: the CMP result register is
+                         * the bool temp itself, no conversion. */
+                        out_instruction.op = MIR_CMP;
+                        out_instruction.kind = MIR_VALUE_BOOL;
+                        break;
+                    }
                     /* The integer result gets its own register; the
                      * float conversion below becomes the temp's vreg. */
                     destination = allocate_vreg(&map);
@@ -491,7 +518,7 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                 }
                 destination = def_temp(&map, instruction->destination);
                 out_instruction.op = MIR_CALL;
-                out_instruction.kind = kind_of(instruction->is_int);
+                out_instruction.kind = kind_of(ir_kind_of(instruction));
                 out_instruction.destination = destination;
                 out_instruction.function_id = instruction->function_id;
                 out_instruction.name = copy_string(instruction->name);
@@ -528,7 +555,7 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
             case IR_RETURN:
                 source1 = use_temp(&map, instruction->source1);
                 out_instruction.op = MIR_RETURN;
-                out_instruction.kind = kind_of(instruction->is_int);
+                out_instruction.kind = kind_of(ir_kind_of(instruction));
                 out_instruction.source1 = source1;
                 break;
             default:

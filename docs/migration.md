@@ -62,14 +62,15 @@ error, and the fix is `f64_fn(to_f64(x))`, not a literal rewrite.
 The rest of the transformation arrives in increments, each of which
 will amend this document at its landing. The planned breaking
 changes, in the order they are expected to matter to existing
-programs, are these. Programs stop being a single block expression:
-the entry point becomes `fn main(...) -> i32` in a module, and the
-driver shim's "print the result" behavior goes away — a 1.0 program
-becomes a `main` that returns its result converted with
-`to_i64(...)` or prints it itself. Comparison results become
-`bool` and stop being usable as numbers; conditions must then be
-`bool`, which also means `while (x = ...)`-style numeric conditions
-in legacy code need an explicit comparison. Function bodies stop
+programs, are these. Comparison results are now `bool` everywhere (with legacy
+contexts reading them as the numbers 1.0/0.0 at legacy boundaries,
+so no 1.0 program changes meaning), and conditions inside typed
+functions must be `bool`. The typed entry point `fn main() -> i32`
+now exists alongside the legacy program form: a program with a
+top-level typed `main` exits with its return value instead of
+printing its result, so a 1.0 program that becomes a typed program
+wraps its computation in `main` and returns `to_i32(...)` of the
+result, or prints it itself with `print`. Function bodies stop
 implicitly returning their block value once a return type is
 declared (today the checker enforces the declared type for the
 implicit value too, which is the first step of that change).

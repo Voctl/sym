@@ -42,12 +42,16 @@ static int is_definition_op(MirOp op){
     case MIR_SUB:
     case MIR_MUL:
     case MIR_DIV:
+    case MIR_MOD:
     case MIR_POW:
     case MIR_CMP:
     case MIR_AND:
     case MIR_OR:
     case MIR_FTOI:
     case MIR_ITOF:
+    case MIR_BTOI:
+    case MIR_ITOB:
+    case MIR_TRUNC32:
     case MIR_CALL:
         return 1;
     default:

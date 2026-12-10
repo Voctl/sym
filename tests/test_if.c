@@ -171,9 +171,9 @@ static void test_if_inside_block(void){
 }
 static void test_syntax_errors(void){
     const char *sources[] = {
-        "if true { 1 }", "if (true) 1", "if (true) { 1 } else 2",
+        "if (true) 1", "if (true) { 1 } else 2",
         "if () { 1 }", "if (true { 1 }", "if (true) { 1 ",
-        "else { 1 }", "if (true) { 1 } else if false { 2 }",
+        "else { 1 }",
         "if (true) { 1 } else"
     };
     for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
@@ -360,7 +360,7 @@ static void test_symbolic_features_unaffected(void){
 static void test_more_syntax_errors(void){
     check_status("if (true) { 1 } else if (true) 2", EVAL_INVALID_EXPRESSION);
     check_status("if (true) { 1 } }", EVAL_INVALID_EXPRESSION);
-    check_status("if true { 1 } else { 2 }", EVAL_INVALID_EXPRESSION);
+    check("if true { 1 } else { 2 }", 1);
 }
 static void test_sequential_ifs_share_outer_env(void){
     Environment env;

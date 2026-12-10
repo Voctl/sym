@@ -61,12 +61,16 @@ static int is_definition_op(MirOp op){
     case MIR_SUB:
     case MIR_MUL:
     case MIR_DIV:
+    case MIR_MOD:
     case MIR_POW:
     case MIR_CMP:
     case MIR_AND:
     case MIR_OR:
     case MIR_FTOI:
     case MIR_ITOF:
+    case MIR_BTOI:
+    case MIR_ITOB:
+    case MIR_TRUNC32:
     case MIR_CALL:
         return 1;
     default:
@@ -81,6 +85,9 @@ static size_t instruction_use_count(const MirInstruction *instruction){
     case MIR_NOT:
     case MIR_FTOI:
     case MIR_ITOF:
+    case MIR_BTOI:
+    case MIR_ITOB:
+    case MIR_TRUNC32:
     case MIR_BRANCH:
     case MIR_RETURN:
         return 1;
@@ -88,6 +95,7 @@ static size_t instruction_use_count(const MirInstruction *instruction){
     case MIR_SUB:
     case MIR_MUL:
     case MIR_DIV:
+    case MIR_MOD:
     case MIR_POW:
     case MIR_CMP:
     case MIR_AND:
@@ -107,6 +115,9 @@ static int instruction_use_at(const MirInstruction *instruction, size_t index){
     case MIR_NOT:
     case MIR_FTOI:
     case MIR_ITOF:
+    case MIR_BTOI:
+    case MIR_ITOB:
+    case MIR_TRUNC32:
     case MIR_BRANCH:
     case MIR_RETURN:
         return instruction->source1;
@@ -129,12 +140,16 @@ static int alloc_op_for(MirOp op){
     case MIR_SUB: return MIR_ALLOC_SUB;
     case MIR_MUL: return MIR_ALLOC_MUL;
     case MIR_DIV: return MIR_ALLOC_DIV;
+    case MIR_MOD: return MIR_ALLOC_MOD;
     case MIR_POW: return MIR_ALLOC_POW;
     case MIR_CMP: return MIR_ALLOC_CMP;
     case MIR_AND: return MIR_ALLOC_AND;
     case MIR_OR: return MIR_ALLOC_OR;
     case MIR_FTOI: return MIR_ALLOC_FTOI;
     case MIR_ITOF: return MIR_ALLOC_ITOF;
+    case MIR_BTOI: return MIR_ALLOC_BTOI;
+    case MIR_ITOB: return MIR_ALLOC_ITOB;
+    case MIR_TRUNC32: return MIR_ALLOC_TRUNC32;
     case MIR_CALL: return MIR_ALLOC_CALL;
     case MIR_JUMP: return MIR_ALLOC_JUMP;
     case MIR_BRANCH: return MIR_ALLOC_BRANCH;
@@ -178,6 +193,8 @@ static int physical_is_excluded(const int *excluded, size_t count, int physical)
     return 0;
 }
 static int choose_temp(const MirRegisterPool *pool, const MirFunctionAllocation *function, const MirRegisterSet *live_before, const MirRegisterSet *live_after, MirValueKind kind, const int *excluded, size_t excluded_count){
+    if (kind == MIR_VALUE_BOOL)
+        kind = MIR_VALUE_INT;
     for (size_t p = 0; p < pool->register_count; p++){
         int physical = pool->registers[p].id;
         if (pool->registers[p].kind != kind)
@@ -203,6 +220,8 @@ static int choose_temp(const MirRegisterPool *pool, const MirFunctionAllocation 
  * assigned values are still needed after this instruction; registers
  * read by this instruction are consumed before the result is written. */
 static int choose_dest_temp(const MirRegisterPool *pool, const MirFunctionAllocation *function, const MirRegisterSet *live_after, MirValueKind kind, const int *excluded, size_t excluded_count){
+    if (kind == MIR_VALUE_BOOL)
+        kind = MIR_VALUE_INT;
     for (size_t p = 0; p < pool->register_count; p++){
         int physical = pool->registers[p].id;
         if (pool->registers[p].kind != kind)
@@ -559,12 +578,16 @@ static int instruction_is_defining_alloc(MirOp op){
     case MIR_SUB:
     case MIR_MUL:
     case MIR_DIV:
+    case MIR_MOD:
     case MIR_POW:
     case MIR_CMP:
     case MIR_AND:
     case MIR_OR:
     case MIR_FTOI:
     case MIR_ITOF:
+    case MIR_BTOI:
+    case MIR_ITOB:
+    case MIR_TRUNC32:
     case MIR_CALL:
         return 1;
     default:
@@ -595,6 +618,8 @@ MirRewriteStatus mir_promote_locals(MirModule *module){
                 case MIR_NOT:
                 case MIR_FTOI:
                 case MIR_ITOF:
+                case MIR_BTOI:
+                case MIR_ITOB:
                 case MIR_BRANCH:
                 case MIR_RETURN:
                     uses = 1;
@@ -603,6 +628,7 @@ MirRewriteStatus mir_promote_locals(MirModule *module){
                 case MIR_SUB:
                 case MIR_MUL:
                 case MIR_DIV:
+                case MIR_MOD:
                 case MIR_POW:
                 case MIR_CMP:
                 case MIR_AND:
@@ -805,7 +831,8 @@ static int register_operand_valid(const MirRegisterPool *pool, const MirAllocate
     if (operand->kind != MIR_OPERAND_REGISTER)
         return 0;
     int index = pool_index_of(pool, operand->physical_register);
-    return index >= 0 && (int)pool->registers[index].kind == (int)operand->value_kind;
+    int operand_kind = operand->value_kind == MIR_VALUE_BOOL ? MIR_VALUE_INT : (int)operand->value_kind;
+    return index >= 0 && (int)pool->registers[index].kind == operand_kind;
 }
 static int alloc_is_terminator(MirAllocOp op){
     return op == MIR_ALLOC_JUMP || op == MIR_ALLOC_BRANCH || op == MIR_ALLOC_RETURN;
@@ -822,12 +849,16 @@ static int alloc_is_definition(MirAllocOp op){
     case MIR_ALLOC_SUB:
     case MIR_ALLOC_MUL:
     case MIR_ALLOC_DIV:
+    case MIR_ALLOC_MOD:
     case MIR_ALLOC_POW:
     case MIR_ALLOC_CMP:
     case MIR_ALLOC_AND:
     case MIR_ALLOC_OR:
     case MIR_ALLOC_FTOI:
     case MIR_ALLOC_ITOF:
+    case MIR_ALLOC_BTOI:
+    case MIR_ALLOC_ITOB:
+    case MIR_ALLOC_TRUNC32:
     case MIR_ALLOC_CALL:
         return 1;
     default:

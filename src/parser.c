@@ -120,9 +120,9 @@ static Expr *parse_primary(Parser *parser){
     if (match(parser, TOKEN_NUMBER))
         return located_expr(expr_number(token.start, token.length), token);
     if (match(parser, TOKEN_TRUE))
-        return located_expr(expr_number("1", 1), token);
+        return located_expr(expr_bool(1), token);
     if (match(parser, TOKEN_FALSE))
-        return located_expr(expr_number("0", 1), token);
+        return located_expr(expr_bool(0), token);
     if (match(parser, TOKEN_IDENT)){
         if (match(parser, TOKEN_LPAREN))
             return parse_call(parser, token);
@@ -188,7 +188,7 @@ static Expr *parse_factor(Parser *parser){
     Expr *left = parse_unary(parser);
     if (!left)
         return NULL;
-    while (check(parser, TOKEN_STAR) || check(parser, TOKEN_SLASH)){
+    while (check(parser, TOKEN_STAR) || check(parser, TOKEN_SLASH) || check(parser, TOKEN_PERCENT)){
         TokenKind op = parser->current.kind;
         Token operator = parser->current;
         advance(parser);
@@ -198,7 +198,7 @@ static Expr *parse_factor(Parser *parser){
             expr_free(left);
             return NULL;
         }
-        BinaryOp binary_op = (op == TOKEN_STAR) ? BINARY_MUL : BINARY_DIV;
+        BinaryOp binary_op = (op == TOKEN_STAR) ? BINARY_MUL : op == TOKEN_SLASH ? BINARY_DIV : BINARY_MOD;
         Expr *expr = located_expr(expr_binary(binary_op, left, right), operator);
         if (!expr){
             expr_free(left);
@@ -486,15 +486,17 @@ fail:
 
 /* If statement: if (expression) block [else (block | if)]; TOKEN_IF already consumed */
 static Stmt *parse_if(Parser *parser, Token token){
-    if (!match(parser, TOKEN_LPAREN)){
-        set_error_expected(parser, "'('");
-        return NULL;
-    }
+    int parenthesized = match(parser, TOKEN_LPAREN);
     Expr *condition = parser_parse_expression(parser);
     if (!condition)
         return NULL;
-    if (!match(parser, TOKEN_RPAREN) || !check(parser, TOKEN_LBRACE)){
-        set_error_expected(parser, "')' and '{'");
+    if (parenthesized && !match(parser, TOKEN_RPAREN)){
+        set_error_expected(parser, "')'");
+        expr_free(condition);
+        return NULL;
+    }
+    if (!check(parser, TOKEN_LBRACE)){
+        set_error_expected(parser, "'{'");
         expr_free(condition);
         return NULL;
     }
@@ -529,15 +531,17 @@ static Stmt *parse_if(Parser *parser, Token token){
 
 /* While statement: while (expression) block; TOKEN_WHILE already consumed */
 static Stmt *parse_while(Parser *parser, Token token){
-    if (!match(parser, TOKEN_LPAREN)){
-        set_error_expected(parser, "'('");
-        return NULL;
-    }
+    int parenthesized = match(parser, TOKEN_LPAREN);
     Expr *condition = parser_parse_expression(parser);
     if (!condition)
         return NULL;
-    if (!match(parser, TOKEN_RPAREN) || !check(parser, TOKEN_LBRACE)){
-        set_error_expected(parser, "')' and '{'");
+    if (parenthesized && !match(parser, TOKEN_RPAREN)){
+        set_error_expected(parser, "')'");
+        expr_free(condition);
+        return NULL;
+    }
+    if (!check(parser, TOKEN_LBRACE)){
+        set_error_expected(parser, "'{'");
         expr_free(condition);
         return NULL;
     }

@@ -16,7 +16,12 @@ static Expr *make_number(double value){
     return expr_number(buffer, (size_t)length);
 }
 static int number_value(const Expr *expr, double *value){
-    if (!expr || expr->kind != EXPR_NUMBER) return 0;
+    if (!expr) return 0;
+    if (expr->kind == EXPR_BOOL){
+        *value = expr->as.boolean.value ? 1.0 : 0.0;
+        return 1;
+    }
+    if (expr->kind != EXPR_NUMBER) return 0;
     char *end;
     errno = 0;
     double number = strtod(expr->as.number.lexeme, &end);
@@ -28,6 +33,8 @@ static int expr_equal(const Expr *a, const Expr *b){
     if (a == b) return 1;
     if (!a || !b || a->kind != b->kind) return 0;
     switch (a->kind){
+    case EXPR_BOOL:
+        return a->as.boolean.value == b->as.boolean.value;
     case EXPR_NUMBER:
         return strcmp(a->as.number.lexeme, b->as.number.lexeme) == 0;
     case EXPR_SYMBOL:
@@ -204,6 +211,8 @@ static Expr *simplify_call(const Expr *expr){
 static Expr *simplify_node(const Expr *expr){
     if (!expr) return NULL;
     switch (expr->kind){
+    case EXPR_BOOL:
+        return expr_bool(expr->as.boolean.value);
     case EXPR_NUMBER:
         return expr_number(expr->as.number.lexeme, strlen(expr->as.number.lexeme));
     case EXPR_SYMBOL:

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ir_validate.h"
@@ -110,7 +111,7 @@ static IrValidateStatus validate_function_metadata(const IrModule *module, const
     return IR_VALID_OK;
 }
 static int is_valid_binary_op(BinaryOp op){
-    return op >= BINARY_ADD && op <= BINARY_OR;
+    return op >= BINARY_ADD && op <= BINARY_MOD;
 }
 static int is_valid_unary_op(UnaryOp op){
     return op >= UNARY_POSITIVE && op <= UNARY_NOT;
@@ -197,12 +198,24 @@ static IrValidateStatus validate_instructions(const IrModule *module, const IrFu
             if (instruction->source1 < 0)
                 return IR_VALID_INVALID_INSTRUCTION;
             break;
+        case IR_TRUNC32:
+            if (instruction->destination < 0 || instruction->source1 < 0)
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
         case IR_CAST:
             if (instruction->destination < 0 || instruction->source1 < 0)
                 return IR_VALID_INVALID_INSTRUCTION;
             if (instruction->is_int != 0 && instruction->is_int != 1)
                 return IR_VALID_INVALID_INSTRUCTION;
+            if (instruction->is_bool != 0 && instruction->is_bool != 1)
+                return IR_VALID_INVALID_INSTRUCTION;
+            if (instruction->is_int && instruction->is_bool)
+                return IR_VALID_INVALID_INSTRUCTION;
             if (instruction->source_is_int != 0 && instruction->source_is_int != 1)
+                return IR_VALID_INVALID_INSTRUCTION;
+            if (instruction->source_is_bool != 0 && instruction->source_is_bool != 1)
+                return IR_VALID_INVALID_INSTRUCTION;
+            if (instruction->source_is_int && instruction->source_is_bool)
                 return IR_VALID_INVALID_INSTRUCTION;
             break;
         default:
@@ -418,6 +431,7 @@ static int instruction_definition(const IrInstruction *instruction){
     case IR_BINARY:
     case IR_CALL:
     case IR_CAST:
+    case IR_TRUNC32:
         return instruction->destination;
     default:
         return -1;
@@ -441,6 +455,7 @@ static IrValidateStatus collect_temps(const IrFunction *function, int **ids_out,
         case IR_BRANCH:
         case IR_RETURN:
         case IR_CAST:
+        case IR_TRUNC32:
             if (status == IR_VALID_OK)
                 status = push_temp(&ids, &count, &capacity, instruction->source1);
             break;
@@ -498,6 +513,7 @@ static int all_uses_defined(const IrInstruction *instruction, const int *ids, si
     case IR_BRANCH:
     case IR_RETURN:
     case IR_CAST:
+    case IR_TRUNC32:
         return use_is_defined_in(ids, id_count, in_bits, instruction->source1);
     case IR_BINARY:
         return use_is_defined_in(ids, id_count, in_bits, instruction->source1) &&
@@ -741,6 +757,12 @@ static IrValidateStatus validate_variable_bindings(const IrFunction *function, I
  * wrong (the per-function result slot is the one temp legitimately
  * rewritten, always with the function's own return kind). Checks
  * only fire when both sides are known. */
+static int ir_instruction_kind(const IrInstruction *instruction){
+    return instruction->is_bool ? 2 : instruction->is_int ? 1 : 0;
+}
+static int ir_instruction_source_kind(const IrInstruction *instruction){
+    return instruction->source_is_bool ? 2 : instruction->source_is_int ? 1 : 0;
+}
 static IrValidateStatus validate_kinds(const IrModule *module, const IrFunction *function, IrValidateDiagnostic *diag){
     int *ids = NULL;
     size_t id_count = 0;
@@ -774,6 +796,7 @@ static IrValidateStatus validate_kinds(const IrModule *module, const IrFunction 
                 source2_kind = temp_kind[col];
         }
         int bad = 0;
+        int ikind = ir_instruction_kind(instruction);
         switch (instruction->op){
         case IR_LOAD:
         case IR_STORE:
@@ -801,59 +824,74 @@ static IrValidateStatus validate_kinds(const IrModule *module, const IrFunction 
                 }
                 slot = (int)var_count++;
                 var_ids[slot] = instruction->variable_id;
-                var_kind[slot] = instruction->is_int;
-            } else if (var_kind[slot] != instruction->is_int) {
+                var_kind[slot] = ikind;
+            } else if (var_kind[slot] != ikind) {
                 bad = 1;
             }
             if (instruction->op == IR_LOAD)
                 break;
-            if (source_kind >= 0 && source_kind != instruction->is_int)
+            if (source_kind >= 0 && source_kind != ikind)
                 bad = 1;
             break;
         }
         case IR_MOV:
-            if (source_kind >= 0 && source_kind != instruction->is_int)
+            if (source_kind >= 0 && source_kind != ikind)
+                bad = 1;
+            break;
+        case IR_TRUNC32:
+            if (ikind != 1)
+                bad = 1;
+            if (source_kind >= 0 && source_kind != 1)
                 bad = 1;
             break;
         case IR_CAST:
-            if (source_kind >= 0 && source_kind != instruction->source_is_int)
+            if (source_kind >= 0 && source_kind != ir_instruction_source_kind(instruction))
                 bad = 1;
             break;
         case IR_UNARY:
             if (instruction->unary_op == UNARY_NEGATIVE){
-                if (source_kind >= 0 && source_kind != instruction->is_int)
+                if (source_kind >= 0 && source_kind != ikind)
+                    bad = 1;
+                if (ikind == 2)
                     bad = 1;
             } else if (instruction->unary_op == UNARY_NOT){
-                if (instruction->is_int != 0)
+                if (ikind != 0 && ikind != 2)
                     bad = 1;
             }
             break;
         case IR_BINARY:
             if (instruction->binary_op == BINARY_ADD || instruction->binary_op == BINARY_SUB ||
-                instruction->binary_op == BINARY_MUL || instruction->binary_op == BINARY_DIV){
-                if (source_kind >= 0 && source_kind != instruction->is_int)
+                instruction->binary_op == BINARY_MUL || instruction->binary_op == BINARY_DIV ||
+                instruction->binary_op == BINARY_MOD){
+                if (ikind == 2)
                     bad = 1;
-                if (source2_kind >= 0 && source2_kind != instruction->is_int)
+                if (source_kind >= 0 && source_kind != ikind)
+                    bad = 1;
+                if (source2_kind >= 0 && source2_kind != ikind)
                     bad = 1;
             } else if (instruction->binary_op == BINARY_POW){
                 if ((source_kind >= 0 && source_kind != 0) || (source2_kind >= 0 && source2_kind != 0))
                     bad = 1;
-                if (instruction->is_int != 0)
+                if (ikind != 0)
                     bad = 1;
             } else if (instruction->binary_op == BINARY_EQ || instruction->binary_op == BINARY_NE ||
                        instruction->binary_op == BINARY_LT || instruction->binary_op == BINARY_LE ||
                        instruction->binary_op == BINARY_GT || instruction->binary_op == BINARY_GE){
                 if (source_kind >= 0 && source2_kind >= 0 && source_kind != source2_kind)
                     bad = 1;
-                if (instruction->is_int != 0)
+                if (ikind != 0 && ikind != 2)
                     bad = 1;
             } else if (instruction->binary_op == BINARY_AND || instruction->binary_op == BINARY_OR){
-                if (instruction->is_int != 0)
+                if (ikind != 0 && ikind != 2)
+                    bad = 1;
+                if (source_kind >= 0 && source_kind != ikind)
+                    bad = 1;
+                if (source2_kind >= 0 && source2_kind != ikind)
                     bad = 1;
             }
             break;
         case IR_RETURN:
-            if (source_kind >= 0 && source_kind != instruction->is_int)
+            if (source_kind >= 0 && source_kind != ikind)
                 bad = 1;
             break;
         default:
@@ -875,10 +913,10 @@ static IrValidateStatus validate_kinds(const IrModule *module, const IrFunction 
         if (definition >= 0){
             int col = temp_column(ids, id_count, definition);
             if (col >= 0){
-                if (temp_kind[col] >= 0 && temp_kind[col] != instruction->is_int)
+                if (temp_kind[col] >= 0 && temp_kind[col] != ikind)
                     temp_kind[col] = -1;
                 else
-                    temp_kind[col] = instruction->is_int;
+                    temp_kind[col] = ikind;
             }
         }
     }
