@@ -197,6 +197,14 @@ static IrValidateStatus validate_instructions(const IrModule *module, const IrFu
             if (instruction->source1 < 0)
                 return IR_VALID_INVALID_INSTRUCTION;
             break;
+        case IR_CAST:
+            if (instruction->destination < 0 || instruction->source1 < 0)
+                return IR_VALID_INVALID_INSTRUCTION;
+            if (instruction->is_int != 0 && instruction->is_int != 1)
+                return IR_VALID_INVALID_INSTRUCTION;
+            if (instruction->source_is_int != 0 && instruction->source_is_int != 1)
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
         default:
             return IR_VALID_INVALID_INSTRUCTION;
         }
@@ -409,6 +417,7 @@ static int instruction_definition(const IrInstruction *instruction){
     case IR_UNARY:
     case IR_BINARY:
     case IR_CALL:
+    case IR_CAST:
         return instruction->destination;
     default:
         return -1;
@@ -431,6 +440,7 @@ static IrValidateStatus collect_temps(const IrFunction *function, int **ids_out,
         case IR_UNARY:
         case IR_BRANCH:
         case IR_RETURN:
+        case IR_CAST:
             if (status == IR_VALID_OK)
                 status = push_temp(&ids, &count, &capacity, instruction->source1);
             break;
@@ -487,6 +497,7 @@ static int all_uses_defined(const IrInstruction *instruction, const int *ids, si
     case IR_UNARY:
     case IR_BRANCH:
     case IR_RETURN:
+    case IR_CAST:
         return use_is_defined_in(ids, id_count, in_bits, instruction->source1);
     case IR_BINARY:
         return use_is_defined_in(ids, id_count, in_bits, instruction->source1) &&
@@ -723,6 +734,160 @@ static IrValidateStatus validate_variable_bindings(const IrFunction *function, I
     free(labels);
     return status;
 }
+
+/* Kind consistency for the integer/float distinction. A kind is
+ * "known" once a defining instruction or a variable access fixes it;
+ * redefinition with a different kind makes it unknown rather than
+ * wrong (the per-function result slot is the one temp legitimately
+ * rewritten, always with the function's own return kind). Checks
+ * only fire when both sides are known. */
+static IrValidateStatus validate_kinds(const IrModule *module, const IrFunction *function, IrValidateDiagnostic *diag){
+    int *ids = NULL;
+    size_t id_count = 0;
+    IrValidateStatus status = collect_temps(function, &ids, &id_count);
+    if (status != IR_VALID_OK)
+        return status;
+    int *temp_kind = malloc((id_count ? id_count : 1) * sizeof(*temp_kind));
+    int *var_ids = NULL;
+    int *var_kind = NULL;
+    size_t var_count = 0;
+    size_t var_capacity = 0;
+    if (!temp_kind){
+        free(ids);
+        return IR_VALID_OUT_OF_MEMORY;
+    }
+    for (size_t i = 0; i < id_count; i++)
+        temp_kind[i] = -1;
+    for (size_t idx = 0; idx < function->instruction_count; idx++){
+        const IrInstruction *instruction = &function->instructions[idx];
+        int definition = instruction_definition(instruction);
+        int source_kind = -1;
+        int source2_kind = -1;
+        if (instruction->source1 >= 0){
+            int col = temp_column(ids, id_count, instruction->source1);
+            if (col >= 0)
+                source_kind = temp_kind[col];
+        }
+        if (instruction->source2 >= 0){
+            int col = temp_column(ids, id_count, instruction->source2);
+            if (col >= 0)
+                source2_kind = temp_kind[col];
+        }
+        int bad = 0;
+        switch (instruction->op){
+        case IR_LOAD:
+        case IR_STORE:
+        case IR_DECLARE: {
+            int slot = -1;
+            for (size_t v = 0; v < var_count; v++){
+                if (var_ids[v] == instruction->variable_id)
+                    slot = (int)v;
+            }
+            if (slot < 0){
+                if (var_count == var_capacity){
+                    size_t next = var_capacity ? var_capacity * 2 : 8;
+                    int *new_ids = realloc(var_ids, next * sizeof(*new_ids));
+                    int *new_kinds = realloc(var_kind, next * sizeof(*new_kinds));
+                    if (!new_ids || !new_kinds){
+                        free(new_ids ? new_ids : var_ids);
+                        free(new_kinds ? new_kinds : var_kind);
+                        free(temp_kind);
+                        free(ids);
+                        return IR_VALID_OUT_OF_MEMORY;
+                    }
+                    var_ids = new_ids;
+                    var_kind = new_kinds;
+                    var_capacity = next;
+                }
+                slot = (int)var_count++;
+                var_ids[slot] = instruction->variable_id;
+                var_kind[slot] = instruction->is_int;
+            } else if (var_kind[slot] != instruction->is_int) {
+                bad = 1;
+            }
+            if (instruction->op == IR_LOAD)
+                break;
+            if (source_kind >= 0 && source_kind != instruction->is_int)
+                bad = 1;
+            break;
+        }
+        case IR_MOV:
+            if (source_kind >= 0 && source_kind != instruction->is_int)
+                bad = 1;
+            break;
+        case IR_CAST:
+            if (source_kind >= 0 && source_kind != instruction->source_is_int)
+                bad = 1;
+            break;
+        case IR_UNARY:
+            if (instruction->unary_op == UNARY_NEGATIVE){
+                if (source_kind >= 0 && source_kind != instruction->is_int)
+                    bad = 1;
+            } else if (instruction->unary_op == UNARY_NOT){
+                if (instruction->is_int != 0)
+                    bad = 1;
+            }
+            break;
+        case IR_BINARY:
+            if (instruction->binary_op == BINARY_ADD || instruction->binary_op == BINARY_SUB ||
+                instruction->binary_op == BINARY_MUL || instruction->binary_op == BINARY_DIV){
+                if (source_kind >= 0 && source_kind != instruction->is_int)
+                    bad = 1;
+                if (source2_kind >= 0 && source2_kind != instruction->is_int)
+                    bad = 1;
+            } else if (instruction->binary_op == BINARY_POW){
+                if ((source_kind >= 0 && source_kind != 0) || (source2_kind >= 0 && source2_kind != 0))
+                    bad = 1;
+                if (instruction->is_int != 0)
+                    bad = 1;
+            } else if (instruction->binary_op == BINARY_EQ || instruction->binary_op == BINARY_NE ||
+                       instruction->binary_op == BINARY_LT || instruction->binary_op == BINARY_LE ||
+                       instruction->binary_op == BINARY_GT || instruction->binary_op == BINARY_GE){
+                if (source_kind >= 0 && source2_kind >= 0 && source_kind != source2_kind)
+                    bad = 1;
+                if (instruction->is_int != 0)
+                    bad = 1;
+            } else if (instruction->binary_op == BINARY_AND || instruction->binary_op == BINARY_OR){
+                if (instruction->is_int != 0)
+                    bad = 1;
+            }
+            break;
+        case IR_RETURN:
+            if (source_kind >= 0 && source_kind != instruction->is_int)
+                bad = 1;
+            break;
+        default:
+            break;
+        }
+        if (bad){
+            if (diag){
+                diag->instruction_index = idx;
+                diag->line = instruction->line;
+                diag->column = instruction->column;
+            }
+            free(var_ids);
+            free(var_kind);
+            free(temp_kind);
+            free(ids);
+            (void)module;
+            return IR_VALID_INVALID_INSTRUCTION;
+        }
+        if (definition >= 0){
+            int col = temp_column(ids, id_count, definition);
+            if (col >= 0){
+                if (temp_kind[col] >= 0 && temp_kind[col] != instruction->is_int)
+                    temp_kind[col] = -1;
+                else
+                    temp_kind[col] = instruction->is_int;
+            }
+        }
+    }
+    free(var_ids);
+    free(var_kind);
+    free(temp_kind);
+    free(ids);
+    return IR_VALID_OK;
+}
 IrValidateStatus ir_validate_diag(const IrModule *module, IrValidateDiagnostic *diagnostic){
     if (diagnostic){
         memset(diagnostic, 0, sizeof(*diagnostic));
@@ -773,6 +938,12 @@ IrValidateStatus ir_validate_diag(const IrModule *module, IrValidateDiagnostic *
             return status;
         }
         status = validate_variable_bindings(&module->functions[i], diagnostic);
+        if (status != IR_VALID_OK){
+            if (diagnostic)
+                diagnostic->status = status;
+            return status;
+        }
+        status = validate_kinds(module, &module->functions[i], diagnostic);
         if (status != IR_VALID_OK){
             if (diagnostic)
                 diagnostic->status = status;

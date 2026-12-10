@@ -15,6 +15,9 @@
 static unsigned long loop_iterations;
 
 typedef double (*MathFunction)(double);
+static double builtin_identity(double value){
+    return value;
+}
 static double builtin_print(double value){
     printf("%.17g\n", value);
     fflush(stdout);
@@ -53,7 +56,9 @@ static const BuiltinFunction builtins[] = {
     {"floor", floor},
     {"ceil", ceil},
     {"round", round},
-    {"print", builtin_print}
+    {"print", builtin_print},
+    {"to_i64", trunc},
+    {"to_f64", builtin_identity}
 };
 
 int eval_is_builtin_function(const char *name){
@@ -70,6 +75,56 @@ int eval_is_builtin_function(const char *name){
 static EvalStatus eval_node(const Expr *expr, const Environment *env, double *result, unsigned depth);
 static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double *result, unsigned depth);
 
+static int expr_is_int_literal_like(const Expr *expr){
+    if (!expr)
+        return 0;
+    switch (expr->kind){
+    case EXPR_NUMBER:
+        return expr->as.number.lexeme && !strchr(expr->as.number.lexeme, '.') &&
+               !strchr(expr->as.number.lexeme, 'e') && !strchr(expr->as.number.lexeme, 'E');
+    case EXPR_UNARY:
+        return expr->as.unary.op == UNARY_NEGATIVE && expr_is_int_literal_like(expr->as.unary.operand);
+    case EXPR_BINARY:
+        if (expr->as.binary.op == BINARY_ADD || expr->as.binary.op == BINARY_SUB ||
+            expr->as.binary.op == BINARY_MUL || expr->as.binary.op == BINARY_DIV)
+            return expr_is_int_literal_like(expr->as.binary.left) && expr_is_int_literal_like(expr->as.binary.right);
+        return 0;
+    default:
+        return 0;
+    }
+}
+static int expr_is_typed_int(const Expr *expr, const Environment *env){
+    if (!expr)
+        return 0;
+    switch (expr->kind){
+    case EXPR_SYMBOL:
+        return environment_is_int_var(env, expr->as.symbol.name) == 1;
+    case EXPR_UNARY:
+        return expr->as.unary.op == UNARY_NEGATIVE && expr_is_typed_int(expr->as.unary.operand, env);
+    case EXPR_BINARY:
+        if (expr->as.binary.op == BINARY_ADD || expr->as.binary.op == BINARY_SUB ||
+            expr->as.binary.op == BINARY_MUL || expr->as.binary.op == BINARY_DIV)
+            return expr_is_typed_int(expr->as.binary.left, env) && expr_is_typed_int(expr->as.binary.right, env);
+        return 0;
+    case EXPR_CALL: {
+        if (strcmp(expr->as.call.name, "to_i64") == 0)
+            return 1;
+        const FunctionEntry *function = environment_get_function(env, expr->as.call.name);
+        return function && function->return_type == SYM_TYPE_I64;
+    }
+    default:
+        return 0;
+    }
+}
+static int int_mode_for_binary(const Expr *expr, const Environment *env){
+    int left_typed = expr_is_typed_int(expr->as.binary.left, env);
+    int right_typed = expr_is_typed_int(expr->as.binary.right, env);
+    if (!left_typed && !right_typed)
+        return 0;
+    int left_ok = left_typed || expr_is_int_literal_like(expr->as.binary.left);
+    int right_ok = right_typed || expr_is_int_literal_like(expr->as.binary.right);
+    return left_ok && right_ok;
+}
 static EvalStatus eval_call(const Expr *expr, const Environment *env, double *result, unsigned depth){
     const char *name = expr->as.call.name;
     size_t count = expr->as.call.argument_count;
@@ -131,15 +186,23 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
             environment_free(&local);
             return status;
         }
-        if (!environment_set(&local, function->parameters[i], argument)){
+        int param_is_int = function->parameter_types &&
+            function->parameter_types[i] == SYM_TYPE_I64;
+        int stored = param_is_int
+            ? environment_set_int(&local, function->parameters[i], (int64_t)argument)
+            : environment_set(&local, function->parameters[i], argument);
+        if (!stored){
             environment_free(&local);
             return EVAL_OUT_OF_MEMORY;
         }
     }
     EvalStatus status = eval_statement_node(function->body, &local, result, depth);
     environment_free(&local);
-    if (status == EVAL_RETURN)
+    if (status == EVAL_RETURN){
+        if (function->return_type == SYM_TYPE_I64)
+            *result = (double)(int64_t)*result;
         return EVAL_OK;
+    }
     return status;
 }
 
@@ -167,6 +230,11 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
         EvalStatus status = eval_node(expr->as.unary.operand, env, &value, depth + 1);
         if (status != EVAL_OK)
             return status;
+        if (expr->as.unary.op == UNARY_NEGATIVE && expr_is_typed_int(expr->as.unary.operand, env)){
+            int64_t operand = (int64_t)value;
+            *result = (double)(int64_t)(0ULL - (uint64_t)operand);
+            return EVAL_OK;
+        }
         if (expr->as.unary.op == UNARY_NEGATIVE)
             value = -value;
         else if (expr->as.unary.op == UNARY_NOT)
@@ -192,6 +260,34 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
         status = eval_node(expr->as.binary.right, env, &right, depth + 1);
         if (status != EVAL_OK)
             return status;
+        if (int_mode_for_binary(expr, env) &&
+            expr->as.binary.op != BINARY_AND && expr->as.binary.op != BINARY_OR &&
+            expr->as.binary.op != BINARY_POW){
+            int64_t ileft = (int64_t)left;
+            int64_t iright = (int64_t)right;
+            int64_t ivalue = 0;
+            switch (expr->as.binary.op){
+            case BINARY_ADD: ivalue = (int64_t)((uint64_t)ileft + (uint64_t)iright); break;
+            case BINARY_SUB: ivalue = (int64_t)((uint64_t)ileft - (uint64_t)iright); break;
+            case BINARY_MUL: ivalue = (int64_t)((uint64_t)ileft * (uint64_t)iright); break;
+            case BINARY_DIV:
+                if (iright == 0)
+                    return EVAL_DIVISION_BY_ZERO;
+                if (ileft == INT64_MIN && iright == -1)
+                    return EVAL_MATH_ERROR;
+                ivalue = ileft / iright;
+                break;
+            case BINARY_EQ: ivalue = ileft == iright ? 1 : 0; break;
+            case BINARY_NE: ivalue = ileft != iright ? 1 : 0; break;
+            case BINARY_LT: ivalue = ileft < iright ? 1 : 0; break;
+            case BINARY_LE: ivalue = ileft <= iright ? 1 : 0; break;
+            case BINARY_GT: ivalue = ileft > iright ? 1 : 0; break;
+            case BINARY_GE: ivalue = ileft >= iright ? 1 : 0; break;
+            default: return EVAL_INVALID_EXPRESSION;
+            }
+            *result = (double)ivalue;
+            return EVAL_OK;
+        }
         double value;
         switch (expr->as.binary.op){
         case BINARY_ADD:
@@ -276,13 +372,22 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         EvalStatus status = eval_node(stmt->as.let.initializer, env, &value, depth);
         if (status != EVAL_OK)
             return status;
+        if (stmt->as.let.type == SYM_TYPE_I64){
+            int64_t ivalue = (int64_t)value;
+            if (!environment_set_int(env, stmt->as.let.name, ivalue))
+                return EVAL_OUT_OF_MEMORY;
+            *result = (double)ivalue;
+            return EVAL_OK;
+        }
+        if (stmt->as.let.type != SYM_TYPE_INVALID && stmt->as.let.type != SYM_TYPE_F64)
+            return EVAL_INVALID_EXPRESSION;
         if (!environment_set(env, stmt->as.let.name, value))
             return EVAL_OUT_OF_MEMORY;
         *result = value;
         return EVAL_OK;
     }
     case STMT_FUNCTION:
-        if (!environment_set_function(env, stmt->as.function.name, stmt->as.function.parameters, stmt->as.function.parameter_count, stmt->as.function.body))
+        if (!environment_set_function_typed(env, stmt->as.function.name, stmt->as.function.parameters, stmt->as.function.parameter_types, stmt->as.function.parameter_count, stmt->as.function.return_type, stmt->as.function.body))
             return EVAL_OUT_OF_MEMORY;
         *result = 0.0;
         return EVAL_OK;
@@ -298,7 +403,7 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         for (size_t i = 0; i < stmt->as.block.statement_count; i++){
             const Stmt *child = stmt->as.block.statements[i];
             if (child && child->kind == STMT_FUNCTION){
-                if (!environment_set_function(&local, child->as.function.name, child->as.function.parameters, child->as.function.parameter_count, child->as.function.body)){
+                if (!environment_set_function_typed(&local, child->as.function.name, child->as.function.parameters, child->as.function.parameter_types, child->as.function.parameter_count, child->as.function.return_type, child->as.function.body)){
                     status = EVAL_OUT_OF_MEMORY;
                     break;
                 }
@@ -331,6 +436,13 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         EvalStatus status = eval_node(stmt->as.assign.value, env, &value, depth);
         if (status != EVAL_OK)
             return status;
+        if (environment_is_int_var(env, stmt->as.assign.name) == 1){
+            int64_t ivalue = (int64_t)value;
+            if (!environment_assign_int(env, stmt->as.assign.name, ivalue))
+                return EVAL_UNDEFINED_SYMBOL;
+            *result = (double)ivalue;
+            return EVAL_OK;
+        }
         if (!environment_assign(env, stmt->as.assign.name, value))
             return EVAL_UNDEFINED_SYMBOL;
         *result = value;

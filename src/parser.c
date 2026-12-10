@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "parser.h"
+#include "sym_types.h"
 
 static void advance(Parser *parser){
     parser->current = lexer_next_token(parser->lexer);
@@ -333,11 +334,27 @@ static void free_parameters(char **parameters, size_t count){
     free(parameters);
 }
 
+static int parse_type_name(Parser *parser, SymType *out){
+    if (!check(parser, TOKEN_IDENT)){
+        set_error_expected(parser, "type name");
+        return 0;
+    }
+    Token token = parser->current;
+    SymType type = sym_type_from_name(token.start, token.length);
+    if (type == SYM_TYPE_INVALID){
+        set_error_expected(parser, "built-in type name");
+        return 0;
+    }
+    *out = type;
+    advance(parser);
+    return 1;
+}
 static Stmt *parse_function(Parser *parser){
     Token name = parser->current;
     if (!match(parser, TOKEN_IDENT) || !match(parser, TOKEN_LPAREN))
         return NULL;
     char **parameters = NULL;
+    SymType *parameter_types = NULL;
     size_t count = 0;
     if (!check(parser, TOKEN_RPAREN)){
         while (1){
@@ -365,14 +382,35 @@ static Stmt *parse_function(Parser *parser){
                 goto fail;
             }
             parameters = items;
-            parameters[count++] = parameter;
+            parameters[count] = parameter;
+            count++;
             advance(parser);
+            SymType parameter_type = SYM_TYPE_INVALID;
+            if (match(parser, TOKEN_COLON)){
+                if (!check(parser, TOKEN_IDENT))
+                    goto fail;
+                Token type_token = parser->current;
+                parameter_type = sym_type_from_name(type_token.start, type_token.length);
+                if (parameter_type == SYM_TYPE_INVALID)
+                    goto fail;
+                advance(parser);
+            }
+            SymType *type_items = realloc(parameter_types, count * sizeof(*parameter_types));
+            if (!type_items)
+                goto fail;
+            parameter_types = type_items;
+            parameter_types[count - 1] = parameter_type;
             if (!match(parser, TOKEN_COMMA))
                 break;
         }
     }
     if (!match(parser, TOKEN_RPAREN))
         goto fail;
+    SymType return_type = SYM_TYPE_INVALID;
+    if (match(parser, TOKEN_ARROW)){
+        if (!parse_type_name(parser, &return_type))
+            goto fail;
+    }
     Stmt *body = NULL;
     if (match(parser, TOKEN_ASSIGN)){
         Expr *expression = parser_parse_expression(parser);
@@ -395,10 +433,14 @@ static Stmt *parse_function(Parser *parser){
         stmt_free(body);
         goto fail;
     }
+    stmt->as.function.parameter_types = parameter_types;
+    parameter_types = NULL;
+    stmt->as.function.return_type = return_type;
     match(parser, TOKEN_SEMICOLON);
     return stmt;
 fail:
     set_error(parser, "malformed function declaration");
+    free(parameter_types);
     free_parameters(parameters, count);
     return NULL;
 }
@@ -553,14 +595,25 @@ Stmt *parser_parse_statement(Parser *parser){
         return parse_function(parser);
     if (match(parser, TOKEN_LET)){
         Token name = parser->current;
-        if (!match(parser, TOKEN_IDENT) || !match(parser, TOKEN_ASSIGN)){
-            set_error_expected(parser, "identifier and '='");
+        if (!match(parser, TOKEN_IDENT)){
+            set_error_expected(parser, "identifier");
+            return NULL;
+        }
+        SymType let_type = SYM_TYPE_INVALID;
+        if (match(parser, TOKEN_COLON)){
+            if (!parse_type_name(parser, &let_type))
+                return NULL;
+        }
+        if (!match(parser, TOKEN_ASSIGN)){
+            set_error_expected(parser, "'='");
             return NULL;
         }
         Expr *initializer = parser_parse_expression(parser);
         if (!initializer)
             return NULL;
         Stmt *stmt = located_stmt(stmt_let(name.start, name.length, initializer), name);
+        if (stmt)
+            stmt->as.let.type = let_type;
         if (!stmt)
             expr_free(initializer);
         match(parser, TOKEN_SEMICOLON);

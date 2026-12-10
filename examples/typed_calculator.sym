@@ -1,0 +1,1 @@
+{ fn tax(amount: i64, rate: i64) -> i64 { return amount * rate } let subtotal: i64 = 1000; let total: i64 = subtotal + tax(subtotal, 1); to_f64(total) / 10 }

@@ -33,7 +33,10 @@ static const char *binary_symbol(BinaryOp op){
 static void print_instruction(FILE *stream, const IrInstruction *instruction){
     switch (instruction->op){
     case IR_CONST:
-        fprintf(stream, "    %%%d = const %.17g\n", instruction->destination, instruction->constant_value);
+        if (instruction->is_int)
+            fprintf(stream, "    %%%d = const_int %lld\n", instruction->destination, (long long)instruction->int_value);
+        else
+            fprintf(stream, "    %%%d = const %.17g\n", instruction->destination, instruction->constant_value);
         break;
     case IR_LOAD:
         fprintf(stream, "    %%%d = load %s#%d\n", instruction->destination, instruction->name ? instruction->name : "?", instruction->variable_id);
@@ -74,6 +77,10 @@ static void print_instruction(FILE *stream, const IrInstruction *instruction){
         break;
     case IR_MOV:
         fprintf(stream, "    %%%d = mov %%%d\n", instruction->destination, instruction->source1);
+        break;
+    case IR_CAST:
+        fprintf(stream, "    %%%d = cast%s %%%d\n", instruction->destination,
+                instruction->is_int ? "_to_int" : "_to_float", instruction->source1);
         break;
     }
 }

@@ -1,0 +1,126 @@
+/*
+ * Copyright (c) 2026, Voctl
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "eval.h"
+#include "ir_interpreter.h"
+#include "ir_lower.h"
+#include "mir_interpreter.h"
+#include "mir_lower.h"
+#include "parser.h"
+#include "sym_types.h"
+#include "tokenizer.h"
+#include "typecheck.h"
+static Stmt *parse_stmt(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    return stmt;
+}
+static void check_typecheck(const char *source, TypecheckStatus expected){
+    Stmt *stmt = parse_stmt(source);
+    TypeDiagnostic diag;
+    TypecheckStatus status = typecheck_statement(stmt, &diag);
+    if (status != expected)
+        fprintf(stderr, "TYPEFAIL %s got=%d exp=%d expected_type=%s actual_type=%s\n",
+                source, (int)status, (int)expected,
+                sym_type_name(diag.expected), sym_type_name(diag.actual));
+    assert(status == expected);
+    stmt_free(stmt);
+}
+static void check_three(const char *source, double expected){
+    Stmt *stmt = parse_stmt(source);
+    TypeDiagnostic diag;
+    assert(typecheck_statement(stmt, &diag) == TYPECHECK_OK);
+    Environment env;
+    environment_init(&env);
+    double ast_result = 0.0;
+    EvalStatus ast_status = eval_statement(stmt, &env, &ast_result);
+    environment_free(&env);
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    double ir_result = 0.0;
+    IrInterpreterStatus ir_status = ir_interpret(module, &ir_result);
+    MirModule *mir = NULL;
+    assert(mir_lower(module, &mir) == MIR_LOWER_OK);
+    double mir_result = 0.0;
+    MirInterpreterStatus mir_status = mir_interpret(mir, &mir_result);
+    if (!(ast_status == EVAL_OK && ir_status == IR_INTERPRETER_OK &&
+          mir_status == MIR_INTERPRETER_OK && ast_result == expected &&
+          ir_result == expected && mir_result == expected))
+        fprintf(stderr, "TRIPLEFAIL %s ast=%f/%d ir=%f/%d mir=%f/%d exp=%f\n",
+                source, ast_result, (int)ast_status, ir_result, (int)ir_status,
+                mir_result, (int)mir_status, expected);
+    assert(ast_status == EVAL_OK);
+    assert(ir_status == IR_INTERPRETER_OK);
+    assert(mir_status == MIR_INTERPRETER_OK);
+    assert(ast_result == expected);
+    assert(ir_result == expected);
+    assert(mir_result == expected);
+    mir_module_free(mir);
+    ir_module_free(module);
+    stmt_free(stmt);
+}
+static void test_type_names(void){
+    assert(sym_type_from_name("i64", 3) == SYM_TYPE_I64);
+    assert(sym_type_from_name("f64", 3) == SYM_TYPE_F64);
+    assert(sym_type_from_name("u32", 3) == SYM_TYPE_U32);
+    assert(sym_type_from_name("nope", 4) == SYM_TYPE_INVALID);
+    assert(sym_type_is_integer(SYM_TYPE_U64));
+    assert(sym_type_is_signed(SYM_TYPE_I32));
+    assert(!sym_type_is_signed(SYM_TYPE_U32));
+    assert(sym_type_is_float(SYM_TYPE_F32));
+    assert(sym_type_size(SYM_TYPE_I64) == 8);
+    assert(sym_type_size(SYM_TYPE_I16) == 2);
+    assert(sym_type_lowering_supported(SYM_TYPE_I64));
+    assert(!sym_type_lowering_supported(SYM_TYPE_I32));
+}
+static void test_typechecking(void){
+    check_typecheck("{ let x: i64 = 5; x }", TYPECHECK_OK);
+    check_typecheck("{ let x: i64 = 5.5; x }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let x: f64 = 5; x }", TYPECHECK_OK);
+    check_typecheck("{ let x: f64 = 5; let y: i64 = x; y }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ fn add(a: i64, b: i64) -> i64 { return a + b } add(1, 2) }", TYPECHECK_OK);
+    check_typecheck("{ fn add(a: i64) -> i64 { return a } add(1.5) }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ fn f(a: i64) -> i64 { return a } f(1, 2) }", TYPECHECK_WRONG_ARGUMENT_COUNT);
+    check_typecheck("{ fn f() -> i64 { return 1.5 } f() }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ fn f() -> i64 { return 1 } let x: f64 = f(); x }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let x: i64 = to_i64(1.9); x }", TYPECHECK_OK);
+    check_typecheck("{ let x: i32 = 5; x }", TYPECHECK_UNSUPPORTED_TYPE);
+    check_typecheck("{ fn f(a: u8) -> i64 { return 1 } f(1) }", TYPECHECK_UNSUPPORTED_TYPE);
+    check_typecheck("{ let x = 1.5; let y: i64 = x; y }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let x: i64 = 1; x = 2.5 }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let x: i64 = 1; x = 2; x }", TYPECHECK_OK);
+    /* Legacy unannotated programs keep working unchanged. */
+    check_typecheck("{ let x = 7 / 2; x }", TYPECHECK_OK);
+    check_typecheck("{ fn f(a) { return a + 1 } f(2.5) }", TYPECHECK_OK);
+    check_typecheck("{ y }", TYPECHECK_UNDEFINED_VARIABLE);
+    check_typecheck("{ nosuch(1) }", TYPECHECK_UNDEFINED_FUNCTION);
+}
+static void test_typed_execution(void){
+    check_three("{ let x: i64 = 7 / 2; to_f64(x) }", 3);
+    check_three("{ let x = 7 / 2; x }", 3.5);
+    check_three("{ fn add(a: i64, b: i64) -> i64 { return a + b } to_f64(add(40, 2)) }", 42);
+    check_three("{ fn f(n: i64) -> i64 { if (n <= 1) { return 1 } return n * f(n - 1) } to_f64(f(6)) }", 720);
+    check_three("{ let s: i64 = 0; let i: i64 = 1; while (i <= 10) { s = s + i; i = i + 1 } to_f64(s) }", 55);
+    check_three("{ fn neg(x: i64) -> i64 { return -x } to_f64(neg(5)) }", -5);
+    check_three("{ fn cmp(a: i64, b: i64) -> i64 { if (a < b) { return 1 } return 0 } to_f64(cmp(3, 4)) }", 1);
+    check_three("{ let x: i64 = to_i64(2.9); to_f64(x) }", 2);
+    check_three("{ let x: f64 = to_f64(3) + 0.5; x }", 3.5);
+}
+int main(void){
+    test_type_names();
+    test_typechecking();
+    test_typed_execution();
+    puts("typed tests passed");
+    return 0;
+}

@@ -5,6 +5,7 @@
 #ifndef AST_H
 #define AST_H
 #include <stddef.h>
+#include "sym_types.h"
 typedef enum {
     EXPR_NUMBER,
     EXPR_SYMBOL,
@@ -69,11 +70,14 @@ struct Stmt {
         struct {
             char *name;
             Expr *initializer;
+            SymType type;
         } let;
         struct {
             char *name;
             char **parameters;
             size_t parameter_count;
+            SymType *parameter_types;
+            SymType return_type;
             Stmt *body;
         } function;
         struct {

@@ -110,6 +110,9 @@ static void test_compile_and_run(void){
     compile_and_run(compiler, "sym_driver_fib_calls.sym", "{ fn fib(n) { if (n < 2) { return n } return fib(n - 1) + fib(n - 2) } fib(15) }", 610);
     compile_and_run(compiler, "sym_driver_nested_call.sym", "{ fn inner(x) { return x + 1 } fn outer(y) { return inner(y) * inner(y + 1) } let keep = 5; outer(keep) + keep }", 47);
     compile_and_run(compiler, "sym_driver_pow_live.sym", "{ let a = pow(2, 3); let b = pow(a, 2); a + b }", 72);
+    compile_and_run(compiler, "sym_driver_typed_add.sym", "{ fn add(a: i64, b: i64) -> i64 { return a + b } to_f64(add(40, 2)) }", 42);
+    compile_and_run(compiler, "sym_driver_typed_fact.sym", "{ fn fact(n: i64) -> i64 { if (n <= 1) { return 1 } return n * fact(n - 1) } to_f64(fact(10)) }", 3628800);
+    compile_and_run(compiler, "sym_driver_typed_loop.sym", "{ let s: i64 = 0; let i: i64 = 1; while (i <= 100) { s = s + i; i = i + 1 } to_f64(s) }", 5050);
 }
 static void test_object_only_and_dumps(void){
     const char *compiler = find_compiler();

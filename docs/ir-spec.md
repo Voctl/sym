@@ -44,8 +44,13 @@ entirely. Everything else is written once per definition, but nobody
 should build a consumer that assumes single assignment for `%0` beyond
 that.
 
-`CONST` writes its double constant into its destination and cannot
-fail. `MOV` copies one temp into another, also without failure.
+`CONST` writes its constant into its destination and cannot fail;
+since the typed increment it may instead write an `i64` constant
+when its integer-kind flag is set (the double field then mirrors
+the integer value). `CAST` converts its source temp to the
+destination kind recorded in its flags (integer-to-double or
+double-to-integer truncation); the checker guarantees the
+conversion is the one the program wrote with `to_i64`/`to_f64`. `MOV` copies one temp into another, also without failure.
 `LOAD` reads a variable binding into a temp and `STORE` writes a temp
 into an existing binding; both carry the binding's variable id plus a
 debug name, and both fail with an undefined-variable error if the

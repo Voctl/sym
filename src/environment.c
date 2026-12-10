@@ -110,6 +110,8 @@ static Stmt *clone_stmt(const Stmt *stmt){
         if (!initializer)
             return NULL;
         copy = stmt_let(stmt->as.let.name, strlen(stmt->as.let.name), initializer);
+        if (copy)
+            copy->as.let.type = stmt->as.let.type;
         if (!copy)
             expr_free(initializer);
         break;
@@ -141,6 +143,14 @@ static Stmt *clone_stmt(const Stmt *stmt){
             return NULL;
         }
         copy = stmt_function(stmt->as.function.name, strlen(stmt->as.function.name), parameters, count, body);
+        if (copy){
+            copy->as.function.return_type = stmt->as.function.return_type;
+            if (count && stmt->as.function.parameter_types){
+                copy->as.function.parameter_types = malloc(count * sizeof(*copy->as.function.parameter_types));
+                if (copy->as.function.parameter_types)
+                    memcpy(copy->as.function.parameter_types, stmt->as.function.parameter_types, count * sizeof(*copy->as.function.parameter_types));
+            }
+        }
         if (!copy){
             free_parameters(parameters, count);
             stmt_free(body);
@@ -248,6 +258,7 @@ static void function_entry_free(FunctionEntry *function){
     for (size_t i = 0; i < function->parameter_count; i++)
         free(function->parameters[i]);
     free(function->parameters);
+    free(function->parameter_types);
     stmt_free(function->body);
     memset(function, 0, sizeof(*function));
 }
@@ -281,6 +292,7 @@ int environment_set(Environment *env, const char *name, double value){
     for (size_t i = 0; i < env->count; i++){
         if (strcmp(env->entries[i].name, name) == 0){
             env->entries[i].value = value;
+            env->entries[i].is_int = 0;
             return 1;
         }
     }
@@ -303,6 +315,8 @@ int environment_set(Environment *env, const char *name, double value){
     }
     env->entries[env->count].name = copy;
     env->entries[env->count].value = value;
+    env->entries[env->count].ivalue = 0;
+    env->entries[env->count].is_int = 0;
     env->count++;
     return 1;
 }
@@ -329,6 +343,90 @@ int environment_get(const Environment *env, const char *name, double *value){
                 return 1;
             }
         }
+    }
+    return 0;
+}
+int environment_set_int(Environment *env, const char *name, int64_t value){
+    if (!env || !name)
+        return 0;
+    for (size_t i = 0; i < env->count; i++){
+        if (strcmp(env->entries[i].name, name) == 0){
+            env->entries[i].ivalue = value;
+            env->entries[i].value = (double)value;
+            env->entries[i].is_int = 1;
+            return 1;
+        }
+    }
+    char *copy = copy_string(name);
+    if (!copy)
+        return 0;
+    if (env->count == env->capacity){
+        size_t capacity = env->capacity ? env->capacity * 2 : 8;
+        if (capacity < env->capacity || capacity > SIZE_MAX / sizeof(*env->entries)){
+            free(copy);
+            return 0;
+        }
+        EnvEntry *entries = realloc(env->entries, capacity * sizeof(*entries));
+        if (!entries){
+            free(copy);
+            return 0;
+        }
+        env->entries = entries;
+        env->capacity = capacity;
+    }
+    env->entries[env->count].name = copy;
+    env->entries[env->count].value = (double)value;
+    env->entries[env->count].ivalue = value;
+    env->entries[env->count].is_int = 1;
+    env->count++;
+    return 1;
+}
+int environment_assign_int(Environment *env, const char *name, int64_t value){
+    if (!env || !name)
+        return 0;
+    for (Environment *scope = env; scope; scope = (Environment *)scope->parent){
+        for (size_t i = 0; i < scope->count; i++){
+            if (strcmp(scope->entries[i].name, name) == 0){
+                scope->entries[i].ivalue = value;
+                scope->entries[i].value = (double)value;
+                scope->entries[i].is_int = 1;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+int environment_is_int_var(const Environment *env, const char *name){
+    if (!env || !name)
+        return -1;
+    for (const Environment *scope = env; scope; scope = scope->parent){
+        for (size_t i = 0; i < scope->count; i++){
+            if (strcmp(scope->entries[i].name, name) == 0)
+                return scope->entries[i].is_int ? 1 : 0;
+        }
+    }
+    return -1;
+}
+int environment_set_function_typed(Environment *env, const char *name, char *const *parameters, const SymType *parameter_types, size_t parameter_count, SymType return_type, const Stmt *body){
+    int ok = environment_set_function(env, name, parameters, parameter_count, body);
+    if (!ok)
+        return 0;
+    /* Re-attach the annotations lost by the untyped registration:
+     * find the just-stored entry and copy the types onto it. */
+    for (size_t i = 0; i < env->function_count; i++){
+        if (strcmp(env->functions[i].name, name) != 0)
+            continue;
+        FunctionEntry *entry = &env->functions[i];
+        entry->return_type = return_type;
+        free(entry->parameter_types);
+        entry->parameter_types = NULL;
+        if (parameter_count && parameter_types){
+            entry->parameter_types = malloc(parameter_count * sizeof(*entry->parameter_types));
+            if (!entry->parameter_types)
+                return 0;
+            memcpy(entry->parameter_types, parameter_types, parameter_count * sizeof(*entry->parameter_types));
+        }
+        return 1;
     }
     return 0;
 }

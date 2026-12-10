@@ -164,6 +164,7 @@ static int instruction_definition_opt(const IrInstruction *instruction){
     case IR_UNARY:
     case IR_BINARY:
     case IR_CALL:
+    case IR_CAST:
         return instruction->destination;
     default:
         return -1;
@@ -186,6 +187,7 @@ static IrOptStatus collect_temp_ids(const IrFunction *function, int **ids_out, s
         case IR_UNARY:
         case IR_BRANCH:
         case IR_RETURN:
+        case IR_CAST:
             if (status == IR_OPT_OK)
                 status = push_id(&ids, &count, &capacity, instruction->source1);
             break;
@@ -316,7 +318,7 @@ static IrOptStatus fold_pass(IrFunction *function){
             memset(is_const, 0, id_count * sizeof(*is_const));
         int definition = instruction_definition_opt(instruction);
         int def_column = definition >= 0 ? temp_column_opt(ids, id_count, definition) : -1;
-        if (instruction->op == IR_UNARY){
+        if (instruction->op == IR_UNARY && !instruction->is_int){
             int source_column = temp_column_opt(ids, id_count, instruction->source1);
             double value = 0.0;
             if (source_column >= 0 && is_const[source_column] && fold_unary_value(instruction->unary_op, values[source_column], &value)){
@@ -327,7 +329,7 @@ static IrOptStatus fold_pass(IrFunction *function){
                 }
                 continue;
             }
-        } else if (instruction->op == IR_BINARY){
+        } else if (instruction->op == IR_BINARY && !instruction->is_int){
             int left_column = temp_column_opt(ids, id_count, instruction->source1);
             int right_column = temp_column_opt(ids, id_count, instruction->source2);
             double value = 0.0;
@@ -340,7 +342,7 @@ static IrOptStatus fold_pass(IrFunction *function){
                 }
                 continue;
             }
-        } else if (instruction->op == IR_MOV){
+        } else if (instruction->op == IR_MOV && !instruction->is_int){
             int source_column = temp_column_opt(ids, id_count, instruction->source1);
             if (source_column >= 0 && is_const[source_column]){
                 double value = values[source_column];
@@ -352,7 +354,7 @@ static IrOptStatus fold_pass(IrFunction *function){
                 continue;
             }
         }
-        if (instruction->op == IR_CONST){
+        if (instruction->op == IR_CONST && !instruction->is_int){
             if (def_column >= 0){
                 is_const[def_column] = 1;
                 values[def_column] = instruction->constant_value;
@@ -421,12 +423,12 @@ static IrOptStatus propagate_pass(IrFunction *function){
         }
         int definition = instruction_definition_opt(instruction);
         int def_column = definition >= 0 ? temp_column_opt(ids, id_count, definition) : -1;
-        if (instruction->op == IR_CONST){
+        if (instruction->op == IR_CONST && !instruction->is_int){
             if (def_column >= 0){
                 is_const[def_column] = 1;
                 values[def_column] = instruction->constant_value;
             }
-        } else if (instruction->op == IR_MOV){
+        } else if (instruction->op == IR_MOV && !instruction->is_int){
             int source_column = temp_column_opt(ids, id_count, instruction->source1);
             if (def_column >= 0){
                 if (source_column >= 0 && is_const[source_column]){
@@ -544,7 +546,7 @@ static IrOptStatus algebraic_pass(IrFunction *function){
             memset(is_const, 0, id_count * sizeof(*is_const));
         int definition = instruction_definition_opt(instruction);
         int def_column = definition >= 0 ? temp_column_opt(ids, id_count, definition) : -1;
-        if (instruction->op == IR_BINARY){
+        if (instruction->op == IR_BINARY && !instruction->is_int){
             int left_column = temp_column_opt(ids, id_count, instruction->source1);
             int right_column = temp_column_opt(ids, id_count, instruction->source2);
             int left_const = left_column >= 0 && is_const[left_column];
@@ -564,12 +566,12 @@ static IrOptStatus algebraic_pass(IrFunction *function){
                 turn_into_mov(instruction, source);
             }
         }
-        if (instruction->op == IR_CONST){
+        if (instruction->op == IR_CONST && !instruction->is_int){
             if (def_column >= 0){
                 is_const[def_column] = 1;
                 values[def_column] = instruction->constant_value;
             }
-        } else if (instruction->op == IR_MOV){
+        } else if (instruction->op == IR_MOV && !instruction->is_int){
             int source_column = temp_column_opt(ids, id_count, instruction->source1);
             if (def_column >= 0){
                 if (source_column >= 0 && is_const[source_column]){
@@ -684,6 +686,7 @@ static int instruction_uses_temp(const IrInstruction *instruction, int id){
     case IR_UNARY:
     case IR_BRANCH:
     case IR_RETURN:
+    case IR_CAST:
         return instruction->source1 == id;
     case IR_BINARY:
         return instruction->source1 == id || instruction->source2 == id;

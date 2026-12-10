@@ -1,0 +1,125 @@
+<!--
+  Copyright (c) 2026, Voctl
+  SPDX-License-Identifier: BSD-2-Clause
+-->
+# sym compiler architecture
+
+The compiler is a single C11 program with no dependencies beyond
+the C standard library, libm, and (for the final link) the system
+linker. It compiles sym source through a sequence of representations
+that get steadily more machine-shaped, and every stage boundary is
+validated: each representation has a validator, and the driver runs
+the validators as part of normal compilation, so a bug in one stage
+is caught at that stage's boundary with a diagnostic naming it,
+rather than surfacing as wrong machine code. The differential test
+suite runs the same programs through the AST evaluator, the IR
+interpreter, the MIR interpreter, and the native backend, and
+compares results, which is what keeps the layers from drifting
+apart as the language grows types.
+
+## Pipeline
+
+The frontend is a hand-written lexer (`src/lexer.c`) producing
+located tokens, a recursive-descent parser (`src/parser.c`) building
+the AST (`include/ast.h`), the legacy name-resolution pass
+(`src/semantic.c`), and the type checker (`src/typecheck.c`), which
+runs after name resolution and before any lowering. The type
+checker is where the rules in `docs/type-system.md` live; it
+rejects ill-typed programs and unsupported annotations with
+located diagnostics, and it is the only stage that knows about
+source-level types beyond what lowering needs.
+
+IR is a flat instruction list per function with explicit temps,
+variable ids, captures, and labels (`include/ir.h`). Since the
+typed increment, every IR instruction carries an integer/float
+kind flag (`is_int`), constants carry an `int_value` beside the
+legacy double, and explicit conversions are `IR_CAST` instructions
+with both endpoint kinds recorded. The IR interpreter executes this
+form directly, with int64 arithmetic (wrapping, truncating
+division) beside the original double arithmetic. The IR optimizer
+folds constants and propagates copies only within basic blocks and
+only for floating-point instructions in the current increment —
+integer instructions are a barrier to folding, which is a
+conservative choice the optimizer's own tests pin down. IR also has
+a binary serialization (`src/ir_serialize.c`, format `SYMI` version
+2 since the typed increment; version 1 is rejected cleanly) used
+for testing round-trips, not for distribution.
+
+MIR (`include/mir.h`) is the machine-independent backend IR:
+explicit basic blocks in CFG form, virtual registers, local slots,
+and per-instruction value kinds (`MIR_VALUE_INT`/`MIR_VALUE_FLOAT`).
+MIR lowering from IR now derives slot, parameter, and return kinds
+from the IR kind flags, so an `i64` variable occupies an integer
+slot and an `i64` function returns through the integer path all the
+way to selection. MIR has its own interpreter, validator (including
+a kind inference check that recomputes every register's kind from
+its definitions), liveness analysis, interference graph, and
+linear-scan allocator with spilling — unchanged in structure by
+the typed increment, because the allocator already allocated
+integer and floating registers from separate pools. A local-slot
+promotion pass (`mir_promote_locals`, effective mem2reg for
+slot-stored-before-loaded variables) runs between lowering and
+allocation.
+
+## Backend
+
+The x86-64 backend describes its target in `include/x86_target.h`:
+System V register classes, argument indices, caller/callee-saved
+status, and the default abstract-to-physical mapping (which keeps
+RAX, RDX, and XMM0 implicit and R10 reserved as the static link).
+Instruction selection (`src/x86_select.c`) lowers allocated MIR to
+machine IR with two-address forms, SSE2 floating operations, signed
+integer compares, IDIV through RAX/RDX, and `CMP→ITOF→BRANCH`
+fusion. Stack frames (`src/x86_frame.c`) assign RBP-relative slots
+with the invariant that the body is 16-byte aligned at every call.
+ABI lowering (`src/x86_abi.c`) classifies arguments per register
+class, generates the entry moves and call sequences, preserves
+exactly the caller-saved registers live across each call site
+(computed by a physical-register liveness pass over the machine
+IR), and handles the static-link chain for nested functions and
+captures. The emitter (`src/x86_emit.c`) encodes instructions with
+canonical forms verified against the GNU assembler during
+development, a RIP-relative constant pool (16-byte aligned,
+including the sign-mask entry used by floating negation), and
+relocations recorded for the ELF writer (`src/x86_elf.c`, ET_REL
+objects with deterministic symbols and an internal validator).
+The driver (`src/driver.c`) orchestrates the stages, prints
+stage-tagged diagnostics with source snippets, invokes the system
+linker in exactly one place, and builds executables through a
+generated C shim for the legacy program form.
+
+## Where types live now, and what happens next
+
+Today the type information that survives the frontend is a single
+bit per IR instruction, per variable, and per function return —
+enough to keep `i64` and `f64` separate through allocation,
+selection, and the ABI, which is the whole of the current increment.
+The type checker retains full `SymType` information (all widths,
+signedness, bool, void) and rejects what the backend cannot yet
+lower. The next increments widen the surviving representation:
+`i32`-family widths need sign-extension rules in selection and
+ABI handling, `bool` needs its own kind or a defined int
+representation, and pointers and aggregates need layout types in
+MIR slots. Each widening lands behind the same validators and
+differential tests. A full SSA form with phi nodes is explicitly
+deferred until the typed IR and the memory model are stable;
+`mem2reg` in its current limited form plus the allocator's move
+coalescing carry the performance load until then, and the
+benchmarks in `benchmarks/RESULTS.md` are the record of what that
+buys against C `-O2`.
+
+## Testing architecture
+
+Every stage has a unit test file under `tests/`, discovered by the
+build (nob walks the directory; the Makefile uses a wildcard).
+Differential tests are the spine: `test_native_diff` generates
+programs and compares the AST evaluator against native execution,
+the interpreter differential test compares AST, IR, and MIR
+interpreters, and feature tests (functions, blocks, booleans,
+runtime, driver, x86 stages) pin each layer's contract. The typed
+increment added `tests/test_typed.c`, which checks parser
+annotations, checker accept/reject cases, and three-interpreter
+agreement on typed programs, plus native typed programs in the
+driver tests. Benchmarks live in `benchmarks/` and are run
+manually via `benchmarks/run_benchmarks.py`; no timing assertion
+exists in the correctness suite, by design.

@@ -9,6 +9,7 @@
 #include "tokenizer.h"
 #include "parser.h"
 #include "semantic.h"
+#include "typecheck.h"
 #include "ir_lower.h"
 #include "ir_validate.h"
 #include "ir_opt.h"
@@ -278,6 +279,25 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
             stage = SYM_STAGE_SEMANTIC;
             status = SYM_DRIVER_SEMANTIC_ERROR;
             set_diag(diagnostic, stage, status, message, semantic_diag.line, semantic_diag.column);
+            goto done;
+        }
+    }
+    {
+        TypeDiagnostic type_diag;
+        TypecheckStatus type_status = typecheck_statement(stmt, &type_diag);
+        if (type_status != TYPECHECK_OK){
+            static char type_message[256];
+            if (type_status == TYPECHECK_TYPE_MISMATCH)
+                snprintf(type_message, sizeof(type_message), "type mismatch: expected %s but found %s",
+                         sym_type_name(type_diag.expected), sym_type_name(type_diag.actual));
+            else if (type_status == TYPECHECK_UNSUPPORTED_TYPE)
+                snprintf(type_message, sizeof(type_message), "%s: %s",
+                         sym_type_name(type_diag.actual), sym_type_status_note(type_diag.actual));
+            else
+                snprintf(type_message, sizeof(type_message), "%s", typecheck_status_string(type_status));
+            stage = SYM_STAGE_TYPECHECK;
+            status = type_status == TYPECHECK_OUT_OF_MEMORY ? SYM_DRIVER_OUT_OF_MEMORY : SYM_DRIVER_TYPECHECK_ERROR;
+            set_diag(diagnostic, stage, status, type_message, type_diag.line, type_diag.column);
             goto done;
         }
     }
@@ -775,6 +795,7 @@ const char *sym_driver_stage_string(SymStage stage){
     case SYM_STAGE_LOAD: return "load";
     case SYM_STAGE_PARSE: return "parse";
     case SYM_STAGE_SEMANTIC: return "semantic";
+    case SYM_STAGE_TYPECHECK: return "typecheck";
     case SYM_STAGE_IR_LOWER: return "ir-lower";
     case SYM_STAGE_IR_VALIDATE: return "ir-validate";
     case SYM_STAGE_IR_OPTIMIZE: return "ir-optimize";
@@ -800,6 +821,7 @@ const char *sym_driver_status_string(SymDriverStatus status){
     case SYM_DRIVER_IO_ERROR: return "io error";
     case SYM_DRIVER_PARSE_ERROR: return "parse error";
     case SYM_DRIVER_SEMANTIC_ERROR: return "semantic error";
+    case SYM_DRIVER_TYPECHECK_ERROR: return "typecheck error";
     case SYM_DRIVER_IR_LOWER_FAILED: return "ir lowering failed";
     case SYM_DRIVER_IR_VALIDATE_FAILED: return "ir validation failed";
     case SYM_DRIVER_IR_OPTIMIZE_FAILED: return "ir optimization failed";

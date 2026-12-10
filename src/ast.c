@@ -115,6 +115,7 @@ Stmt *stmt_let(const char *name, size_t length, Expr *initializer){
     }
     stmt->kind = STMT_LET;
     stmt->as.let.initializer = initializer;
+    stmt->as.let.type = SYM_TYPE_INVALID;
     return stmt;
 }
 Stmt *stmt_function(const char *name, size_t length, char **parameters, size_t parameter_count, Stmt *body){
@@ -129,6 +130,8 @@ Stmt *stmt_function(const char *name, size_t length, char **parameters, size_t p
     stmt->kind = STMT_FUNCTION;
     stmt->as.function.parameters = parameters;
     stmt->as.function.parameter_count = parameter_count;
+    stmt->as.function.parameter_types = NULL;
+    stmt->as.function.return_type = SYM_TYPE_INVALID;
     stmt->as.function.body = body;
     return stmt;
 }
@@ -197,6 +200,7 @@ void stmt_free(Stmt *stmt){
         for (size_t i = 0; i < stmt->as.function.parameter_count; i++)
             free(stmt->as.function.parameters[i]);
         free(stmt->as.function.parameters);
+        free(stmt->as.function.parameter_types);
         stmt_free(stmt->as.function.body);
         break;
     case STMT_BLOCK:

@@ -14,6 +14,7 @@ typedef struct {
     char *name;
     int id;
     int owner_function_id;
+    int is_int;
 } VarBinding;
 typedef struct Scope {
     VarBinding *bindings;
@@ -25,6 +26,7 @@ typedef struct Scope {
 typedef struct {
     char *name;
     int function_id;
+    const Stmt *decl;
 } FuncBinding;
 typedef struct FScope {
     FuncBinding *bindings;
@@ -43,6 +45,9 @@ typedef struct {
     IrModule *module;
     size_t function_index;
     int next_temp;
+    unsigned char *temp_kinds;
+    size_t temp_kinds_capacity;
+    int return_is_int;
     int next_label;
     int next_variable_id;
     int result_temp;
@@ -102,12 +107,16 @@ static void scope_exit(Lowerer *ctx){
     scope->parent = NULL;
     scope_free_chain(scope);
 }
-static int scope_resolve(Lowerer *ctx, const char *name){
+static int scope_resolve_kind(Lowerer *ctx, const char *name, int *is_int_out){
+    if (is_int_out)
+        *is_int_out = 0;
     for (Scope *scope = ctx->scope; scope; scope = scope->parent){
         for (size_t i = 0; i < scope->count; i++){
             if (strcmp(scope->bindings[i].name, name) != 0)
                 continue;
             VarBinding *binding = &scope->bindings[i];
+            if (is_int_out)
+                *is_int_out = binding->is_int;
             if (binding->owner_function_id == ctx->function_id)
                 return binding->id;
             for (size_t c = 0; c < ctx->capture_count; c++){
@@ -136,13 +145,14 @@ static int scope_resolve(Lowerer *ctx, const char *name){
             ctx->captures[ctx->capture_count].local_id = local_id;
             ctx->captures[ctx->capture_count].function_id = binding->owner_function_id;
             ctx->captures[ctx->capture_count].variable_id = binding->id;
+            ctx->captures[ctx->capture_count].is_int = binding->is_int;
             ctx->capture_count++;
             return local_id;
         }
     }
     return -1;
 }
-static void declare_variable(Lowerer *ctx, const char *name, int *id_out, int *created_out){
+static void declare_variable_kind(Lowerer *ctx, const char *name, int is_int, int *id_out, int *created_out){
     *id_out = -1;
     *created_out = 0;
     if (ctx->status != IR_LOWER_OK)
@@ -153,6 +163,7 @@ static void declare_variable(Lowerer *ctx, const char *name, int *id_out, int *c
     }
     for (size_t i = 0; i < ctx->scope->count; i++){
         if (strcmp(ctx->scope->bindings[i].name, name) == 0){
+            ctx->scope->bindings[i].is_int = is_int;
             *id_out = ctx->scope->bindings[i].id;
             return;
         }
@@ -184,6 +195,7 @@ static void declare_variable(Lowerer *ctx, const char *name, int *id_out, int *c
     ctx->scope->bindings[ctx->scope->count].name = copy;
     ctx->scope->bindings[ctx->scope->count].id = id;
     ctx->scope->bindings[ctx->scope->count].owner_function_id = ctx->function_id;
+    ctx->scope->bindings[ctx->scope->count].is_int = is_int;
     ctx->scope->count++;
     *id_out = id;
     *created_out = 1;
@@ -226,7 +238,7 @@ static int fscope_resolve(const Lowerer *ctx, const char *name){
     }
     return -1;
 }
-static void fscope_declare(Lowerer *ctx, const char *name, int function_id){
+static void fscope_declare_decl(Lowerer *ctx, const char *name, int function_id, const Stmt *decl){
     if (ctx->status != IR_LOWER_OK)
         return;
     if (!ctx->fscope){
@@ -236,6 +248,7 @@ static void fscope_declare(Lowerer *ctx, const char *name, int function_id){
     for (size_t i = 0; i < ctx->fscope->count; i++){
         if (strcmp(ctx->fscope->bindings[i].name, name) == 0){
             ctx->fscope->bindings[i].function_id = function_id;
+            ctx->fscope->bindings[i].decl = decl;
             return;
         }
     }
@@ -260,7 +273,17 @@ static void fscope_declare(Lowerer *ctx, const char *name, int function_id){
     }
     ctx->fscope->bindings[ctx->fscope->count].name = copy;
     ctx->fscope->bindings[ctx->fscope->count].function_id = function_id;
+    ctx->fscope->bindings[ctx->fscope->count].decl = decl;
     ctx->fscope->count++;
+}
+static const FuncBinding *fscope_lookup(Lowerer *ctx, const char *name){
+    for (FScope *scope = ctx->fscope; scope; scope = scope->parent){
+        for (size_t i = 0; i < scope->count; i++){
+            if (strcmp(scope->bindings[i].name, name) == 0)
+                return &scope->bindings[i];
+        }
+    }
+    return NULL;
 }
 static int alloc_function_id(Lowerer *ctx){
     if (ctx->status != IR_LOWER_OK)
@@ -281,7 +304,30 @@ static int new_temp(Lowerer *ctx){
         ctx->status = IR_LOWER_OUT_OF_MEMORY;
         return -1;
     }
-    return ctx->next_temp++;
+    int temp = ctx->next_temp++;
+    if ((size_t)temp >= ctx->temp_kinds_capacity){
+        size_t next_capacity = ctx->temp_kinds_capacity ? ctx->temp_kinds_capacity : 16;
+        while (next_capacity <= (size_t)temp)
+            next_capacity *= 2;
+        unsigned char *kinds = realloc(ctx->temp_kinds, next_capacity);
+        if (!kinds){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return -1;
+        }
+        memset(kinds + ctx->temp_kinds_capacity, 0, next_capacity - ctx->temp_kinds_capacity);
+        ctx->temp_kinds = kinds;
+        ctx->temp_kinds_capacity = next_capacity;
+    }
+    return temp;
+}
+static int temp_kind_of(const Lowerer *ctx, int temp){
+    if (temp < 0 || (size_t)temp >= ctx->temp_kinds_capacity)
+        return 0;
+    return ctx->temp_kinds[temp];
+}
+static void temp_kind_set(Lowerer *ctx, int temp, int is_int){
+    if (temp >= 0 && (size_t)temp < ctx->temp_kinds_capacity)
+        ctx->temp_kinds[temp] = is_int ? 1 : 0;
 }
 static int new_label(Lowerer *ctx){
     if (ctx->status != IR_LOWER_OK)
@@ -442,6 +488,77 @@ static void emit_const(Lowerer *ctx, int destination, double value){
     instruction->constant_value = value;
     emit(ctx, instruction);
 }
+static void emit_const_kind(Lowerer *ctx, int destination, int is_int){
+    IrInstruction *instruction = make_instruction(IR_CONST);
+    if (!instruction){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return;
+    }
+    instruction->destination = destination;
+    instruction->is_int = is_int ? 1 : 0;
+    instruction->int_value = 0;
+    instruction->constant_value = 0.0;
+    emit(ctx, instruction);
+}
+static int find_const_temp(Lowerer *ctx, int temp, int *is_int, int64_t *int_value, double *float_value){
+    IrFunction *function = current_function(ctx);
+    for (size_t i = function->instruction_count; i > 0; i--){
+        IrInstruction *instruction = &function->instructions[i - 1];
+        if (instruction->op == IR_CONST && instruction->destination == temp){
+            *is_int = instruction->is_int;
+            *int_value = instruction->int_value;
+            *float_value = instruction->constant_value;
+            return 1;
+        }
+    }
+    return 0;
+}
+static int emit_cast_to(Lowerer *ctx, int source, int dest_is_int){
+    if (ctx->status != IR_LOWER_OK)
+        return -1;
+    int source_is_int = temp_kind_of(ctx, source);
+    if (source_is_int == dest_is_int)
+        return source;
+    int destination = new_temp(ctx);
+    if (destination < 0)
+        return -1;
+    int const_is_int = 0;
+    int64_t const_int = 0;
+    double const_float = 0.0;
+    if (find_const_temp(ctx, source, &const_is_int, &const_int, &const_float) && const_is_int == source_is_int){
+        IrInstruction *instruction = make_instruction(IR_CONST);
+        if (!instruction){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return -1;
+        }
+        instruction->destination = destination;
+        instruction->is_int = dest_is_int ? 1 : 0;
+        if (dest_is_int){
+            instruction->int_value = source_is_int ? const_int : (int64_t)const_float;
+            instruction->constant_value = (double)instruction->int_value;
+        } else {
+            instruction->constant_value = source_is_int ? (double)const_int : const_float;
+            instruction->int_value = (int64_t)instruction->constant_value;
+        }
+        temp_kind_set(ctx, destination, dest_is_int);
+        emit(ctx, instruction);
+        return destination;
+    }
+    IrInstruction *instruction = make_instruction(IR_CAST);
+    if (!instruction){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return -1;
+    }
+    instruction->destination = destination;
+    instruction->source1 = source;
+    instruction->is_int = dest_is_int ? 1 : 0;
+    instruction->source_is_int = source_is_int;
+    temp_kind_set(ctx, destination, dest_is_int);
+    emit(ctx, instruction);
+    if (ctx->status != IR_LOWER_OK)
+        return -1;
+    return destination;
+}
 static void lower_logical_expr(Lowerer *ctx, const Expr *expr, int *result){
     BinaryOp op = expr->as.binary.op;
     int left = -1;
@@ -470,8 +587,8 @@ static void lower_logical_expr(Lowerer *ctx, const Expr *expr, int *result){
             return;
         }
         instruction->destination = destination;
-        instruction->source1 = left;
-        instruction->source2 = right;
+        instruction->source1 = emit_cast_to(ctx, left, 0);
+        instruction->source2 = emit_cast_to(ctx, right, 0);
         instruction->binary_op = op;
         emit(ctx, instruction);
         emit_jump(ctx, label_end);
@@ -491,8 +608,8 @@ static void lower_logical_expr(Lowerer *ctx, const Expr *expr, int *result){
             return;
         }
         instruction->destination = destination;
-        instruction->source1 = left;
-        instruction->source2 = right;
+        instruction->source1 = emit_cast_to(ctx, left, 0);
+        instruction->source2 = emit_cast_to(ctx, right, 0);
         instruction->binary_op = op;
         emit(ctx, instruction);
         emit_jump(ctx, label_end);
@@ -507,9 +624,13 @@ static void init_result_temp(Lowerer *ctx){
     ctx->result_temp = new_temp(ctx);
     if (ctx->result_temp < 0)
         return;
-    emit_const(ctx, ctx->result_temp, 0.0);
+    temp_kind_set(ctx, ctx->result_temp, ctx->return_is_int);
+    emit_const_kind(ctx, ctx->result_temp, ctx->return_is_int);
 }
 static void emit_mov(Lowerer *ctx, int destination, int source){
+    source = emit_cast_to(ctx, source, temp_kind_of(ctx, destination));
+    if (ctx->status != IR_LOWER_OK || source < 0)
+        return;
     IrInstruction *instruction = make_instruction(IR_MOV);
     if (!instruction){
         ctx->status = IR_LOWER_OUT_OF_MEMORY;
@@ -517,6 +638,7 @@ static void emit_mov(Lowerer *ctx, int destination, int source){
     }
     instruction->destination = destination;
     instruction->source1 = source;
+    instruction->is_int = temp_kind_of(ctx, destination);
     emit(ctx, instruction);
 }
 static void lower_binary_expr(Lowerer *ctx, const Expr *expr, int *result){
@@ -531,6 +653,27 @@ static void lower_binary_expr(Lowerer *ctx, const Expr *expr, int *result){
     int destination = new_temp(ctx);
     if (destination < 0)
         return;
+    BinaryOp binary_op = expr->as.binary.op;
+    int left_is_int = temp_kind_of(ctx, left);
+    int right_is_int = temp_kind_of(ctx, right);
+    int result_is_int = 0;
+    if (binary_op == BINARY_ADD || binary_op == BINARY_SUB || binary_op == BINARY_MUL || binary_op == BINARY_DIV){
+        result_is_int = left_is_int || right_is_int;
+        left = emit_cast_to(ctx, left, result_is_int);
+        right = emit_cast_to(ctx, right, result_is_int);
+    } else if (binary_op == BINARY_POW){
+        left = emit_cast_to(ctx, left, 0);
+        right = emit_cast_to(ctx, right, 0);
+    } else {
+        /* Comparisons: result is the legacy float 0.0/1.0 value, but
+         * the operands share one kind (integer when either side is). */
+        int operand_is_int = left_is_int || right_is_int;
+        left = emit_cast_to(ctx, left, operand_is_int);
+        right = emit_cast_to(ctx, right, operand_is_int);
+    }
+    if (ctx->status != IR_LOWER_OK)
+        return;
+    temp_kind_set(ctx, destination, result_is_int);
     IrInstruction *instruction = make_instruction(IR_BINARY);
     if (!instruction){
         ctx->status = IR_LOWER_OUT_OF_MEMORY;
@@ -539,7 +682,8 @@ static void lower_binary_expr(Lowerer *ctx, const Expr *expr, int *result){
     instruction->destination = destination;
     instruction->source1 = left;
     instruction->source2 = right;
-    instruction->binary_op = expr->as.binary.op;
+    instruction->binary_op = binary_op;
+    instruction->is_int = result_is_int;
     emit(ctx, instruction);
     *result = destination;
 }
@@ -576,10 +720,40 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
             return;
         }
     }
+    if (strcmp(expr->as.call.name, "to_i64") == 0 || strcmp(expr->as.call.name, "to_f64") == 0){
+        int converted = emit_cast_to(ctx, arguments[0], strcmp(expr->as.call.name, "to_i64") == 0);
+        free(arguments);
+        if (ctx->status == IR_LOWER_OK)
+            *result = converted;
+        return;
+    }
+    {
+        const FuncBinding *binding = target_function_id >= 0 ? fscope_lookup(ctx, expr->as.call.name) : NULL;
+        for (size_t i = 0; i < count; i++){
+            int arg_is_int = 0;
+            if (binding && binding->decl && binding->decl->as.function.parameter_types &&
+                binding->decl->as.function.parameter_types[i] == SYM_TYPE_I64)
+                arg_is_int = 1;
+            arguments[i] = emit_cast_to(ctx, arguments[i], arg_is_int);
+            if (ctx->status != IR_LOWER_OK){
+                free(arguments);
+                return;
+            }
+        }
+    }
     int destination = new_temp(ctx);
     if (destination < 0){
         free(arguments);
         return;
+    }
+    {
+        int dest_is_int = 0;
+        if (target_function_id >= 0){
+            const FuncBinding *binding = fscope_lookup(ctx, expr->as.call.name);
+            if (binding && binding->decl && binding->decl->as.function.return_type == SYM_TYPE_I64)
+                dest_is_int = 1;
+        }
+        temp_kind_set(ctx, destination, dest_is_int);
     }
     IrInstruction *instruction = make_instruction(IR_CALL);
     if (!instruction){
@@ -588,6 +762,7 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
         return;
     }
     instruction->destination = destination;
+    instruction->is_int = temp_kind_of(ctx, destination);
     instruction->function_id = target_function_id;
     instruction->name = copy_string(expr->as.call.name);
     instruction->arguments = arguments;
@@ -637,7 +812,8 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
             ctx->status = IR_LOWER_INVALID_AST;
             return;
         }
-        int variable_id = scope_resolve(ctx, expr->as.symbol.name);
+        int symbol_is_int = 0;
+        int variable_id = scope_resolve_kind(ctx, expr->as.symbol.name, &symbol_is_int);
         if (variable_id < 0){
             if (ctx->status == IR_LOWER_OK)
                 ctx->status = IR_LOWER_INVALID_AST;
@@ -653,6 +829,8 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
         }
         instruction->destination = destination;
         instruction->variable_id = variable_id;
+        instruction->is_int = symbol_is_int;
+        temp_kind_set(ctx, destination, symbol_is_int);
         instruction->name = copy_string(expr->as.symbol.name);
         if (!instruction->name){
             instruction_free(instruction);
@@ -684,9 +862,16 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
             ctx->status = IR_LOWER_OUT_OF_MEMORY;
             return;
         }
+        if (expr->as.unary.op == UNARY_NOT){
+            operand = emit_cast_to(ctx, operand, 0);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+        }
+        temp_kind_set(ctx, destination, expr->as.unary.op == UNARY_NOT ? 0 : temp_kind_of(ctx, operand));
         instruction->destination = destination;
         instruction->source1 = operand;
         instruction->unary_op = expr->as.unary.op;
+        instruction->is_int = temp_kind_of(ctx, destination);
         emit(ctx, instruction);
         *result = destination;
         return;
@@ -715,6 +900,7 @@ static void emit_binding(Lowerer *ctx, IrOp op, const char *name, int variable_i
     }
     instruction->source1 = source;
     instruction->variable_id = variable_id;
+    instruction->is_int = temp_kind_of(ctx, source);
     instruction->name = copy_string(name);
     if (!instruction->name){
         instruction_free(instruction);
@@ -753,7 +939,12 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             return;
         int variable_id = -1;
         int created = 0;
-        declare_variable(ctx, stmt->as.let.name, &variable_id, &created);
+        declare_variable_kind(ctx, stmt->as.let.name, stmt->as.let.type == SYM_TYPE_I64, &variable_id, &created);
+        if (ctx->status == IR_LOWER_OK){
+            int binding_is_int = 0;
+            scope_resolve_kind(ctx, stmt->as.let.name, &binding_is_int);
+            value = emit_cast_to(ctx, value, binding_is_int);
+        }
         if (ctx->status == IR_LOWER_OK)
             emit_binding(ctx, created ? IR_DECLARE : IR_STORE, stmt->as.let.name, variable_id, value);
         return;
@@ -767,12 +958,16 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         lower_expr(ctx, stmt->as.assign.value, &value);
         if (ctx->status != IR_LOWER_OK)
             return;
-        int variable_id = scope_resolve(ctx, stmt->as.assign.name);
+        int assign_is_int = 0;
+        int variable_id = scope_resolve_kind(ctx, stmt->as.assign.name, &assign_is_int);
         if (variable_id < 0){
             if (ctx->status == IR_LOWER_OK)
                 ctx->status = IR_LOWER_INVALID_AST;
             return;
         }
+        value = emit_cast_to(ctx, value, assign_is_int);
+        if (ctx->status != IR_LOWER_OK)
+            return;
         emit_binding(ctx, IR_STORE, stmt->as.assign.name, variable_id, value);
         if (ctx->status == IR_LOWER_OK)
             emit_mov(ctx, ctx->result_temp, value);
@@ -801,7 +996,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             func_entered = ctx->status == IR_LOWER_OK;
         }
         if (ctx->status == IR_LOWER_OK)
-            emit_const(ctx, ctx->result_temp, 0.0);
+            emit_const_kind(ctx, ctx->result_temp, temp_kind_of(ctx, ctx->result_temp));
         for (size_t i = 0; ctx->status == IR_LOWER_OK && i < stmt->as.block.statement_count; i++){
             const Stmt *child = stmt->as.block.statements[i];
             if (!child || child->kind != STMT_FUNCTION)
@@ -840,7 +1035,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             ctx->predeclared = map;
             ctx->predeclared_count = map_count;
             ctx->predeclared_capacity = map_capacity;
-            fscope_declare(ctx, child->as.function.name, function_id);
+            fscope_declare_decl(ctx, child->as.function.name, function_id, child);
         }
         for (size_t i = 0; ctx->status == IR_LOWER_OK && i < stmt->as.block.statement_count; i++)
             lower_stmt(ctx, stmt->as.block.statements[i]);
@@ -864,22 +1059,28 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             value = new_temp(ctx);
             if (value < 0)
                 return;
+            temp_kind_set(ctx, value, ctx->return_is_int);
             IrInstruction *constant = make_instruction(IR_CONST);
             if (!constant){
                 ctx->status = IR_LOWER_OUT_OF_MEMORY;
                 return;
             }
             constant->destination = value;
+            constant->is_int = ctx->return_is_int;
             emit(ctx, constant);
             if (ctx->status != IR_LOWER_OK)
                 return;
         }
+        value = emit_cast_to(ctx, value, ctx->return_is_int);
+        if (ctx->status != IR_LOWER_OK)
+            return;
         IrInstruction *instruction = make_instruction(IR_RETURN);
         if (!instruction){
             ctx->status = IR_LOWER_OUT_OF_MEMORY;
             return;
         }
         instruction->source1 = value;
+        instruction->is_int = ctx->return_is_int;
         emit(ctx, instruction);
         return;
     }
@@ -908,7 +1109,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         if (stmt->as.if_statement.else_branch)
             lower_stmt(ctx, stmt->as.if_statement.else_branch);
         else
-            emit_const(ctx, ctx->result_temp, 0.0);
+            emit_const_kind(ctx, ctx->result_temp, temp_kind_of(ctx, ctx->result_temp));
         if (ctx->status != IR_LOWER_OK)
             return;
         emit_label(ctx, label_end);
@@ -924,7 +1125,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         int label_exit = new_label(ctx);
         if (label_condition < 0 || label_body < 0 || label_exit < 0)
             return;
-        emit_const(ctx, ctx->result_temp, 0.0);
+        emit_const_kind(ctx, ctx->result_temp, temp_kind_of(ctx, ctx->result_temp));
         if (ctx->status != IR_LOWER_OK)
             return;
         emit_label(ctx, label_condition);
@@ -968,7 +1169,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
                 ctx->status = status;
                 return;
             }
-            fscope_declare(ctx, stmt->as.function.name, function_id);
+            fscope_declare_decl(ctx, stmt->as.function.name, function_id, stmt);
             if (ctx->status != IR_LOWER_OK)
                 return;
         }
@@ -981,6 +1182,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         child.function_index = index;
         child.function_id = function_id;
         child.result_temp = -1;
+        child.return_is_int = stmt->as.function.return_type == SYM_TYPE_I64;
         scope_enter(&child);
         int func_scope_entered = 0;
         if (child.status == IR_LOWER_OK){
@@ -1005,7 +1207,9 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
                 break;
             }
             int created = 0;
-            declare_variable(&child, parameter, &parameter_ids[i], &created);
+            int parameter_is_int = stmt->as.function.parameter_types &&
+                stmt->as.function.parameter_types[i] == SYM_TYPE_I64;
+            declare_variable_kind(&child, parameter, parameter_is_int, &parameter_ids[i], &created);
             if (child.status == IR_LOWER_OK && !created)
                 child.status = IR_LOWER_INVALID_AST;
         }
@@ -1026,6 +1230,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             child.capture_count = 0;
         }
         free(child.captures);
+        free(child.temp_kinds);
         if (child.scope)
             scope_exit(&child);
         if (func_scope_entered)
@@ -1049,6 +1254,7 @@ static void finish_function(Lowerer *ctx){
         return;
     }
     instruction->source1 = returned;
+    instruction->is_int = temp_kind_of(ctx, returned);
     emit(ctx, instruction);
 }
 IrLowerStatus ir_lower_statement_diag(const Stmt *statement, IrModule **result, IrLowerDiagnostic *diagnostic){
@@ -1096,6 +1302,7 @@ IrLowerStatus ir_lower_statement_diag(const Stmt *statement, IrModule **result, 
     finish_function(&ctx);
     scope_free_chain(ctx.scope);
     fscope_free_chain(ctx.fscope);
+    free(ctx.temp_kinds);
     free(shared);
     if (ctx.status != IR_LOWER_OK){
         if (diagnostic){

@@ -3,7 +3,7 @@
 sym is a small programming language for numerical and symbolic
 mathematics, written in C11 with no dependencies beyond the C
 standard library, libm, and (for the native backend) the system
-linker. It has one numeric type, doubles, a deliberately small set
+linker. It has one numeric type, doubles -- with the typed `i64` increment described below -- a deliberately small set
 of statements, user-defined functions that can be recursive and can
 close over variables from enclosing scopes, a set of math builtins,
 and symbolic simplification and differentiation in the REPL. The
@@ -22,6 +22,37 @@ This document describes the implementation as it is at version
 1.0.0, including where it is knowingly incomplete. If a sentence
 here disagrees with the code, the code is right and the document is
 a bug.
+
+## Status: transformation in progress
+
+sym is being transformed from the 1.0.0 mathematical language
+described below into a small, statically typed, general-purpose
+systems programming language ("small by design, native by
+nature"). The design is defined in `docs/language-design.md`, with
+`docs/type-system.md`, `docs/memory-model.md`, `docs/modules.md`,
+`docs/c-interop.md`, `docs/compiler-architecture.md`,
+`docs/migration.md`, and `docs/roadmap.md` covering the details;
+start with the roadmap for what lands when. The two documents
+describe different things on purpose: this README describes the
+language that exists, and the design documents describe the
+language it is becoming, with implemented and planned features
+kept explicitly separate.
+
+Implemented today, on top of everything below: type annotations
+(`let x: i64 = 5;`, `fn add(a: i64, b: i64) -> i64 { ... }`) checked
+by a type checker that runs as a compiler stage, native 64-bit
+integer arithmetic through the full IR/MIR/x86-64 pipeline
+(separate integer registers, IDIV division, wrapping overflow),
+truncating integer division in integer contexts, and explicit
+`to_i64`/`to_f64` conversions. Unannotated 1.0 programs compile
+and behave exactly as they always have; the migration document
+lists precisely what changes for annotated code and what is
+sequenced next (`bool` as its own type, the `fn main` entry form,
+pointers and arrays, aggregates and C interoperability, modules
+and separate compilation, and the standard library). Annotations
+other than `i64` and `f64` are recognized and rejected with a
+diagnostic naming the unsupported type — never silently
+approximated.
 
 ## What sym is intended to do
 

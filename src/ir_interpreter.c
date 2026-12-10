@@ -24,11 +24,15 @@ typedef struct Frame {
     int *temp_ids;
     size_t temp_count;
     double *temps;
+    int64_t *itemps;
+    unsigned char *temp_is_int;
     LabelEntry *labels;
     size_t label_count;
     int *variable_ids;
     size_t variable_count;
     double *variable_values;
+    int64_t *variable_ivars;
+    unsigned char *variable_is_int;
     unsigned char *variable_defined;
 } Frame;
 typedef struct {
@@ -73,6 +77,7 @@ static int instruction_definition(const IrInstruction *instruction){
     case IR_UNARY:
     case IR_BINARY:
     case IR_CALL:
+    case IR_CAST:
         return instruction->destination;
     default:
         return -1;
@@ -95,6 +100,7 @@ static IrInterpreterStatus collect_temps(const IrFunction *function, int **ids_o
         case IR_UNARY:
         case IR_BRANCH:
         case IR_RETURN:
+        case IR_CAST:
             if (status == IR_INTERPRETER_OK)
                 status = push_temp(&ids, &count, &capacity, instruction->source1);
             break;
@@ -161,14 +167,42 @@ static int temp_column(const Frame *frame, int id){
     const int *found = bsearch(&id, frame->temp_ids, frame->temp_count, sizeof(*frame->temp_ids), compare_ints);
     return found ? (int)(found - frame->temp_ids) : -1;
 }
+static int temp_is_int_get(const Frame *frame, int id){
+    int column = temp_column(frame, id);
+    return column >= 0 && frame->temp_is_int && frame->temp_is_int[column];
+}
 static double temp_get(const Frame *frame, int id){
     int column = temp_column(frame, id);
-    return column >= 0 ? frame->temps[column] : 0.0;
+    if (column < 0)
+        return 0.0;
+    if (frame->temp_is_int && frame->temp_is_int[column])
+        return (double)frame->itemps[column];
+    return frame->temps[column];
+}
+static int64_t temp_get_int(const Frame *frame, int id){
+    int column = temp_column(frame, id);
+    if (column < 0)
+        return 0;
+    if (frame->temp_is_int && frame->temp_is_int[column])
+        return frame->itemps[column];
+    return (int64_t)frame->temps[column];
 }
 static void temp_set(Frame *frame, int id, double value){
     int column = temp_column(frame, id);
-    if (column >= 0)
+    if (column >= 0){
         frame->temps[column] = value;
+        if (frame->temp_is_int)
+            frame->temp_is_int[column] = 0;
+    }
+}
+static void temp_set_int(Frame *frame, int id, int64_t value){
+    int column = temp_column(frame, id);
+    if (column >= 0){
+        frame->itemps[column] = value;
+        frame->temps[column] = (double)value;
+        if (frame->temp_is_int)
+            frame->temp_is_int[column] = 1;
+    }
 }
 static const LabelEntry *find_label(const Frame *frame, int label){
     LabelEntry key;
@@ -218,6 +252,19 @@ static IrInterpreterStatus variable_define(Frame *frame, int id, double value){
     if (column < 0)
         return IR_INTERPRETER_INVALID_IR;
     frame->variable_values[column] = value;
+    if (frame->variable_is_int)
+        frame->variable_is_int[column] = 0;
+    frame->variable_defined[column] = 1;
+    return IR_INTERPRETER_OK;
+}
+static IrInterpreterStatus variable_define_int(Frame *frame, int id, int64_t value){
+    int column = variable_column(frame, id);
+    if (column < 0)
+        return IR_INTERPRETER_INVALID_IR;
+    frame->variable_ivars[column] = value;
+    frame->variable_values[column] = (double)value;
+    if (frame->variable_is_int)
+        frame->variable_is_int[column] = 1;
     frame->variable_defined[column] = 1;
     return IR_INTERPRETER_OK;
 }
@@ -261,9 +308,39 @@ static IrInterpreterStatus variable_load(Frame *frame, int id, double *value){
     *value = owner->variable_values[column];
     return IR_INTERPRETER_OK;
 }
+static IrInterpreterStatus variable_assign_int(Frame *frame, int id, int64_t value){
+    Frame *owner = NULL;
+    int column = -1;
+    IrInterpreterStatus status = resolve_variable_slot(frame, id, &owner, &column);
+    if (status != IR_INTERPRETER_OK)
+        return status;
+    if (!owner->variable_defined[column])
+        return IR_INTERPRETER_UNDEFINED_VARIABLE;
+    owner->variable_ivars[column] = value;
+    owner->variable_values[column] = (double)value;
+    if (owner->variable_is_int)
+        owner->variable_is_int[column] = 1;
+    return IR_INTERPRETER_OK;
+}
+static IrInterpreterStatus variable_load_int(Frame *frame, int id, int64_t *value){
+    Frame *owner = NULL;
+    int column = -1;
+    IrInterpreterStatus status = resolve_variable_slot(frame, id, &owner, &column);
+    if (status != IR_INTERPRETER_OK)
+        return status;
+    if (!owner->variable_defined[column])
+        return IR_INTERPRETER_UNDEFINED_VARIABLE;
+    *value = owner->variable_is_int && owner->variable_is_int[column]
+        ? owner->variable_ivars[column] : (int64_t)owner->variable_values[column];
+    return IR_INTERPRETER_OK;
+}
 static void frame_free(Frame *frame){
     free(frame->temp_ids);
     free(frame->temps);
+    free(frame->itemps);
+    free(frame->temp_is_int);
+    free(frame->variable_ivars);
+    free(frame->variable_is_int);
     free(frame->labels);
     free(frame->variable_ids);
     free(frame->variable_values);
@@ -315,6 +392,20 @@ static IrInterpreterStatus apply_binary(BinaryOp op, double left, double right, 
         return IR_INTERPRETER_RUNTIME_ERROR;
     *result = value;
     return IR_INTERPRETER_OK;
+}
+static IrInterpreterStatus apply_binary_int(BinaryOp op, int64_t left, int64_t right, int64_t *result){
+    switch (op){
+    case BINARY_ADD: *result = (int64_t)((uint64_t)left + (uint64_t)right); return IR_INTERPRETER_OK;
+    case BINARY_SUB: *result = (int64_t)((uint64_t)left - (uint64_t)right); return IR_INTERPRETER_OK;
+    case BINARY_MUL: *result = (int64_t)((uint64_t)left * (uint64_t)right); return IR_INTERPRETER_OK;
+    case BINARY_DIV:
+        if (right == 0 || (left == INT64_MIN && right == -1))
+            return IR_INTERPRETER_RUNTIME_ERROR;
+        *result = left / right;
+        return IR_INTERPRETER_OK;
+    default:
+        return IR_INTERPRETER_INVALID_IR;
+    }
 }
 typedef double (*MathFunction)(double);
 static const struct {
@@ -393,8 +484,8 @@ static int try_builtin(const char *name, const double *arguments, size_t argumen
     return 0;
 }
 static const IrFunction *find_function(const IrModule *module, const char *name);
-static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, size_t function_index, const double *arguments, size_t argument_count, unsigned depth, double *result);
-static IrInterpreterStatus call_function(ExecCtx *ctx, int function_id, const char *name, const double *arguments, size_t argument_count, unsigned depth, double *result){
+static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, size_t function_index, const double *arguments, const int64_t *iarguments, const unsigned char *arg_is_int, size_t argument_count, unsigned depth, double *result, int64_t *iresult, int *result_is_int);
+static IrInterpreterStatus call_function(ExecCtx *ctx, int function_id, const char *name, const double *arguments, const int64_t *iarguments, const unsigned char *arg_is_int, size_t argument_count, unsigned depth, double *result, int64_t *iresult, int *result_is_int){
     if (function_id < 0){
         IrInterpreterStatus builtin_status = IR_INTERPRETER_OK;
         if (try_builtin(name, arguments, argument_count, result, &builtin_status))
@@ -417,9 +508,9 @@ static IrInterpreterStatus call_function(ExecCtx *ctx, int function_id, const ch
         return IR_INTERPRETER_INVALID_ARGUMENT_COUNT;
     if (depth >= MAX_CALL_DEPTH)
         return IR_INTERPRETER_RECURSION_LIMIT;
-    return execute_function(ctx, function, function_index, arguments, argument_count, depth + 1, result);
+    return execute_function(ctx, function, function_index, arguments, iarguments, arg_is_int, argument_count, depth + 1, result, iresult, result_is_int);
 }
-static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, size_t function_index, const double *arguments, size_t argument_count, unsigned depth, double *result){
+static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, size_t function_index, const double *arguments, const int64_t *iarguments, const unsigned char *arg_is_int, size_t argument_count, unsigned depth, double *result, int64_t *iresult, int *result_is_int){
     Frame frame;
     memset(&frame, 0, sizeof(frame));
     frame.function = function;
@@ -433,7 +524,9 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
             return IR_INTERPRETER_OUT_OF_MEMORY;
         }
         frame.temps = calloc(frame.temp_count, sizeof(*frame.temps));
-        if (!frame.temps){
+        frame.itemps = calloc(frame.temp_count, sizeof(*frame.itemps));
+        frame.temp_is_int = calloc(frame.temp_count, sizeof(*frame.temp_is_int));
+        if (!frame.temps || !frame.itemps || !frame.temp_is_int){
             frame_free(&frame);
             return IR_INTERPRETER_OUT_OF_MEMORY;
         }
@@ -454,14 +547,20 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
             return IR_INTERPRETER_OUT_OF_MEMORY;
         }
         frame.variable_values = calloc(frame.variable_count, sizeof(*frame.variable_values));
+        frame.variable_ivars = calloc(frame.variable_count, sizeof(*frame.variable_ivars));
+        frame.variable_is_int = calloc(frame.variable_count, sizeof(*frame.variable_is_int));
         frame.variable_defined = calloc(frame.variable_count, sizeof(*frame.variable_defined));
-        if (!frame.variable_values || !frame.variable_defined){
+        if (!frame.variable_values || !frame.variable_ivars || !frame.variable_is_int || !frame.variable_defined){
             frame_free(&frame);
             return IR_INTERPRETER_OUT_OF_MEMORY;
         }
     }
-    for (size_t i = 0; i < argument_count && status == IR_INTERPRETER_OK; i++)
-        status = variable_define(&frame, function->parameter_ids[i], arguments[i]);
+    for (size_t i = 0; i < argument_count && status == IR_INTERPRETER_OK; i++){
+        if (arg_is_int && arg_is_int[i] && iarguments)
+            status = variable_define_int(&frame, function->parameter_ids[i], iarguments[i]);
+        else
+            status = variable_define(&frame, function->parameter_ids[i], arguments[i]);
+    }
     if (status == IR_INTERPRETER_OK){
         frame.parent_frame = ctx->top;
         ctx->top = &frame;
@@ -482,27 +581,53 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
         }
         switch (instruction->op){
         case IR_CONST:
-            temp_set(&frame, instruction->destination, instruction->constant_value);
+            if (instruction->is_int)
+                temp_set_int(&frame, instruction->destination, instruction->int_value);
+            else
+                temp_set(&frame, instruction->destination, instruction->constant_value);
+            pc++;
+            break;
+        case IR_CAST:
+            if (instruction->is_int)
+                temp_set_int(&frame, instruction->destination, temp_get_int(&frame, instruction->source1));
+            else
+                temp_set(&frame, instruction->destination, temp_get(&frame, instruction->source1));
             pc++;
             break;
         case IR_MOV:
-            temp_set(&frame, instruction->destination, temp_get(&frame, instruction->source1));
+            if (temp_is_int_get(&frame, instruction->source1))
+                temp_set_int(&frame, instruction->destination, temp_get_int(&frame, instruction->source1));
+            else
+                temp_set(&frame, instruction->destination, temp_get(&frame, instruction->source1));
             pc++;
             break;
         case IR_LOAD: {
-            double value = 0.0;
-            status = variable_load(&frame, instruction->variable_id, &value);
-            if (status == IR_INTERPRETER_OK)
-                temp_set(&frame, instruction->destination, value);
+            if (instruction->is_int){
+                int64_t value = 0;
+                status = variable_load_int(&frame, instruction->variable_id, &value);
+                if (status == IR_INTERPRETER_OK)
+                    temp_set_int(&frame, instruction->destination, value);
+            } else {
+                double value = 0.0;
+                status = variable_load(&frame, instruction->variable_id, &value);
+                if (status == IR_INTERPRETER_OK)
+                    temp_set(&frame, instruction->destination, value);
+            }
             pc++;
             break;
         }
         case IR_STORE:
-            status = variable_assign(&frame, instruction->variable_id, temp_get(&frame, instruction->source1));
+            if (instruction->is_int)
+                status = variable_assign_int(&frame, instruction->variable_id, temp_get_int(&frame, instruction->source1));
+            else
+                status = variable_assign(&frame, instruction->variable_id, temp_get(&frame, instruction->source1));
             pc++;
             break;
         case IR_DECLARE:
-            status = variable_define(&frame, instruction->variable_id, temp_get(&frame, instruction->source1));
+            if (instruction->is_int)
+                status = variable_define_int(&frame, instruction->variable_id, temp_get_int(&frame, instruction->source1));
+            else
+                status = variable_define(&frame, instruction->variable_id, temp_get(&frame, instruction->source1));
             pc++;
             break;
         case IR_LABEL:
@@ -527,46 +652,96 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
             break;
         }
         case IR_UNARY: {
-            double value = 0.0;
-            status = apply_unary(instruction->unary_op, temp_get(&frame, instruction->source1), &value);
-            if (status == IR_INTERPRETER_OK)
-                temp_set(&frame, instruction->destination, value);
+            if (instruction->op == IR_UNARY && instruction->unary_op == UNARY_NEGATIVE && instruction->is_int){
+                int64_t operand = temp_get_int(&frame, instruction->source1);
+                temp_set_int(&frame, instruction->destination, (int64_t)(0ULL - (uint64_t)operand));
+            } else {
+                double value = 0.0;
+                status = apply_unary(instruction->unary_op, temp_get(&frame, instruction->source1), &value);
+                if (status == IR_INTERPRETER_OK)
+                    temp_set(&frame, instruction->destination, value);
+            }
             pc++;
             break;
         }
         case IR_BINARY: {
-            double value = 0.0;
-            status = apply_binary(instruction->binary_op, temp_get(&frame, instruction->source1), temp_get(&frame, instruction->source2), &value);
-            if (status == IR_INTERPRETER_OK)
-                temp_set(&frame, instruction->destination, value);
+            if (instruction->is_int){
+                int64_t value = 0;
+                status = apply_binary_int(instruction->binary_op, temp_get_int(&frame, instruction->source1), temp_get_int(&frame, instruction->source2), &value);
+                if (status == IR_INTERPRETER_OK)
+                    temp_set_int(&frame, instruction->destination, value);
+            } else if (temp_is_int_get(&frame, instruction->source1) && temp_is_int_get(&frame, instruction->source2) &&
+                       instruction->binary_op != BINARY_AND && instruction->binary_op != BINARY_OR &&
+                       instruction->binary_op != BINARY_POW){
+                int64_t left = temp_get_int(&frame, instruction->source1);
+                int64_t right = temp_get_int(&frame, instruction->source2);
+                int value = 0;
+                switch (instruction->binary_op){
+                case BINARY_EQ: value = left == right; break;
+                case BINARY_NE: value = left != right; break;
+                case BINARY_LT: value = left < right; break;
+                case BINARY_LE: value = left <= right; break;
+                case BINARY_GT: value = left > right; break;
+                case BINARY_GE: value = left >= right; break;
+                default: value = 0; break;
+                }
+                temp_set(&frame, instruction->destination, value ? 1.0 : 0.0);
+            } else {
+                double value = 0.0;
+                status = apply_binary(instruction->binary_op, temp_get(&frame, instruction->source1), temp_get(&frame, instruction->source2), &value);
+                if (status == IR_INTERPRETER_OK)
+                    temp_set(&frame, instruction->destination, value);
+            }
             pc++;
             break;
         }
         case IR_CALL: {
             double *values = NULL;
+            int64_t *ivalue_args = NULL;
+            unsigned char *arg_kinds = NULL;
             if (instruction->argument_count){
                 if (instruction->argument_count > SIZE_MAX / sizeof(*values)){
                     status = IR_INTERPRETER_OUT_OF_MEMORY;
                     break;
                 }
                 values = malloc(instruction->argument_count * sizeof(*values));
-                if (!values){
+                ivalue_args = malloc(instruction->argument_count * sizeof(*ivalue_args));
+                arg_kinds = malloc(instruction->argument_count * sizeof(*arg_kinds));
+                if (!values || !ivalue_args || !arg_kinds){
+                    free(values);
+                    free(ivalue_args);
+                    free(arg_kinds);
                     status = IR_INTERPRETER_OUT_OF_MEMORY;
                     break;
                 }
-                for (size_t a = 0; a < instruction->argument_count; a++)
+                for (size_t a = 0; a < instruction->argument_count; a++){
                     values[a] = temp_get(&frame, instruction->arguments[a]);
+                    ivalue_args[a] = temp_get_int(&frame, instruction->arguments[a]);
+                    arg_kinds[a] = temp_is_int_get(&frame, instruction->arguments[a]) ? 1 : 0;
+                }
             }
             double value = 0.0;
-            status = call_function(ctx, instruction->function_id, instruction->name, values, instruction->argument_count, depth, &value);
+            int64_t ivalue = 0;
+            int value_is_int = 0;
+            status = call_function(ctx, instruction->function_id, instruction->name, values, ivalue_args, arg_kinds, instruction->argument_count, depth, &value, &ivalue, &value_is_int);
             free(values);
-            if (status == IR_INTERPRETER_OK)
-                temp_set(&frame, instruction->destination, value);
+            free(ivalue_args);
+            free(arg_kinds);
+            if (status == IR_INTERPRETER_OK){
+                if (value_is_int)
+                    temp_set_int(&frame, instruction->destination, ivalue);
+                else
+                    temp_set(&frame, instruction->destination, value);
+            }
             pc++;
             break;
         }
         case IR_RETURN:
             *result = temp_get(&frame, instruction->source1);
+            if (iresult)
+                *iresult = temp_get_int(&frame, instruction->source1);
+            if (result_is_int)
+                *result_is_int = instruction->is_int;
             returned = 1;
             pc = function->instruction_count;
             break;
@@ -638,7 +813,7 @@ IrInterpreterStatus ir_interpret_diag(const IrModule *module, double *result, Ir
     memset(&ctx, 0, sizeof(ctx));
     ctx.module = module;
     ctx.diag = diagnostic;
-    IrInterpreterStatus status = execute_function(&ctx, main_function, main_index, NULL, 0, 0, result);
+    IrInterpreterStatus status = execute_function(&ctx, main_function, main_index, NULL, NULL, NULL, 0, 0, result, NULL, NULL);
     if (diagnostic && diagnostic->status == IR_INTERPRETER_OK)
         diagnostic->status = status;
     return status;

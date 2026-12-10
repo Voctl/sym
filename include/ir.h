@@ -5,6 +5,7 @@
 #ifndef IR_H
 #define IR_H
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include "ast.h"
 /*
@@ -21,6 +22,11 @@
  *  BRANCH: source1, label (jump when source1 != 0)
  *  RETURN: source1
  *  MOV: destination, source1
+ *  CAST: destination, source1 (explicit conversion; is_int is the
+ *        destination kind, source_is_int the source kind)
+ * The is_int flag on every other instruction is the kind of the
+ * value it defines (or, for STORE/DECLARE, of the variable it
+ * writes). source_is_int is meaningful only for CAST.
  * Temporary and label ids are unique within one function, except the
  * per-function result slot, which is a mutable temporary rewritten by
  * value-producing statements and read by the implicit return.
@@ -37,7 +43,8 @@ typedef enum {
     IR_BRANCH,
     IR_RETURN,
     IR_MOV,
-    IR_DECLARE
+    IR_DECLARE,
+    IR_CAST
 } IrOp;
 typedef struct {
     IrOp op;
@@ -49,6 +56,9 @@ typedef struct {
     int label;
     int variable_id;
     int function_id;
+    int is_int;
+    int source_is_int;
+    int64_t int_value;
     double constant_value;
     char *name;
     UnaryOp unary_op;
@@ -65,6 +75,7 @@ typedef struct {
     int local_id;
     int function_id;
     int variable_id;
+    int is_int;
 } IrCapture;
 typedef struct {
     int id;
