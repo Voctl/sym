@@ -411,7 +411,7 @@ X86ElfStatus x86_elf_write(const X86EmittedModule *emitted, const X86MachineModu
         put_u16(buffer, 16, ET_REL);
         put_u16(buffer, 18, EM_X86_64);
         put_u32(buffer, 20, EV_CURRENT);
-        put_u64(buffer, 32, shoff);
+        put_u64(buffer, 40, shoff);
         put_u16(buffer, 52, 64);
         put_u16(buffer, 58, 64);
         put_u16(buffer, 60, (uint16_t)ELF_SECTION_COUNT);
@@ -505,7 +505,7 @@ X86ElfStatus x86_elf_validate(const uint8_t *data, size_t size){
         return X86_ELF_INVALID_OBJECT;
     if (get_u16(data, 52) != 64 || get_u16(data, 58) != 64)
         return X86_ELF_INVALID_OBJECT;
-    uint64_t shoff = get_u64(data, 32);
+    uint64_t shoff = get_u64(data, 40);
     uint16_t shnum = get_u16(data, 60);
     uint16_t shstrndx = get_u16(data, 62);
     if (!shnum || shstrndx >= shnum)
