@@ -1,0 +1,588 @@
+/*
+ * Copyright (c) 2026, Voctl
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#include <limits.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "mir_alloc.h"
+#include "mir_interference.h"
+#include "mir_liveness.h"
+#include "mir_validate.h"
+typedef struct {
+    int column;
+    int vreg;
+    int kind;
+    size_t start;
+    size_t end;
+    int physical_index;
+    int spill_slot;
+} Interval;
+typedef struct {
+    size_t end;
+    int slot;
+} SpilledEntry;
+static int compare_intervals(const void *a, const void *b){
+    const Interval *left = a;
+    const Interval *right = b;
+    if (left->start != right->start)
+        return left->start < right->start ? -1 : 1;
+    if (left->vreg != right->vreg)
+        return left->vreg < right->vreg ? -1 : 1;
+    return 0;
+}
+static int compare_assignments(const void *a, const void *b){
+    const MirVRegAssignment *left = a;
+    const MirVRegAssignment *right = b;
+    if (left->vreg != right->vreg)
+        return left->vreg < right->vreg ? -1 : 1;
+    return 0;
+}
+static int is_definition_op(MirOp op){
+    switch (op){
+    case MIR_CONST_INT:
+    case MIR_CONST_FLOAT:
+    case MIR_MOV:
+    case MIR_LOAD:
+    case MIR_NEG:
+    case MIR_NOT:
+    case MIR_ADD:
+    case MIR_SUB:
+    case MIR_MUL:
+    case MIR_DIV:
+    case MIR_POW:
+    case MIR_CMP:
+    case MIR_AND:
+    case MIR_OR:
+    case MIR_FTOI:
+    case MIR_ITOF:
+    case MIR_CALL:
+        return 1;
+    default:
+        return 0;
+    }
+}
+static int live_column(const MirFunctionLiveness *function, int vreg){
+    size_t low = 0;
+    size_t high = function->register_count;
+    while (low < high){
+        size_t mid = low + (high - low) / 2;
+        if (function->registers[mid].vreg == vreg)
+            return (int)mid;
+        if (function->registers[mid].vreg < vreg)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    return -1;
+}
+static int kind_of(const MirFunctionLiveness *live, const int *kinds, int vreg){
+    int column = live_column(live, vreg);
+    return column >= 0 ? kinds[column] : -1;
+}
+static int expected_dest_kind(const MirModule *module, const MirFunction *function, const MirInstruction *instruction, const MirFunctionLiveness *live, const int *kinds){
+    int source1 = instruction->source1 >= 0 ? kind_of(live, kinds, instruction->source1) : -1;
+    int source2 = instruction->source2 >= 0 ? kind_of(live, kinds, instruction->source2) : -1;
+    switch (instruction->op){
+    case MIR_CONST_INT: return MIR_VALUE_INT;
+    case MIR_CONST_FLOAT: return MIR_VALUE_FLOAT;
+    case MIR_MOV: return source1;
+    case MIR_LOAD:
+        for (size_t i = 0; i < function->slot_count; i++){
+            if (function->slots[i].slot_id == instruction->slot_id)
+                return (int)function->slots[i].kind;
+        }
+        return -1;
+    case MIR_NEG:
+    case MIR_NOT:
+        return source1;
+    case MIR_ADD:
+    case MIR_SUB:
+    case MIR_MUL:
+    case MIR_DIV:
+    case MIR_AND:
+    case MIR_OR:
+        if (source1 < 0 || source2 < 0)
+            return -1;
+        return source1 == source2 ? source1 : -2;
+    case MIR_POW:
+        if (source1 < 0 || source2 < 0)
+            return -1;
+        return source1 == MIR_VALUE_FLOAT && source2 == MIR_VALUE_FLOAT ? MIR_VALUE_FLOAT : -2;
+    case MIR_CMP: return MIR_VALUE_INT;
+    case MIR_FTOI: return source1 == MIR_VALUE_FLOAT ? MIR_VALUE_INT : (source1 < 0 ? -1 : -2);
+    case MIR_ITOF: return source1 == MIR_VALUE_INT ? MIR_VALUE_FLOAT : (source1 < 0 ? -1 : -2);
+    case MIR_CALL:
+        if (instruction->function_id >= 0){
+            for (size_t i = 0; i < module->function_count; i++){
+                if (module->functions[i].id == instruction->function_id)
+                    return (int)module->functions[i].return_kind;
+            }
+            return -1;
+        }
+        return MIR_VALUE_FLOAT;
+    default:
+        return -1;
+    }
+}
+static MirAllocStatus compute_kinds(const MirModule *module, const MirFunction *function, const MirFunctionLiveness *live, int *kinds){
+    for (size_t i = 0; i < live->register_count; i++)
+        kinds[i] = -1;
+    for (size_t i = 0; i < function->parameter_count; i++){
+        int column = live_column(live, function->parameters[i].vreg);
+        if (column < 0)
+            return MIR_ALLOC_INVALID_MIR;
+        kinds[column] = (int)function->parameters[i].kind;
+    }
+    int changed = 1;
+    while (changed){
+        changed = 0;
+        for (size_t b = 0; b < function->block_count; b++){
+            const MirBasicBlock *block = &function->blocks[b];
+            for (size_t i = 0; i < block->instruction_count; i++){
+                const MirInstruction *instruction = &block->instructions[i];
+                if (!is_definition_op(instruction->op))
+                    continue;
+                int column = live_column(live, instruction->destination);
+                if (column < 0)
+                    continue;
+                int expected = expected_dest_kind(module, function, instruction, live, kinds);
+                if (expected == -2)
+                    return MIR_ALLOC_INVALID_MIR;
+                if (expected < 0)
+                    continue;
+                if (kinds[column] < 0){
+                    kinds[column] = expected;
+                    changed = 1;
+                } else if (kinds[column] != expected) {
+                    return MIR_ALLOC_INVALID_MIR;
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < live->register_count; i++){
+        if (kinds[i] < 0)
+            kinds[i] = MIR_VALUE_FLOAT;
+    }
+    return MIR_ALLOC_OK;
+}
+static void compute_hull(const MirRegisterLiveness *reg, size_t *start, size_t *end){
+    if (reg->segment_count){
+        *start = reg->segments[0].start;
+        *end = reg->segments[reg->segment_count - 1].end;
+        return;
+    }
+    size_t position = reg->first_definition > 0 ? (size_t)reg->first_definition : 0;
+    *start = position;
+    *end = position;
+}
+static MirAllocStatus validate_pool(const MirRegisterPool *pool){
+    if (!pool)
+        return MIR_ALLOC_INVALID_POOL;
+    if (pool->register_count && !pool->registers)
+        return MIR_ALLOC_INVALID_POOL;
+    for (size_t i = 0; i < pool->register_count; i++){
+        const MirPhysicalRegister *reg = &pool->registers[i];
+        if (reg->id < 0 || (reg->kind != MIR_VALUE_INT && reg->kind != MIR_VALUE_FLOAT))
+            return MIR_ALLOC_INVALID_POOL;
+        for (size_t j = 0; j < i; j++){
+            if (pool->registers[j].id == reg->id)
+                return MIR_ALLOC_INVALID_POOL;
+        }
+    }
+    return MIR_ALLOC_OK;
+}
+static int find_free_physical(const MirRegisterPool *pool, const Interval *intervals, const size_t *active, size_t active_count, int kind){
+    for (size_t p = 0; p < pool->register_count; p++){
+        if ((int)pool->registers[p].kind != kind)
+            continue;
+        int used = 0;
+        for (size_t a = 0; a < active_count; a++){
+            if (intervals[active[a]].physical_index == (int)p){
+                used = 1;
+                break;
+            }
+        }
+        if (!used)
+            return (int)p;
+    }
+    return -1;
+}
+static MirAllocStatus take_spill_slot(int **free_slots, size_t *free_count, size_t *free_capacity, int *next_spill, int *slot_out){
+    (void)free_slots;
+    (void)free_capacity;
+    if (*free_count){
+        size_t best = 0;
+        for (size_t i = 1; i < *free_count; i++){
+            if ((*free_slots)[i] < (*free_slots)[best])
+                best = i;
+        }
+        *slot_out = (*free_slots)[best];
+        (*free_slots)[best] = (*free_slots)[*free_count - 1];
+        (*free_count)--;
+        return MIR_ALLOC_OK;
+    }
+    if (*next_spill == INT_MAX)
+        return MIR_ALLOC_OUT_OF_MEMORY;
+    *slot_out = *next_spill;
+    (*next_spill)++;
+    return MIR_ALLOC_OK;
+}
+static MirAllocStatus push_free_slot(int **free_slots, size_t *free_count, size_t *free_capacity, int slot){
+    if (*free_count == *free_capacity){
+        size_t next_capacity = *free_capacity ? *free_capacity * 2 : 16;
+        if (next_capacity < *free_capacity || next_capacity > SIZE_MAX / sizeof(**free_slots))
+            return MIR_ALLOC_OUT_OF_MEMORY;
+        int *next = realloc(*free_slots, next_capacity * sizeof(**free_slots));
+        if (!next)
+            return MIR_ALLOC_OUT_OF_MEMORY;
+        *free_slots = next;
+        *free_capacity = next_capacity;
+    }
+    (*free_slots)[(*free_count)++] = slot;
+    return MIR_ALLOC_OK;
+}
+static MirAllocStatus allocate_function(const MirModule *module, const MirFunction *function, const MirFunctionLiveness *live, const MirRegisterPool *pool, MirFunctionAllocation *out){
+    memset(out, 0, sizeof(*out));
+    out->function_id = function->id;
+    size_t count = live->register_count;
+    if (!count)
+        return MIR_ALLOC_OK;
+    if (count > SIZE_MAX / sizeof(Interval) || count > SIZE_MAX / sizeof(int))
+        return MIR_ALLOC_OUT_OF_MEMORY;
+    int *kinds = malloc(count * sizeof(*kinds));
+    Interval *intervals = calloc(count, sizeof(*intervals));
+    size_t *active = malloc(count * sizeof(*active));
+    SpilledEntry *spilled = malloc(count * sizeof(*spilled));
+    int *free_slots = NULL;
+    size_t free_count = 0;
+    size_t free_capacity = 0;
+    MirAllocStatus status = MIR_ALLOC_OK;
+    if (!kinds || !intervals || !active || !spilled)
+        status = MIR_ALLOC_OUT_OF_MEMORY;
+    if (status == MIR_ALLOC_OK)
+        status = compute_kinds(module, function, live, kinds);
+    for (size_t i = 0; i < count && status == MIR_ALLOC_OK; i++){
+        intervals[i].column = (int)i;
+        intervals[i].vreg = live->registers[i].vreg;
+        intervals[i].kind = kinds[i];
+        compute_hull(&live->registers[i], &intervals[i].start, &intervals[i].end);
+        intervals[i].physical_index = -1;
+        intervals[i].spill_slot = -1;
+    }
+    if (status == MIR_ALLOC_OK && count > 1)
+        qsort(intervals, count, sizeof(*intervals), compare_intervals);
+    size_t active_count = 0;
+    size_t spilled_count = 0;
+    int next_spill = 0;
+    for (size_t idx = 0; idx < count && status == MIR_ALLOC_OK; idx++){
+        Interval *current = &intervals[idx];
+        for (size_t a = 0; a < active_count;){
+            if (intervals[active[a]].end <= current->start){
+                active[a] = active[active_count - 1];
+                active_count--;
+            } else {
+                a++;
+            }
+        }
+        for (size_t s = 0; s < spilled_count;){
+            if (spilled[s].end <= current->start){
+                int slot = spilled[s].slot;
+                spilled[s] = spilled[spilled_count - 1];
+                spilled_count--;
+                status = push_free_slot(&free_slots, &free_count, &free_capacity, slot);
+                if (status != MIR_ALLOC_OK)
+                    break;
+            } else {
+                s++;
+            }
+        }
+        if (status != MIR_ALLOC_OK)
+            break;
+        int physical = find_free_physical(pool, intervals, active, active_count, current->kind);
+        if (physical >= 0){
+            current->physical_index = physical;
+            active[active_count++] = idx;
+            continue;
+        }
+        size_t candidate = SIZE_MAX;
+        size_t candidate_end = 0;
+        int candidate_vreg = INT_MIN;
+        for (size_t a = 0; a < active_count; a++){
+            Interval *other = &intervals[active[a]];
+            if (other->kind != current->kind)
+                continue;
+            if (candidate == SIZE_MAX || other->end > candidate_end || (other->end == candidate_end && other->vreg > candidate_vreg)){
+                candidate = active[a];
+                candidate_end = other->end;
+                candidate_vreg = other->vreg;
+            }
+        }
+        int slot = -1;
+        status = take_spill_slot(&free_slots, &free_count, &free_capacity, &next_spill, &slot);
+        if (status != MIR_ALLOC_OK)
+            break;
+        if (candidate != SIZE_MAX && candidate_end > current->end){
+            Interval *victim = &intervals[candidate];
+            current->physical_index = victim->physical_index;
+            victim->physical_index = -1;
+            victim->spill_slot = slot;
+            spilled[spilled_count].end = victim->end;
+            spilled[spilled_count].slot = slot;
+            spilled_count++;
+            for (size_t a = 0; a < active_count; a++){
+                if (active[a] == candidate){
+                    active[a] = active[active_count - 1];
+                    active_count--;
+                    break;
+                }
+            }
+            active[active_count++] = idx;
+        } else {
+            current->spill_slot = slot;
+            spilled[spilled_count].end = current->end;
+            spilled[spilled_count].slot = slot;
+            spilled_count++;
+        }
+    }
+    if (status == MIR_ALLOC_OK){
+        if (count > SIZE_MAX / sizeof(*out->assignments) ||
+            (count && ! intervals)){
+            status = MIR_ALLOC_OUT_OF_MEMORY;
+        } else if (count){
+            out->assignments = calloc(count, sizeof(*out->assignments));
+            if (!out->assignments)
+                status = MIR_ALLOC_OUT_OF_MEMORY;
+        }
+    }
+    if (status == MIR_ALLOC_OK){
+        out->assignment_count = count;
+        out->spill_slot_count = (size_t)next_spill;
+        for (size_t i = 0; i < count; i++){
+            Interval *interval = &intervals[i];
+            MirVRegAssignment *assignment = &out->assignments[i];
+            assignment->vreg = interval->vreg;
+            assignment->kind = (MirValueKind)interval->kind;
+            if (interval->physical_index >= 0){
+                assignment->location = MIR_LOCATION_REGISTER;
+                assignment->physical_register = pool->registers[interval->physical_index].id;
+                assignment->spill_slot = -1;
+            } else {
+                assignment->location = MIR_LOCATION_SPILL;
+                assignment->physical_register = -1;
+                assignment->spill_slot = interval->spill_slot;
+                out->spilled_register_count++;
+            }
+        }
+        if (count > 1)
+            qsort(out->assignments, count, sizeof(*out->assignments), compare_assignments);
+    }
+    free(kinds);
+    free(intervals);
+    free(active);
+    free(spilled);
+    free(free_slots);
+    return status;
+}
+MirAllocStatus mir_allocate(const MirModule *module, const MirRegisterPool *pool, MirAllocation **out_allocation){
+    if (out_allocation)
+        *out_allocation = NULL;
+    if (!module || !out_allocation)
+        return MIR_ALLOC_INVALID_MODULE;
+    MirAllocStatus status = validate_pool(pool);
+    if (status != MIR_ALLOC_OK)
+        return status;
+    MirLiveness *live = NULL;
+    MirLivenessStatus live_status = mir_liveness_analyze(module, &live);
+    if (live_status == MIR_LIVENESS_OUT_OF_MEMORY)
+        return MIR_ALLOC_OUT_OF_MEMORY;
+    if (live_status == MIR_LIVENESS_INVALID_MODULE)
+        return MIR_ALLOC_INVALID_MODULE;
+    if (live_status != MIR_LIVENESS_OK)
+        return MIR_ALLOC_INVALID_MIR;
+    MirAllocation *result = calloc(1, sizeof(*result));
+    if (!result){
+        mir_liveness_free(live);
+        return MIR_ALLOC_OUT_OF_MEMORY;
+    }
+    if (module->function_count){
+        result->functions = calloc(module->function_count, sizeof(*result->functions));
+        if (!result->functions){
+            free(result);
+            mir_liveness_free(live);
+            return MIR_ALLOC_OUT_OF_MEMORY;
+        }
+        result->function_count = module->function_count;
+    }
+    for (size_t i = 0; i < module->function_count; i++){
+        status = allocate_function(module, &module->functions[i], &live->functions[i], pool, &result->functions[i]);
+        if (status != MIR_ALLOC_OK){
+            mir_allocation_free(result);
+            mir_liveness_free(live);
+            return status;
+        }
+    }
+    mir_liveness_free(live);
+    *out_allocation = result;
+    return MIR_ALLOC_OK;
+}
+MirAllocStatus mir_allocation_validate(const MirModule *module, const MirRegisterPool *pool, const MirAllocation *allocation){
+    if (!module)
+        return MIR_ALLOC_INVALID_MODULE;
+    MirAllocStatus status = validate_pool(pool);
+    if (status != MIR_ALLOC_OK)
+        return status;
+    if (!allocation)
+        return MIR_ALLOC_INVALID_ALLOCATION;
+    if (allocation->function_count != module->function_count)
+        return MIR_ALLOC_INVALID_ALLOCATION;
+    MirLiveness *live = NULL;
+    MirLivenessStatus live_status = mir_liveness_analyze(module, &live);
+    if (live_status == MIR_LIVENESS_OUT_OF_MEMORY)
+        return MIR_ALLOC_OUT_OF_MEMORY;
+    if (live_status == MIR_LIVENESS_INVALID_MODULE)
+        return MIR_ALLOC_INVALID_MODULE;
+    if (live_status != MIR_LIVENESS_OK)
+        return MIR_ALLOC_INVALID_MIR;
+    MirInterference *graph = NULL;
+    MirInterferenceStatus graph_status = mir_interference_build(module, &graph);
+    if (graph_status == MIR_INTERFERE_OUT_OF_MEMORY){
+        mir_liveness_free(live);
+        return MIR_ALLOC_OUT_OF_MEMORY;
+    }
+    if (graph_status != MIR_INTERFERE_OK){
+        mir_liveness_free(live);
+        return MIR_ALLOC_INVALID_MIR;
+    }
+    status = MIR_ALLOC_OK;
+    for (size_t f = 0; f < module->function_count && status == MIR_ALLOC_OK; f++){
+        const MirFunction *function = &module->functions[f];
+        const MirFunctionAllocation *fn_alloc = &allocation->functions[f];
+        const MirFunctionLiveness *fn_live = &live->functions[f];
+        const MirFunctionInterference *fn_graph = &graph->functions[f];
+        if (fn_alloc->function_id != function->id){
+            status = MIR_ALLOC_INVALID_ALLOCATION;
+            break;
+        }
+        if (fn_live->register_count > SIZE_MAX / sizeof(int)){
+            status = MIR_ALLOC_OUT_OF_MEMORY;
+            break;
+        }
+        int *kinds = fn_live->register_count ? malloc(fn_live->register_count * sizeof(*kinds)) : NULL;
+        size_t *starts = fn_live->register_count ? malloc(fn_live->register_count * sizeof(*starts)) : NULL;
+        size_t *ends = fn_live->register_count ? malloc(fn_live->register_count * sizeof(*ends)) : NULL;
+        if ((fn_live->register_count && (!kinds || !starts || !ends))){
+            free(kinds);
+            free(starts);
+            free(ends);
+            status = MIR_ALLOC_OUT_OF_MEMORY;
+            break;
+        }
+        if (fn_live->register_count)
+            status = compute_kinds(module, function, fn_live, kinds);
+        for (size_t r = 0; r < fn_live->register_count && status == MIR_ALLOC_OK; r++)
+            compute_hull(&fn_live->registers[r], &starts[r], &ends[r]);
+        for (size_t r = 0; r < fn_live->register_count && status == MIR_ALLOC_OK; r++){
+            int vreg = fn_live->registers[r].vreg;
+            int found = 0;
+            for (size_t a = 0; a < fn_alloc->assignment_count; a++){
+                if (fn_alloc->assignments[a].vreg == vreg){
+                    if (found){
+                        status = MIR_ALLOC_INVALID_ALLOCATION;
+                        break;
+                    }
+                    found = 1;
+                }
+            }
+            if (fn_live->registers[r].has_definition && !found)
+                status = MIR_ALLOC_INVALID_ALLOCATION;
+        }
+        for (size_t a = 0; a < fn_alloc->assignment_count && status == MIR_ALLOC_OK; a++){
+            const MirVRegAssignment *assignment = &fn_alloc->assignments[a];
+            int column = live_column(fn_live, assignment->vreg);
+            if (column < 0){
+                status = MIR_ALLOC_INVALID_ALLOCATION;
+                break;
+            }
+            if ((int)assignment->kind != kinds[column]){
+                status = MIR_ALLOC_INVALID_ALLOCATION;
+                break;
+            }
+            if (assignment->location == MIR_LOCATION_REGISTER){
+                int pool_index = -1;
+                for (size_t p = 0; p < pool->register_count; p++){
+                    if (pool->registers[p].id == assignment->physical_register)
+                        pool_index = (int)p;
+                }
+                if (pool_index < 0 || (int)pool->registers[pool_index].kind != (int)assignment->kind || assignment->spill_slot != -1)
+                    status = MIR_ALLOC_INVALID_ALLOCATION;
+            } else if (assignment->location == MIR_LOCATION_SPILL){
+                if (assignment->spill_slot < 0 || assignment->physical_register != -1)
+                    status = MIR_ALLOC_INVALID_ALLOCATION;
+            } else {
+                status = MIR_ALLOC_INVALID_ALLOCATION;
+            }
+        }
+        for (size_t a = 0; a < fn_alloc->assignment_count && status == MIR_ALLOC_OK; a++){
+            const MirVRegAssignment *left = &fn_alloc->assignments[a];
+            int left_column = live_column(fn_live, left->vreg);
+            for (size_t b = a + 1; b < fn_alloc->assignment_count; b++){
+                const MirVRegAssignment *right = &fn_alloc->assignments[b];
+                int right_column = live_column(fn_live, right->vreg);
+                int overlap = starts[left_column] < ends[right_column] && starts[right_column] < ends[left_column];
+                if (!overlap)
+                    continue;
+                if (left->location == MIR_LOCATION_REGISTER && right->location == MIR_LOCATION_REGISTER &&
+                    left->physical_register == right->physical_register)
+                    status = MIR_ALLOC_INVALID_ALLOCATION;
+                if (left->location == MIR_LOCATION_SPILL && right->location == MIR_LOCATION_SPILL &&
+                    left->spill_slot == right->spill_slot)
+                    status = MIR_ALLOC_INVALID_ALLOCATION;
+                if (status != MIR_ALLOC_OK)
+                    break;
+            }
+        }
+        for (size_t a = 0; a < fn_alloc->assignment_count && status == MIR_ALLOC_OK; a++){
+            const MirVRegAssignment *left = &fn_alloc->assignments[a];
+            if (left->location != MIR_LOCATION_REGISTER)
+                continue;
+            for (size_t b = a + 1; b < fn_alloc->assignment_count; b++){
+                const MirVRegAssignment *right = &fn_alloc->assignments[b];
+                if (right->location != MIR_LOCATION_REGISTER || right->physical_register != left->physical_register)
+                    continue;
+                if (mir_interference_has_edge(fn_graph, left->vreg, right->vreg) == 1){
+                    status = MIR_ALLOC_INVALID_ALLOCATION;
+                    break;
+                }
+            }
+        }
+        free(kinds);
+        free(starts);
+        free(ends);
+    }
+    mir_liveness_free(live);
+    mir_interference_free(graph);
+    return status;
+}
+void mir_allocation_free(MirAllocation *allocation){
+    if (!allocation)
+        return;
+    if (allocation->functions){
+        for (size_t i = 0; i < allocation->function_count; i++)
+            free(allocation->functions[i].assignments);
+        free(allocation->functions);
+    }
+    free(allocation);
+}
+const char *mir_alloc_status_string(MirAllocStatus status){
+    switch (status){
+    case MIR_ALLOC_OK: return "ok";
+    case MIR_ALLOC_INVALID_MODULE: return "invalid module";
+    case MIR_ALLOC_INVALID_POOL: return "invalid pool";
+    case MIR_ALLOC_INVALID_MIR: return "invalid MIR";
+    case MIR_ALLOC_INVALID_ALLOCATION: return "invalid allocation";
+    case MIR_ALLOC_OUT_OF_MEMORY: return "out of memory";
+    }
+    return "invalid module";
+}
