@@ -9,6 +9,7 @@
 #include "mir_alloc.h"
 #include "mir_interference.h"
 #include "mir_interference.h"
+#include "mir_interference.h"
 #include "mir_liveness.h"
 #include "mir_validate.h"
 typedef struct {
@@ -168,15 +169,57 @@ static MirAllocStatus compute_kinds(const MirModule *module, const MirFunction *
     }
     return MIR_ALLOC_OK;
 }
-static void compute_hull(const MirRegisterLiveness *reg, size_t *start, size_t *end){
+static void compute_hull(const MirFunction *function, const MirRegisterLiveness *reg, size_t *start, size_t *end){
     if (reg->segment_count){
         *start = reg->segments[0].start;
         *end = reg->segments[reg->segment_count - 1].end;
         return;
     }
-    size_t position = reg->first_definition > 0 ? (size_t)reg->first_definition : 0;
-    *start = position;
-    *end = position;
+    /* Dead definitions have no live segments, but each definition
+     * still writes the register at its position and can destroy a
+     * value assigned the same physical register, so the hull must
+     * span from the first to the last definition. */
+    size_t first = reg->first_definition > 0 ? (size_t)reg->first_definition : 0;
+    size_t last = first;
+    for (size_t b = 0; b < function->block_count; b++){
+        const MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count; i++){
+            const MirInstruction *instruction = &block->instructions[i];
+            int definition = -1;
+            switch (instruction->op){
+            case MIR_CONST_INT:
+            case MIR_CONST_FLOAT:
+            case MIR_MOV:
+            case MIR_LOAD:
+            case MIR_NEG:
+            case MIR_NOT:
+            case MIR_ADD:
+            case MIR_SUB:
+            case MIR_MUL:
+            case MIR_DIV:
+            case MIR_POW:
+            case MIR_CMP:
+            case MIR_AND:
+            case MIR_OR:
+            case MIR_FTOI:
+            case MIR_ITOF:
+            case MIR_CALL:
+                definition = instruction->destination;
+                break;
+            default:
+                break;
+            }
+            if (definition == reg->vreg){
+                size_t position = block->start_index + i;
+                if (position < first)
+                    first = position;
+                if (position + 1 > last)
+                    last = position + 1;
+            }
+        }
+    }
+    *start = first;
+    *end = last;
 }
 static MirAllocStatus validate_pool(const MirRegisterPool *pool){
     if (!pool)
@@ -268,7 +311,7 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
         intervals[i].column = (int)i;
         intervals[i].vreg = live->registers[i].vreg;
         intervals[i].kind = kinds[i];
-        compute_hull(&live->registers[i], &intervals[i].start, &intervals[i].end);
+        compute_hull(function, &live->registers[i], &intervals[i].start, &intervals[i].end);
         intervals[i].physical_index = -1;
         intervals[i].spill_slot = -1;
     }
@@ -520,7 +563,7 @@ MirAllocStatus mir_allocation_validate(const MirModule *module, const MirRegiste
         if (fn_live->register_count)
             status = compute_kinds(module, function, fn_live, kinds);
         for (size_t r = 0; r < fn_live->register_count && status == MIR_ALLOC_OK; r++)
-            compute_hull(&fn_live->registers[r], &starts[r], &ends[r]);
+            compute_hull(function, &fn_live->registers[r], &starts[r], &ends[r]);
         for (size_t r = 0; r < fn_live->register_count && status == MIR_ALLOC_OK; r++){
             int vreg = fn_live->registers[r].vreg;
             int found = 0;

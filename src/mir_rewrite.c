@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "mir_rewrite.h"
@@ -337,8 +338,10 @@ static MirRewriteStatus rewrite_function(const MirFunction *function, const MirF
             int dest_assigned_physical = -1;
             if (status == MIR_REWRITE_OK && is_definition_op(instruction->op)){
                 dest_assignment = find_assignment(allocation, instruction->destination);
-                if (!dest_assignment)
+                if (!dest_assignment){
+                    fprintf(stderr, "NOASSIGN dest vreg=%d op=%d\n", instruction->destination, (int)instruction->op);
                     status = MIR_REWRITE_INVALID_ALLOCATION;
+                }
                 else if (dest_assignment->location == MIR_LOCATION_REGISTER)
                     dest_assigned_physical = dest_assignment->physical_register;
             }
@@ -346,6 +349,7 @@ static MirRewriteStatus rewrite_function(const MirFunction *function, const MirF
                 int vreg = instruction_use_at(instruction, u);
                 const MirVRegAssignment *assignment = find_assignment(allocation, vreg);
                 if (!assignment){
+                    fprintf(stderr, "NOASSIGN use vreg=%d op=%d\n", vreg, (int)instruction->op);
                     status = MIR_REWRITE_INVALID_ALLOCATION;
                     break;
                 }
@@ -539,6 +543,158 @@ static MirRewriteStatus rewrite_function(const MirFunction *function, const MirF
             target_block->predecessor_ids = next;
             target_block->predecessor_ids[target_block->predecessor_count++] = (int)b;
         }
+    }
+    return MIR_REWRITE_OK;
+}
+
+static int instruction_is_defining_alloc(MirOp op){
+    switch (op){
+    case MIR_CONST_INT:
+    case MIR_CONST_FLOAT:
+    case MIR_MOV:
+    case MIR_LOAD:
+    case MIR_NEG:
+    case MIR_NOT:
+    case MIR_ADD:
+    case MIR_SUB:
+    case MIR_MUL:
+    case MIR_DIV:
+    case MIR_POW:
+    case MIR_CMP:
+    case MIR_AND:
+    case MIR_OR:
+    case MIR_FTOI:
+    case MIR_ITOF:
+    case MIR_CALL:
+        return 1;
+    default:
+        return 0;
+    }
+}
+MirRewriteStatus mir_promote_locals(MirModule *module){
+    if (!module)
+        return MIR_REWRITE_INVALID_MODULE;
+    for (size_t f = 0; f < module->function_count; f++){
+        MirFunction *function = &module->functions[f];
+        int max_vreg = -1;
+        for (size_t i = 0; i < function->parameter_count; i++){
+            if (function->parameters[i].vreg > max_vreg)
+                max_vreg = function->parameters[i].vreg;
+        }
+        for (size_t b = 0; b < function->block_count; b++){
+            for (size_t i = 0; i < function->blocks[b].instruction_count; i++){
+                const MirInstruction *instruction = &function->blocks[b].instructions[i];
+                if (instruction_is_defining_alloc(instruction->op) && instruction->destination > max_vreg)
+                    max_vreg = instruction->destination;
+                size_t uses = 0;
+                /* collect uses inline */
+                switch (instruction->op){
+                case MIR_MOV:
+                case MIR_STORE:
+                case MIR_NEG:
+                case MIR_NOT:
+                case MIR_FTOI:
+                case MIR_ITOF:
+                case MIR_BRANCH:
+                case MIR_RETURN:
+                    uses = 1;
+                    break;
+                case MIR_ADD:
+                case MIR_SUB:
+                case MIR_MUL:
+                case MIR_DIV:
+                case MIR_POW:
+                case MIR_CMP:
+                case MIR_AND:
+                case MIR_OR:
+                    uses = 2;
+                    break;
+                case MIR_CALL:
+                    uses = instruction->argument_count;
+                    break;
+                default:
+                    break;
+                }
+                for (size_t u = 0; u < uses; u++){
+                    int vreg = -1;
+                    if (instruction->op == MIR_CALL)
+                        vreg = instruction->arguments[u];
+                    else if (u == 0)
+                        vreg = instruction->source1;
+                    else
+                        vreg = instruction->source2;
+                    if (vreg > max_vreg)
+                        max_vreg = vreg;
+                }
+            }
+        }
+        int *promoted_ids = calloc(function->slot_count ? function->slot_count : 1, sizeof(*promoted_ids));
+        if (!promoted_ids)
+            return MIR_REWRITE_OUT_OF_MEMORY;
+        for (size_t sl = 0; sl < function->slot_count; sl++)
+            promoted_ids[sl] = -1;
+        for (size_t sl = 0; sl < function->slot_count; sl++){
+            int slot_id = function->slots[sl].slot_id;
+            int captured = 0;
+            for (size_t c = 0; c < function->capture_count; c++){
+                if (function->captures[c].slot_id == slot_id)
+                    captured = 1;
+            }
+            /* A slot captured by a nested function must stay in memory:
+             * the nested function reaches it through the static link. */
+            for (size_t cf = 0; cf < module->function_count && !captured; cf++){
+                const MirFunction *other = &module->functions[cf];
+                for (size_t c = 0; c < other->capture_count; c++){
+                    if (other->captures[c].function_id == function->id &&
+                        other->captures[c].variable_id == function->slots[sl].variable_id)
+                        captured = 1;
+                }
+            }
+            if (captured || !function->block_count)
+                continue;
+            /* Eligible only if the entry block stores before it loads:
+             * that store then dominates every load in the function. */
+            int eligible = 0;
+            const MirBasicBlock *entry = &function->blocks[0];
+            for (size_t i = 0; i < entry->instruction_count; i++){
+                const MirInstruction *instruction = &entry->instructions[i];
+                if (instruction->slot_id != slot_id)
+                    continue;
+                if (instruction->op == MIR_STORE){
+                    eligible = 1;
+                    break;
+                }
+                if (instruction->op == MIR_LOAD)
+                    break;
+            }
+            if (eligible)
+                promoted_ids[sl] = ++max_vreg;
+        }
+        for (size_t b = 0; b < function->block_count; b++){
+            for (size_t i = 0; i < function->blocks[b].instruction_count; i++){
+                MirInstruction *instruction = &function->blocks[b].instructions[i];
+                if (instruction->op != MIR_LOAD && instruction->op != MIR_STORE)
+                    continue;
+                int promoted = -1;
+                for (size_t sl = 0; sl < function->slot_count; sl++){
+                    if (function->slots[sl].slot_id == instruction->slot_id)
+                        promoted = promoted_ids[sl];
+                }
+                if (promoted < 0)
+                    continue;
+                if (instruction->op == MIR_LOAD){
+                    instruction->op = MIR_MOV;
+                    instruction->source1 = promoted;
+                } else {
+                    instruction->op = MIR_MOV;
+                    instruction->destination = promoted;
+                }
+                instruction->slot_id = -1;
+                free(instruction->name);
+                instruction->name = NULL;
+            }
+        }
+        free(promoted_ids);
     }
     return MIR_REWRITE_OK;
 }

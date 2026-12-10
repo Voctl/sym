@@ -369,6 +369,22 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         }
     }
     {
+        MirRewriteStatus promote_status = mir_promote_locals(mir);
+        if (promote_status != MIR_REWRITE_OK){
+            stage = SYM_STAGE_MIR_VALIDATE;
+            status = SYM_DRIVER_MIR_VALIDATE_FAILED;
+            set_diag(diagnostic, stage, status, mir_rewrite_status_string(promote_status), 0, 0);
+            goto done;
+        }
+        MirValidateStatus validate_status = mir_validate(mir);
+        if (validate_status != MIR_VALID_OK){
+            stage = SYM_STAGE_MIR_VALIDATE;
+            status = validate_status == MIR_VALID_OUT_OF_MEMORY ? SYM_DRIVER_OUT_OF_MEMORY : SYM_DRIVER_MIR_VALIDATE_FAILED;
+            set_diag(diagnostic, stage, status, mir_validate_status_string(validate_status), 0, 0);
+            goto done;
+        }
+    }
+    {
         size_t count = 0;
         for (int i = 0; i < 11; i++){
             abstract_regs[count++] = (MirPhysicalRegister){100 + i, MIR_VALUE_INT};

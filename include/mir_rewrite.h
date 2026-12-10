@@ -123,6 +123,7 @@ typedef enum {
     MIR_REWRITE_NO_TEMP_REGISTER,
     MIR_REWRITE_OUT_OF_MEMORY
 } MirRewriteStatus;
+MirRewriteStatus mir_promote_locals(MirModule *module);
 MirRewriteStatus mir_rewrite_allocate(const MirModule *module, const MirRegisterPool *pool, const MirAllocation *allocation, MirAllocatedModule **out_module);
 MirRewriteStatus mir_allocated_validate(const MirModule *module, const MirRegisterPool *pool, const MirAllocation *allocation, const MirAllocatedModule *allocated);
 void mir_allocated_free(MirAllocatedModule *module);
