@@ -237,7 +237,433 @@ static MirValidateStatus validate_blocks(const MirFunction *function){
                 return MIR_VALID_INVALID_BLOCK;
         }
     }
+    {
+        size_t count = function->block_count;
+        unsigned char *reachable = calloc(count, sizeof(*reachable));
+        size_t *stack = malloc(count * sizeof(*stack));
+        if (!reachable || !stack){
+            free(reachable);
+            free(stack);
+            return MIR_VALID_OUT_OF_MEMORY;
+        }
+        size_t depth = 0;
+        int has_return = 0;
+        stack[depth++] = 0;
+        reachable[0] = 1;
+        while (depth){
+            size_t current = stack[--depth];
+            const MirBasicBlock *block = &function->blocks[current];
+            if (block->instructions[block->instruction_count - 1].op == MIR_RETURN)
+                has_return = 1;
+            for (size_t s = 0; s < block->successor_count; s++){
+                size_t target = (size_t)block->successor_ids[s];
+                if (!reachable[target]){
+                    reachable[target] = 1;
+                    stack[depth++] = target;
+                }
+            }
+        }
+        free(stack);
+        free(reachable);
+        if (!has_return)
+            return MIR_VALID_INVALID_RETURN;
+    }
     return MIR_VALID_OK;
+}
+
+static int compare_mir_ints(const void *a, const void *b){
+    int left = *(const int *)a;
+    int right = *(const int *)b;
+    return (left > right) - (left < right);
+}
+static const MirLocalSlot *find_slot_by_id(const MirFunction *function, int slot_id){
+    for (size_t i = 0; i < function->slot_count; i++){
+        if (function->slots[i].slot_id == slot_id)
+            return &function->slots[i];
+    }
+    return NULL;
+}
+static MirValidateStatus push_mir_id(int **ids, size_t *count, size_t *capacity, int id){
+    if (*count == *capacity){
+        size_t next_capacity = *capacity ? *capacity * 2 : 16;
+        if (next_capacity < *capacity || next_capacity > SIZE_MAX / sizeof(**ids))
+            return MIR_VALID_OUT_OF_MEMORY;
+        int *next = realloc(*ids, next_capacity * sizeof(**ids));
+        if (!next)
+            return MIR_VALID_OUT_OF_MEMORY;
+        *ids = next;
+        *capacity = next_capacity;
+    }
+    (*ids)[(*count)++] = id;
+    return MIR_VALID_OK;
+}
+static int mir_temp_column(const int *ids, size_t count, int id){
+    if (!count)
+        return -1;
+    const int *found = bsearch(&id, ids, count, sizeof(*ids), compare_mir_ints);
+    return found ? (int)(found - ids) : -1;
+}
+static int mir_instruction_definition(const MirInstruction *instruction){
+    switch (instruction->op){
+    case MIR_CONST_INT:
+    case MIR_CONST_FLOAT:
+    case MIR_MOV:
+    case MIR_LOAD:
+    case MIR_NEG:
+    case MIR_NOT:
+    case MIR_ADD:
+    case MIR_SUB:
+    case MIR_MUL:
+    case MIR_DIV:
+    case MIR_POW:
+    case MIR_CMP:
+    case MIR_AND:
+    case MIR_OR:
+    case MIR_FTOI:
+    case MIR_ITOF:
+    case MIR_CALL:
+        return instruction->destination;
+    default:
+        return -1;
+    }
+}
+
+static int expected_dest_kind(const MirModule *module, const MirFunction *function, const MirInstruction *instruction, const int *kinds, const int *ids, size_t id_count){
+    int src_kind = -1;
+    int src2_kind = -1;
+    if (instruction->source1 >= 0){
+        int col = mir_temp_column(ids, id_count, instruction->source1);
+        if (col >= 0)
+            src_kind = kinds[col];
+    }
+    if (instruction->source2 >= 0){
+        int col = mir_temp_column(ids, id_count, instruction->source2);
+        if (col >= 0)
+            src2_kind = kinds[col];
+    }
+    switch (instruction->op){
+    case MIR_CONST_INT: return MIR_VALUE_INT;
+    case MIR_CONST_FLOAT: return MIR_VALUE_FLOAT;
+    case MIR_MOV: return src_kind;
+    case MIR_LOAD: {
+        const MirLocalSlot *slot = find_slot_by_id(function, instruction->slot_id);
+        return slot ? (int)slot->kind : -2;
+    }
+    case MIR_NEG:
+    case MIR_NOT:
+        return src_kind;
+    case MIR_ADD:
+    case MIR_SUB:
+    case MIR_MUL:
+    case MIR_DIV:
+    case MIR_AND:
+    case MIR_OR:
+        if (src_kind < 0 || src2_kind < 0)
+            return -1;
+        return src_kind == src2_kind ? src_kind : -2;
+    case MIR_POW:
+        return src_kind == MIR_VALUE_FLOAT && src2_kind == MIR_VALUE_FLOAT ? MIR_VALUE_FLOAT : (src_kind < 0 || src2_kind < 0 ? -1 : -2);
+    case MIR_CMP:
+        return MIR_VALUE_INT;
+    case MIR_FTOI:
+        return src_kind == MIR_VALUE_FLOAT ? MIR_VALUE_INT : (src_kind < 0 ? -1 : -2);
+    case MIR_ITOF:
+        return src_kind == MIR_VALUE_INT ? MIR_VALUE_FLOAT : (src_kind < 0 ? -1 : -2);
+    case MIR_CALL: {
+        if (instruction->function_id >= 0){
+            for (size_t i = 0; i < module->function_count; i++){
+                if (module->functions[i].id == instruction->function_id)
+                    return module->functions[i].return_kind;
+            }
+            return -2;
+        }
+        return MIR_VALUE_FLOAT;
+    }
+    default:
+        return -2;
+    }
+}
+static MirValidateStatus validate_registers(const MirModule *module, const MirFunction *function){
+    int *ids = NULL;
+    size_t id_count = 0;
+    size_t id_capacity = 0;
+    MirValidateStatus status = MIR_VALID_OK;
+    for (size_t i = 0; i < function->parameter_count && status == MIR_VALID_OK; i++)
+        status = push_mir_id(&ids, &id_count, &id_capacity, function->parameters[i].vreg);
+    for (size_t b = 0; b < function->block_count && status == MIR_VALID_OK; b++){
+        const MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count && status == MIR_VALID_OK; i++){
+            const MirInstruction *instruction = &block->instructions[i];
+            int definition = mir_instruction_definition(instruction);
+            if (definition >= 0)
+                status = push_mir_id(&ids, &id_count, &id_capacity, definition);
+            switch (instruction->op){
+            case MIR_MOV:
+            case MIR_STORE:
+            case MIR_NEG:
+            case MIR_NOT:
+            case MIR_FTOI:
+            case MIR_ITOF:
+            case MIR_BRANCH:
+            case MIR_RETURN:
+                status = push_mir_id(&ids, &id_count, &id_capacity, instruction->source1);
+                break;
+            case MIR_LOAD:
+                break;
+            case MIR_ADD:
+            case MIR_SUB:
+            case MIR_MUL:
+            case MIR_DIV:
+            case MIR_POW:
+            case MIR_CMP:
+            case MIR_AND:
+            case MIR_OR:
+                status = push_mir_id(&ids, &id_count, &id_capacity, instruction->source1);
+                if (status == MIR_VALID_OK)
+                    status = push_mir_id(&ids, &id_count, &id_capacity, instruction->source2);
+                break;
+            case MIR_CALL:
+                for (size_t a = 0; a < instruction->argument_count && status == MIR_VALID_OK; a++)
+                    status = push_mir_id(&ids, &id_count, &id_capacity, instruction->arguments[a]);
+                break;
+            default:
+                break;
+            }
+        }
+    }
+    if (status != MIR_VALID_OK){
+        free(ids);
+        return status;
+    }
+    if (id_count > 1)
+        qsort(ids, id_count, sizeof(*ids), compare_mir_ints);
+    size_t unique = 0;
+    for (size_t i = 0; i < id_count; i++){
+        if (i == 0 || ids[i] != ids[i - 1])
+            ids[unique++] = ids[i];
+    }
+    id_count = unique;
+    int *kinds = NULL;
+    if (id_count){
+        kinds = malloc(id_count * sizeof(*kinds));
+        if (!kinds){
+            free(ids);
+            return MIR_VALID_OUT_OF_MEMORY;
+        }
+        for (size_t i = 0; i < id_count; i++)
+            kinds[i] = -1;
+    }
+    for (size_t i = 0; i < function->parameter_count; i++){
+        int column = mir_temp_column(ids, id_count, function->parameters[i].vreg);
+        if (column >= 0)
+            kinds[column] = function->parameters[i].kind;
+    }
+    for (size_t b = 0; b < function->block_count && status == MIR_VALID_OK; b++){
+        const MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count; i++){
+            const MirInstruction *instruction = &block->instructions[i];
+            if ((instruction->op == MIR_LOAD || instruction->op == MIR_STORE) && !find_slot_by_id(function, instruction->slot_id)){
+                status = MIR_VALID_UNDEFINED_SLOT;
+                break;
+            }
+        }
+    }
+    int changed = 1;
+    while (status == MIR_VALID_OK && changed){
+        changed = 0;
+        for (size_t b = 0; b < function->block_count && status == MIR_VALID_OK; b++){
+            const MirBasicBlock *block = &function->blocks[b];
+            for (size_t i = 0; i < block->instruction_count && status == MIR_VALID_OK; i++){
+                const MirInstruction *instruction = &block->instructions[i];
+                if (instruction->op == MIR_CALL && instruction->function_id >= 0){
+                    const MirFunction *target = find_by_id(module, instruction->function_id);
+                    if (!target){
+                        status = MIR_VALID_INVALID_CALL;
+                        break;
+                    }
+                    for (size_t a = 0; a < instruction->argument_count; a++){
+                        int column = mir_temp_column(ids, id_count, instruction->arguments[a]);
+                        if (column >= 0 && kinds[column] >= 0 && kinds[column] != (int)target->parameters[a].kind)
+                            status = MIR_VALID_INVALID_KIND;
+                    }
+                    if (status != MIR_VALID_OK)
+                        break;
+                }
+                int definition = mir_instruction_definition(instruction);
+                if (definition < 0)
+                    continue;
+                int expected = expected_dest_kind(module, function, instruction, kinds, ids, id_count);
+                if (expected == -2){
+                    status = MIR_VALID_INVALID_KIND;
+                    break;
+                }
+                if (expected < 0)
+                    continue;
+                int column = mir_temp_column(ids, id_count, definition);
+                if (column < 0)
+                    continue;
+                if (kinds[column] < 0){
+                    kinds[column] = expected;
+                    changed = 1;
+                } else if (kinds[column] != expected){
+                    status = MIR_VALID_INVALID_KIND;
+                    break;
+                }
+            }
+        }
+    }
+    if (status == MIR_VALID_OK && id_count){
+        size_t block_count = function->block_count;
+        size_t words = (id_count + 63) / 64;
+        unsigned char *reachable = NULL;
+        unsigned long long *in_bits = NULL;
+        unsigned long long *scratch = NULL;
+        size_t *stack = NULL;
+        if (block_count <= SIZE_MAX / (words * sizeof(*in_bits))){
+            reachable = calloc(block_count, sizeof(*reachable));
+            stack = malloc(block_count * sizeof(*stack));
+            in_bits = malloc(block_count * words * sizeof(*in_bits));
+            scratch = malloc(words * sizeof(*scratch));
+        }
+        if (!reachable || !stack || !in_bits || !scratch){
+            free(reachable);
+            free(stack);
+            free(in_bits);
+            free(scratch);
+            free(kinds);
+            free(ids);
+            return MIR_VALID_OUT_OF_MEMORY;
+        }
+        size_t depth = 0;
+        stack[depth++] = 0;
+        reachable[0] = 1;
+        while (depth){
+            size_t current = stack[--depth];
+            const MirBasicBlock *block = &function->blocks[current];
+            for (size_t s = 0; s < block->successor_count; s++){
+                size_t target = (size_t)block->successor_ids[s];
+                if (!reachable[target]){
+                    reachable[target] = 1;
+                    stack[depth++] = target;
+                }
+            }
+        }
+        memset(in_bits, 0xFF, block_count * words * sizeof(*in_bits));
+        memset(in_bits, 0, words * sizeof(*in_bits));
+        for (size_t i = 0; i < function->parameter_count; i++){
+            int column = mir_temp_column(ids, id_count, function->parameters[i].vreg);
+            if (column >= 0)
+                in_bits[column / 64] |= 1ULL << (column % 64);
+        }
+        int analysis_changed = 1;
+        while (analysis_changed){
+            analysis_changed = 0;
+            for (size_t b = 1; b < block_count; b++){
+                if (!reachable[b])
+                    continue;
+                memset(scratch, 0xFF, words * sizeof(*scratch));
+                int first = 1;
+                const MirBasicBlock *block = &function->blocks[b];
+                for (size_t p = 0; p < block->predecessor_count; p++){
+                    int pred = block->predecessor_ids[p];
+                    if (pred < 0 || !reachable[pred])
+                        continue;
+                    for (size_t w = 0; w < words; w++){
+                        unsigned long long pred_out = in_bits[(size_t)pred * words + w];
+                        const MirBasicBlock *pred_block = &function->blocks[pred];
+                        for (size_t i = 0; i < pred_block->instruction_count; i++){
+                            int definition = mir_instruction_definition(&pred_block->instructions[i]);
+                            if (definition >= 0){
+                                int column = mir_temp_column(ids, id_count, definition);
+                                if (column >= 0 && (size_t)column / 64 == w)
+                                    pred_out |= 1ULL << (column % 64);
+                            }
+                        }
+                        if (first)
+                            scratch[w] = pred_out;
+                        else
+                            scratch[w] &= pred_out;
+                    }
+                    first = 0;
+                }
+                if (first)
+                    memset(scratch, 0, words * sizeof(*scratch));
+                if (memcmp(scratch, &in_bits[b * words], words * sizeof(*scratch)) != 0){
+                    memcpy(&in_bits[b * words], scratch, words * sizeof(*scratch));
+                    analysis_changed = 1;
+                }
+            }
+        }
+        for (size_t b = 0; b < block_count && status == MIR_VALID_OK; b++){
+            if (!reachable[b])
+                continue;
+            memcpy(scratch, &in_bits[b * words], words * sizeof(*scratch));
+            const MirBasicBlock *block = &function->blocks[b];
+            for (size_t i = 0; i < block->instruction_count && status == MIR_VALID_OK; i++){
+                const MirInstruction *instruction = &block->instructions[i];
+                /* Check uses through a small local switch reusing column lookups. */
+                int undefined = 0;
+                switch (instruction->op){
+                case MIR_MOV:
+                case MIR_STORE:
+                case MIR_NEG:
+                case MIR_NOT:
+                case MIR_FTOI:
+                case MIR_ITOF:
+                case MIR_BRANCH:
+                case MIR_RETURN: {
+                    int column = mir_temp_column(ids, id_count, instruction->source1);
+                    undefined = column < 0 || !(scratch[column / 64] >> (column % 64) & 1ULL);
+                    break;
+                }
+                case MIR_ADD:
+                case MIR_SUB:
+                case MIR_MUL:
+                case MIR_DIV:
+                case MIR_POW:
+                case MIR_CMP:
+                case MIR_AND:
+                case MIR_OR: {
+                    int c1 = mir_temp_column(ids, id_count, instruction->source1);
+                    int c2 = mir_temp_column(ids, id_count, instruction->source2);
+                    undefined = c1 < 0 || c2 < 0 || !(scratch[c1 / 64] >> (c1 % 64) & 1ULL) || !(scratch[c2 / 64] >> (c2 % 64) & 1ULL);
+                    break;
+                }
+                case MIR_CALL:
+                    for (size_t a = 0; a < instruction->argument_count; a++){
+                        int column = mir_temp_column(ids, id_count, instruction->arguments[a]);
+                        if (column < 0 || !(scratch[column / 64] >> (column % 64) & 1ULL))
+                            undefined = 1;
+                    }
+                    break;
+                default:
+                    break;
+                }
+                if (undefined){
+                    status = MIR_VALID_UNDEFINED_REGISTER;
+                    break;
+                }
+                int definition = mir_instruction_definition(instruction);
+                if (definition >= 0){
+                    int column = mir_temp_column(ids, id_count, definition);
+                    if (column >= 0)
+                        scratch[column / 64] |= 1ULL << (column % 64);
+                }
+            }
+        }
+        free(scratch);
+        free(in_bits);
+        free(stack);
+        free(reachable);
+        if (status != MIR_VALID_OK){
+            free(kinds);
+            free(ids);
+            return status;
+        }
+    }
+    free(kinds);
+    free(ids);
+    return status;
 }
 MirValidateStatus mir_validate(const MirModule *module){
     if (!module)
@@ -259,6 +685,9 @@ MirValidateStatus mir_validate(const MirModule *module){
                     return status;
             }
         }
+        status = validate_registers(module, function);
+        if (status != MIR_VALID_OK)
+            return status;
     }
     return MIR_VALID_OK;
 }
