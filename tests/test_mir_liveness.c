@@ -330,11 +330,169 @@ static void test_unreachable_block(void){
     mir_liveness_free(result);
     mir_module_free(module);
 }
+static MirModule *lower_mir(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    MirModule *mir = NULL;
+    assert(mir_lower(module, &mir) == MIR_LOWER_OK);
+    ir_module_free(module);
+    return mir;
+}
+static size_t mir_function_index(const MirModule *module, const char *name){
+    for (size_t i = 0; i < module->function_count; i++){
+        if (strcmp(module->functions[i].name, name) == 0)
+            return i;
+    }
+    assert(0);
+    return 0;
+}
+static void test_parameters_calls_and_recursion(void){
+    MirModule *mir = lower_mir("{ fn fact(n) { if (n <= 1) { return 1 } return n * fact(n - 1) } fact(5) }");
+    assert(mir->function_count == 2);
+    MirLiveness *result = analyze_ok(mir);
+    assert(result->function_count == 2);
+    assert(result->functions[0].function_id == mir->functions[0].id);
+    assert(result->functions[1].function_id == mir->functions[1].id);
+    size_t fact_index = mir_function_index(mir, "fact");
+    const MirFunctionLiveness *fact = &result->functions[fact_index];
+    int param_vreg = mir->functions[fact_index].parameters[0].vreg;
+    const MirRegisterLiveness *param = reg_of(fact, param_vreg);
+    assert(param && param->has_definition && param->first_definition == -1);
+    assert(param->has_use);
+    assert(set_has(&fact->blocks[0].live_in, param_vreg));
+    assert(param->segment_count >= 1);
+    assert(param->segments[0].start == mir->functions[fact_index].blocks[0].start_index);
+    size_t main_index = mir_function_index(mir, "main");
+    const MirFunction *main_fn = &mir->functions[main_index];
+    const MirFunctionLiveness *main_live = &result->functions[main_index];
+    int saw_call_arg_live = 0;
+    for (size_t b = 0; b < main_fn->block_count; b++){
+        for (size_t i = 0; i < main_fn->blocks[b].instruction_count; i++){
+            const MirInstruction *instruction = &main_fn->blocks[b].instructions[i];
+            if (instruction->op == MIR_CALL && instruction->argument_count){
+                assert(set_has(&main_live->blocks[b].instructions[i].live_before, instruction->arguments[0]));
+                saw_call_arg_live = 1;
+            }
+        }
+    }
+    assert(saw_call_arg_live);
+    mir_liveness_free(result);
+    mir_module_free(mir);
+}
+static void test_captures_and_slots(void){
+    MirModule *mir = lower_mir("{ let c = 0; fn inc() { c = c + 1; return c } inc() + inc() }");
+    size_t inc_index = mir_function_index(mir, "inc");
+    const MirFunction *inc = &mir->functions[inc_index];
+    assert(inc->capture_count == 1);
+    MirLiveness *result = analyze_ok(mir);
+    assert(result->function_count == mir->function_count);
+    const MirFunctionLiveness *inc_live = &result->functions[inc_index];
+    assert(inc_live->register_count > 0);
+    int saw_capture_load_result_used = 0;
+    for (size_t b = 0; b < inc->block_count; b++){
+        for (size_t i = 0; i < inc->blocks[b].instruction_count; i++){
+            const MirInstruction *instruction = &inc->blocks[b].instructions[i];
+            if (instruction->op == MIR_LOAD && instruction->slot_id == inc->captures[0].slot_id){
+                const MirRegisterLiveness *reg = reg_of(inc_live, instruction->destination);
+                assert(reg && reg->has_definition && reg->has_use);
+                saw_capture_load_result_used = 1;
+            }
+        }
+    }
+    assert(saw_capture_load_result_used);
+    mir_liveness_free(result);
+    mir_module_free(mir);
+}
+static void assert_results_equal(const MirLiveness *a, const MirLiveness *b){
+    assert(a->function_count == b->function_count);
+    for (size_t f = 0; f < a->function_count; f++){
+        const MirFunctionLiveness *fa = &a->functions[f];
+        const MirFunctionLiveness *fb = &b->functions[f];
+        assert(fa->function_id == fb->function_id && fa->register_count == fb->register_count && fa->block_count == fb->block_count);
+        for (size_t r = 0; r < fa->register_count; r++){
+            assert(fa->registers[r].vreg == fb->registers[r].vreg);
+            assert(fa->registers[r].segment_count == fb->registers[r].segment_count);
+            for (size_t s = 0; s < fa->registers[r].segment_count; s++){
+                assert(fa->registers[r].segments[s].start == fb->registers[r].segments[s].start);
+                assert(fa->registers[r].segments[s].end == fb->registers[r].segments[s].end);
+            }
+        }
+        for (size_t blk = 0; blk < fa->block_count; blk++){
+            assert(fa->blocks[blk].use.register_count == fb->blocks[blk].use.register_count);
+            assert(fa->blocks[blk].def.register_count == fb->blocks[blk].def.register_count);
+            assert(fa->blocks[blk].live_in.register_count == fb->blocks[blk].live_in.register_count);
+            assert(fa->blocks[blk].live_out.register_count == fb->blocks[blk].live_out.register_count);
+        }
+    }
+}
+static void test_large_register_sets_and_determinism(void){
+    char source[65536];
+    strcpy(source, "{ let x0 = 0; ");
+    for (int i = 1; i < 400; i++){
+        char part[64];
+        snprintf(part, sizeof(part), "let x%d = x%d + 1; ", i, i - 1);
+        strcat(source, part);
+    }
+    strcat(source, "x399 }");
+    MirModule *mir = lower_mir(source);
+    MirLiveness *first = analyze_ok(mir);
+    MirLiveness *second = analyze_ok(mir);
+    assert(first->functions[0].register_count > 1000);
+    assert_results_equal(first, second);
+    mir_liveness_free(first);
+    mir_liveness_free(second);
+    mir_module_free(mir);
+}
+static void test_invalid_inputs(void){
+    MirLiveness *out = (MirLiveness *)1;
+    assert(mir_liveness_analyze(NULL, &out) == MIR_LIVENESS_INVALID_MODULE);
+    assert(out == NULL);
+    MirModule *empty = hand_module(0);
+    MirLiveness *result = analyze_ok(empty);
+    assert(result->function_count == 0);
+    mir_liveness_free(result);
+    mir_module_free(empty);
+    MirModule *no_blocks = hand_module(1);
+    hand_function(no_blocks, 0, "main", MIR_VALUE_FLOAT);
+    out = (MirLiveness *)1;
+    assert(mir_liveness_analyze(no_blocks, &out) == MIR_LIVENESS_INVALID_MIR);
+    assert(out == NULL);
+    mir_module_free(no_blocks);
+    MirModule *mir = lower_mir("{ let x = 1; x + 1 }");
+    MirInstruction *instruction = NULL;
+    for (size_t b = 0; b < mir->functions[0].block_count && !instruction; b++){
+        for (size_t i = 0; i < mir->functions[0].blocks[b].instruction_count && !instruction; i++){
+            if (mir->functions[0].blocks[b].instructions[i].op == MIR_RETURN)
+                instruction = &mir->functions[0].blocks[b].instructions[i];
+        }
+    }
+    assert(instruction != NULL);
+    instruction->source1 = 9999;
+    out = (MirLiveness *)1;
+    assert(mir_liveness_analyze(mir, &out) == MIR_LIVENESS_INVALID_MIR);
+    assert(out == NULL);
+    mir_module_free(mir);
+    assert(strcmp(mir_liveness_status_string(MIR_LIVENESS_INVALID_MIR), "invalid MIR") == 0);
+    assert(mir_liveness_status_string((MirLivenessStatus)999) != NULL);
+    mir_liveness_free(NULL);
+}
 int main(void){
     test_straightline_and_dead_definition();
     test_branch_merge();
     test_loop_back_edge();
     test_unreachable_block();
+    test_parameters_calls_and_recursion();
+    test_captures_and_slots();
+    test_large_register_sets_and_determinism();
+    test_invalid_inputs();
     puts("mir liveness tests passed");
     return 0;
 }
