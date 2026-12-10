@@ -22,6 +22,10 @@
  *  BRANCH: source1, label (jump when source1 != 0)
  *  RETURN: source1
  *  MOV: destination, source1
+ *  ADDR: destination (int), variable_id (address of a variable)
+ *  LOAD_MEM: destination, source1 (address); kind is the pointee kind
+ *  STORE_MEM: source1 (value), source2 (address); kind is pointee kind
+ *  DECLARE: array_length > 0 marks an array variable of that length
  *  CAST: destination, source1 (explicit conversion; is_int is the
  *        destination kind, source_is_int/source_is_bool the source kind)
  * The is_int flag on every other instruction is the kind of the
@@ -45,7 +49,10 @@ typedef enum {
     IR_MOV,
     IR_DECLARE,
     IR_CAST,
-    IR_TRUNC32
+    IR_TRUNC32,
+    IR_ADDR,
+    IR_LOAD_MEM,
+    IR_STORE_MEM
 } IrOp;
 typedef struct {
     IrOp op;
@@ -62,6 +69,7 @@ typedef struct {
     int source_is_int;
     int source_is_bool;
     int64_t int_value;
+    size_t array_length;
     double constant_value;
     char *name;
     UnaryOp unary_op;

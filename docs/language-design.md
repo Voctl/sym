@@ -95,8 +95,15 @@ type system itself is stable, and the builtins will remain as
 ordinary library functions or be removed in favor of casts — the
 migration document records which.
 
-User-defined types are structs, enums, and unions with explicit
-layout rules, plus pointers, arrays, and function types. Their
+Pointers (`*T`, `*const T`) and fixed-size arrays (`[T; N]`) are
+implemented now, with the semantics in the type-system and
+memory-model documents: address-of and dereference, checked
+mutability (mutable may flow into const, never back), a `null`
+literal, unchecked indexing, and no pointer-arithmetic syntax
+beyond the internal computation indexing performs. Arrays are
+not passed or returned by value yet. User-defined types are
+structs, enums, and unions with explicit layout rules, plus
+function types. Their
 representations are C-compatible when declared through the
 interoperability interface (see `docs/c-interop.md`); for sym-only
 declarations the layout is fixed by `docs/memory-model.md` and is

@@ -133,6 +133,15 @@ static void test_compile_and_run(void){
     compile_and_exit(compiler, "sym_driver_main_300.sym", "fn main() -> i32 { return 300; }", 44);
     compile_and_exit(compiler, "sym_driver_main_neg.sym", "fn main() -> i32 { return -1; }", 255);
     compile_and_exit(compiler, "sym_driver_main_bool_live.sym", "fn pos(x: i64) -> bool { return x > 0; } fn main() -> i32 { let b: bool = pos(5); let y: i64 = 40 + 2; if (b && y == 42) { return 7; } return 3; }", 7);
+    compile_and_run(compiler, "sym_driver_ptr_read.sym", "{ let x: i64 = 42; let p: *i64 = &x; *p }", 42);
+    compile_and_run(compiler, "sym_driver_ptr_write.sym", "{ let x: i64 = 40; let p: *i64 = &x; *p = *p + 2; x }", 42);
+    compile_and_run(compiler, "sym_driver_ptr_param.sym", "{ fn inc(p: *i64) -> i64 { *p = *p + 1; return *p } let x: i64 = 41; inc(&x) + x }", 84);
+    compile_and_run(compiler, "sym_driver_ptr_alias.sym", "{ let x: i64 = 0; let p: *i64 = &x; let q: *i64 = &x; *p = 7; *q }", 7);
+    compile_and_run(compiler, "sym_driver_ptr_live_call.sym", "{ fn g(x: i64) -> i64 { return x * 2 } let a: i64 = 1; let b: i64 = 2; let p: *i64 = &a; let s: i64 = g(b) + g(a); *p + s }", 7);
+    compile_and_run(compiler, "sym_driver_array_sum.sym", "{ let a: [i64; 5] = [1, 2, 3, 4, 5]; let s: i64 = 0; let i: i64 = 0; while (i < 5) { s = s + a[i]; i = i + 1 } s }", 15);
+    compile_and_run(compiler, "sym_driver_array_ptr.sym", "{ let a: [i64; 4] = [10, 20, 30, 40]; let p: *i64 = &a[0]; p[2] }", 30);
+    compile_and_run(compiler, "sym_driver_array_bool.sym", "{ let a: [bool; 3] = [true, false, true]; if (a[0] && a[2]) { 1 } else { 0 } }", 1);
+    compile_and_run(compiler, "sym_driver_capture_addr.sym", "{ let x: i64 = 1; fn set() -> i64 { let q: *i64 = &x; *q = 9; return x } set() + x }", 18);
 }
 static void test_object_only_and_dumps(void){
     const char *compiler = find_compiler();

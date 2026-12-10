@@ -45,6 +45,31 @@ Expr *expr_symbol(const char *name, size_t length){
     expr->kind = EXPR_SYMBOL;
     return expr;
 }
+Expr *expr_null(void){
+    Expr *expr = calloc(1, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->kind = EXPR_NULL;
+    return expr;
+}
+Expr *expr_index(Expr *base, Expr *index){
+    Expr *expr = calloc(1, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->kind = EXPR_INDEX;
+    expr->as.index.base = base;
+    expr->as.index.index = index;
+    return expr;
+}
+Expr *expr_array_init(Expr **elements, size_t element_count){
+    Expr *expr = calloc(1, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->kind = EXPR_ARRAY_INIT;
+    expr->as.array_init.elements = elements;
+    expr->as.array_init.element_count = element_count;
+    return expr;
+}
 Expr *expr_unary(UnaryOp op, Expr *operand){
     Expr *expr = calloc(1, sizeof(*expr));
     if (!expr)
@@ -87,6 +112,17 @@ void expr_free(Expr *expr){
         break;
     case EXPR_BOOL:
         break;
+    case EXPR_NULL:
+        break;
+    case EXPR_INDEX:
+        expr_free(expr->as.index.base);
+        expr_free(expr->as.index.index);
+        break;
+    case EXPR_ARRAY_INIT:
+        for (size_t i = 0; i < expr->as.array_init.element_count; i++)
+            expr_free(expr->as.array_init.elements[i]);
+        free(expr->as.array_init.elements);
+        break;
     case EXPR_SYMBOL:
         free(expr->as.symbol.name);
         break;
@@ -125,7 +161,7 @@ Stmt *stmt_let(const char *name, size_t length, Expr *initializer){
     }
     stmt->kind = STMT_LET;
     stmt->as.let.initializer = initializer;
-    stmt->as.let.type = SYM_TYPE_INVALID;
+    stmt->as.let.type = sym_type_ref_scalar(SYM_TYPE_INVALID);
     return stmt;
 }
 Stmt *stmt_function(const char *name, size_t length, char **parameters, size_t parameter_count, Stmt *body){
@@ -141,7 +177,7 @@ Stmt *stmt_function(const char *name, size_t length, char **parameters, size_t p
     stmt->as.function.parameters = parameters;
     stmt->as.function.parameter_count = parameter_count;
     stmt->as.function.parameter_types = NULL;
-    stmt->as.function.return_type = SYM_TYPE_INVALID;
+    stmt->as.function.return_type = sym_type_ref_scalar(SYM_TYPE_INVALID);
     stmt->as.function.body = body;
     return stmt;
 }
@@ -175,6 +211,25 @@ Stmt *stmt_assign(const char *name, size_t length, Expr *value){
     }
     stmt->kind = STMT_ASSIGN;
     stmt->as.assign.value = value;
+    return stmt;
+}
+Stmt *stmt_assign_deref(Expr *pointer, Expr *value){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->kind = STMT_ASSIGN_DEREF;
+    stmt->as.assign_deref.pointer = pointer;
+    stmt->as.assign_deref.value = value;
+    return stmt;
+}
+Stmt *stmt_assign_index(Expr *base, Expr *index, Expr *value){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->kind = STMT_ASSIGN_INDEX;
+    stmt->as.assign_index.base = base;
+    stmt->as.assign_index.index = index;
+    stmt->as.assign_index.value = value;
     return stmt;
 }
 Stmt *stmt_while(Expr *condition, Stmt *body){
@@ -222,6 +277,15 @@ void stmt_free(Stmt *stmt){
         expr_free(stmt->as.if_statement.condition);
         stmt_free(stmt->as.if_statement.then_branch);
         stmt_free(stmt->as.if_statement.else_branch);
+        break;
+    case STMT_ASSIGN_DEREF:
+        expr_free(stmt->as.assign_deref.pointer);
+        expr_free(stmt->as.assign_deref.value);
+        break;
+    case STMT_ASSIGN_INDEX:
+        expr_free(stmt->as.assign_index.base);
+        expr_free(stmt->as.assign_index.index);
+        expr_free(stmt->as.assign_index.value);
         break;
     case STMT_ASSIGN:
         free(stmt->as.assign.name);

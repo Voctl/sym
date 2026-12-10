@@ -1,7 +1,7 @@
 # sym IR binary format
 
 The binary format is the on-disk form of the IR described in
-`docs/ir-spec.md`. It is version 2, little-endian, and contains no C
+`docs/ir-spec.md`. It is version 4, little-endian, and contains no C
 structs, pointers, or padding: every integer is stored in a fixed width
 (unsigned 32-bit counts and lengths, signed 32-bit ids and operands,
 64-bit doubles by bit pattern), and strings are length-prefixed byte
@@ -11,7 +11,7 @@ round trip preserves them exactly.
 
 The layout is a twelve-byte header followed by one record per function.
 The header is the four magic bytes `SYMI`, a `u32` version (currently
-`2`; version 1 streams are rejected), and a `u32` function count. Each function record then stores, in
+`4`; older versions are rejected), and a `u32` function count. Each function record then stores, in
 this order: signed function id, signed lexical parent id, the function
 name as a length-prefixed string, the parameter count followed by each
 parameter as a string and a signed parameter variable id, the capture
@@ -21,11 +21,13 @@ instructions themselves. Each instruction is stored as a one-byte
 opcode, unsigned 32-bit line and column, six signed 32-bit fields
 (destination, source1, source2, label, variable id, function id), the
 64-bit double constant, signed unary and binary operator codes, two
-kind-flag bytes (destination integer kind and, for `CAST`, source
-integer kind), a signed 64-bit integer constant, a
-length-prefixed optional name (`0xFFFFFFFF` encodes a null name), an
-argument count, and that many signed argument temps. Nothing trails
-the last instruction; trailing bytes are an error.
+kind bytes (destination kind and, for `CAST`, source kind; 0 float,
+1 integer, 2 boolean), a signed 64-bit integer constant, an
+unsigned 32-bit array length (nonzero only on `DECLARE` of an
+array variable), a length-prefixed optional name (`0xFFFFFFFF`
+encodes a null name), an argument count, and that many signed
+argument temps. Nothing trails the last instruction; trailing
+bytes are an error.
 
 The reader never trusts counts from the stream. A count is rejected if
 it exceeds its limit (100000 functions, parameters, captures or call
@@ -36,7 +38,7 @@ the partially built module is freed on any failure. After decoding,
 the module must pass `ir_validate()` in full — opcodes, operands,
 labels, call targets, result-slot shape and both definite-assignment
 analyses — or deserialization fails with `IR_SER_INVALID_DATA` and no
-module is returned. Bad magic is invalid data, a version other than 2
+module is returned. Bad magic is invalid data, a version other than 4
 is `IR_SER_UNSUPPORTED_VERSION`, and running out of input mid-record is
 invalid data rather than a crash.
 

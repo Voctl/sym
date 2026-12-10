@@ -1,0 +1,6 @@
+fn main() -> i32 {
+    let values: [i64; 4] = [10, 20, 30, 40];
+    values[1] = 99;
+    print(to_f64(values[0] + values[1] + values[2] + values[3]));
+    return 0;
+}

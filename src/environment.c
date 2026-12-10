@@ -2,6 +2,7 @@
  * Copyright (c) 2026, Voctl
  * SPDX-License-Identifier: BSD-2-Clause
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -25,9 +26,59 @@ static Expr *clone_expr(const Expr *expr){
     case EXPR_BOOL:
         copy = expr_bool(expr->as.boolean.value);
         break;
+    case EXPR_NULL:
+        copy = expr_null();
+        break;
     case EXPR_SYMBOL:
         copy = expr_symbol(expr->as.symbol.name, strlen(expr->as.symbol.name));
         break;
+    case EXPR_INDEX: {
+        Expr *base = clone_expr(expr->as.index.base);
+        if (!base)
+            return NULL;
+        Expr *index = clone_expr(expr->as.index.index);
+        if (!index){
+            expr_free(base);
+            return NULL;
+        }
+        copy = expr_index(base, index);
+        if (!copy){
+            expr_free(base);
+            expr_free(index);
+        }
+        break;
+    }
+    case EXPR_ARRAY_INIT: {
+        size_t count = expr->as.array_init.element_count;
+        Expr **elements = NULL;
+        if (count){
+            if (count > SIZE_MAX / sizeof(*elements))
+                return NULL;
+            elements = calloc(count, sizeof(*elements));
+            if (!elements)
+                return NULL;
+        }
+        size_t done = 0;
+        while (done < count){
+            elements[done] = clone_expr(expr->as.array_init.elements[done]);
+            if (!elements[done])
+                break;
+            done++;
+        }
+        if (done < count){
+            for (size_t i = 0; i < done; i++)
+                expr_free(elements[i]);
+            free(elements);
+            return NULL;
+        }
+        copy = expr_array_init(elements, count);
+        if (!copy){
+            for (size_t i = 0; i < count; i++)
+                expr_free(elements[i]);
+            free(elements);
+        }
+        break;
+    }
     case EXPR_UNARY: {
         Expr *operand = clone_expr(expr->as.unary.operand);
         if (!operand)
@@ -216,6 +267,45 @@ static Stmt *clone_stmt(const Stmt *stmt){
         }
         break;
     }
+    case STMT_ASSIGN_DEREF: {
+        Expr *pointer = clone_expr(stmt->as.assign_deref.pointer);
+        if (!pointer)
+            return NULL;
+        Expr *value = clone_expr(stmt->as.assign_deref.value);
+        if (!value){
+            expr_free(pointer);
+            return NULL;
+        }
+        copy = stmt_assign_deref(pointer, value);
+        if (!copy){
+            expr_free(pointer);
+            expr_free(value);
+        }
+        break;
+    }
+    case STMT_ASSIGN_INDEX: {
+        Expr *base = clone_expr(stmt->as.assign_index.base);
+        if (!base)
+            return NULL;
+        Expr *index = clone_expr(stmt->as.assign_index.index);
+        if (!index){
+            expr_free(base);
+            return NULL;
+        }
+        Expr *value = clone_expr(stmt->as.assign_index.value);
+        if (!value){
+            expr_free(base);
+            expr_free(index);
+            return NULL;
+        }
+        copy = stmt_assign_index(base, index, value);
+        if (!copy){
+            expr_free(base);
+            expr_free(index);
+            expr_free(value);
+        }
+        break;
+    }
     case STMT_ASSIGN: {
         Expr *value = clone_expr(stmt->as.assign.value);
         if (!value)
@@ -265,6 +355,32 @@ static void function_entry_free(FunctionEntry *function){
     stmt_free(function->body);
     memset(function, 0, sizeof(*function));
 }
+static EnvMemory *env_memory_new(void){
+    EnvMemory *memory = malloc(sizeof(*memory));
+    if (!memory)
+        return NULL;
+    memory->size = 65536;
+    memory->used = 16;
+    memory->bytes = calloc(memory->size, 1);
+    if (!memory->bytes){
+        free(memory);
+        return NULL;
+    }
+    return memory;
+}
+static int env_memory_ensure(Environment *env){
+    if (!env)
+        return 0;
+    if (!env->memory)
+        env->memory = env_memory_new();
+    return env->memory != NULL;
+}
+static void env_memory_free(EnvMemory *memory){
+    if (!memory)
+        return;
+    free(memory->bytes);
+    free(memory);
+}
 void environment_init(Environment *env){
     env->entries = NULL;
     env->count = 0;
@@ -273,21 +389,102 @@ void environment_init(Environment *env){
     env->function_count = 0;
     env->function_capacity = 0;
     env->parent = NULL;
+    env->memory = env_memory_new();
 }
 void environment_init_scope(Environment *env, const Environment *parent){
     environment_init(env);
     env->parent = parent;
+    if (parent && parent->memory){
+        env_memory_free(env->memory);
+        env->memory = parent->memory;
+    }
+}
+size_t environment_alloc_bytes(Environment *env, size_t size){
+    if (!env_memory_ensure(env))
+        return 0;
+    EnvMemory *memory = env->memory;
+    size_t aligned = (memory->used + 7) & ~(size_t)7;
+    if (size > memory->size || aligned > memory->size - size){
+        size_t needed = aligned + size;
+        size_t next_size = memory->size;
+        while (next_size < needed){
+            if (next_size > SIZE_MAX / 2)
+                return 0;
+            next_size *= 2;
+        }
+        unsigned char *next = realloc(memory->bytes, next_size);
+        if (!next)
+            return 0;
+        memset(next + memory->size, 0, next_size - memory->size);
+        memory->bytes = next;
+        memory->size = next_size;
+    }
+    memory->used = aligned + size;
+    return aligned;
+}
+int environment_mem_write(Environment *env, size_t address, const void *source, size_t size){
+    if (!env || !source || !address || !env_memory_ensure(env))
+        return 0;
+    EnvMemory *memory = env->memory;
+    if (address > memory->used || size > memory->used - address)
+        return 0;
+    memcpy(memory->bytes + address, source, size);
+    return 1;
+}
+int environment_mem_read(Environment *env, size_t address, void *dest, size_t size){
+    if (!env || !dest || !address || !env_memory_ensure(env))
+        return 0;
+    EnvMemory *memory = env->memory;
+    if (address > memory->used || size > memory->used - address)
+        return 0;
+    memcpy(dest, memory->bytes + address, size);
+    return 1;
+}
+static void entry_write_bytes(Environment *env, EnvEntry *entry){
+    if (!entry->has_address || entry->array_length)
+        return;
+    if (entry->is_ptr || entry->ptr_kind > 0 || entry->is_int || entry->is_bool){
+        int64_t stored = entry->is_bool && entry->ptr_kind == 0 ? (entry->ivalue ? 1 : 0) : entry->ivalue;
+        environment_mem_write(env, entry->address, &stored, sizeof(stored));
+    } else {
+        environment_mem_write(env, entry->address, &entry->value, sizeof(entry->value));
+    }
+}
+static int entry_ensure_address(Environment *env, EnvEntry *entry){
+    if (entry->has_address)
+        return 1;
+    size_t size = entry->array_length ? entry->array_length * 8 : 8;
+    size_t address = environment_alloc_bytes(env, size);
+    if (!address)
+        return 0;
+    entry->address = address;
+    entry->has_address = 1;
+    return 1;
 }
 void environment_free(Environment *env){
     if (!env)
         return;
+    if (!env->parent){
+        env_memory_free(env->memory);
+        env->memory = NULL;
+    }
     for (size_t i = 0; i < env->count; i++)
         free(env->entries[i].name);
     free(env->entries);
     for (size_t i = 0; i < env->function_count; i++)
         function_entry_free(&env->functions[i]);
     free(env->functions);
-    environment_init(env);
+    /* Reset without allocating a fresh memory registry: a freed
+     * stack environment is discarded, and allocation here would
+     * leak a registry nobody will ever free. */
+    env->entries = NULL;
+    env->count = 0;
+    env->capacity = 0;
+    env->functions = NULL;
+    env->function_count = 0;
+    env->function_capacity = 0;
+    env->parent = NULL;
+    env->memory = NULL;
 }
 int environment_set(Environment *env, const char *name, double value){
     if (!env || !name)
@@ -297,6 +494,12 @@ int environment_set(Environment *env, const char *name, double value){
             env->entries[i].value = value;
             env->entries[i].is_int = 0;
             env->entries[i].is_bool = 0;
+            env->entries[i].ptr_kind = 0;
+            env->entries[i].is_ptr = 0;
+            env->entries[i].array_length = 0;
+            env->entries[i].elem_kind = 0;
+            entry_ensure_address(env, &env->entries[i]);
+            entry_write_bytes(env, &env->entries[i]);
             return 1;
         }
     }
@@ -322,21 +525,72 @@ int environment_set(Environment *env, const char *name, double value){
     env->entries[env->count].ivalue = 0;
     env->entries[env->count].is_int = 0;
     env->entries[env->count].is_bool = 0;
+    env->entries[env->count].ptr_kind = 0;
+    env->entries[env->count].is_ptr = 0;
+    env->entries[env->count].array_length = 0;
+    env->entries[env->count].elem_kind = 0;
+    env->entries[env->count].has_address = 0;
+    env->entries[env->count].address = 0;
+    entry_ensure_address(env, &env->entries[env->count]);
+    entry_write_bytes(env, &env->entries[env->count]);
     env->count++;
     return 1;
 }
-int environment_assign(Environment *env, const char *name, double value){
-    if (!env || !name)
-        return 0;
+static EnvEntry *find_entry_in_scope(Environment *env, const char *name){
+    if (!env)
+        return NULL;
+    for (size_t i = 0; i < env->count; i++){
+        if (strcmp(env->entries[i].name, name) == 0)
+            return &env->entries[i];
+    }
+    return NULL;
+}
+static EnvEntry *find_entry(Environment *env, const char *name, Environment **owner_out){
     for (Environment *scope = env; scope; scope = (Environment *)scope->parent){
-        for (size_t i = 0; i < scope->count; i++){
-            if (strcmp(scope->entries[i].name, name) == 0){
-                scope->entries[i].value = value;
-                return 1;
-            }
+        EnvEntry *entry = find_entry_in_scope(scope, name);
+        if (entry){
+            if (owner_out)
+                *owner_out = scope;
+            return entry;
         }
     }
-    return 0;
+    return NULL;
+}
+static EnvEntry *create_entry(Environment *env, const char *name){
+    char *copy = copy_string(name);
+    if (!copy)
+        return NULL;
+    if (env->count == env->capacity){
+        size_t capacity = env->capacity ? env->capacity * 2 : 8;
+        if (capacity < env->capacity || capacity > SIZE_MAX / sizeof(*env->entries)){
+            free(copy);
+            return NULL;
+        }
+        EnvEntry *entries = realloc(env->entries, capacity * sizeof(*entries));
+        if (!entries){
+            free(copy);
+            return NULL;
+        }
+        env->entries = entries;
+        env->capacity = capacity;
+    }
+    EnvEntry *entry = &env->entries[env->count++];
+    memset(entry, 0, sizeof(*entry));
+    entry->name = copy;
+    return entry;
+}
+int environment_assign(Environment *env, const char *name, double value){
+    Environment *owner = NULL;
+    EnvEntry *entry = find_entry(env, name, &owner);
+    if (!entry)
+        return 0;
+    entry->value = value;
+    entry->is_int = 0;
+    entry->is_bool = 0;
+    entry->ptr_kind = 0;
+    entry->is_ptr = 0;
+    entry_write_bytes(owner, entry);
+    return 1;
 }
 int environment_get(const Environment *env, const char *name, double *value){
     if (!env || !name || !value)
@@ -344,7 +598,22 @@ int environment_get(const Environment *env, const char *name, double *value){
     for (const Environment *scope = env; scope; scope = scope->parent){
         for (size_t i = 0; i < scope->count; i++){
             if (strcmp(scope->entries[i].name, name) == 0){
-                *value = scope->entries[i].value;
+                const EnvEntry *entry = &scope->entries[i];
+                if (entry->has_address && entry->array_length == 0 && scope->memory && scope->memory->bytes){
+                    if (entry->is_ptr || entry->ptr_kind > 0 || entry->is_int || entry->is_bool){
+                        int64_t stored = entry->ivalue;
+                        if (entry->address + sizeof(stored) <= scope->memory->used)
+                            memcpy(&stored, scope->memory->bytes + entry->address, sizeof(stored));
+                        *value = entry->is_ptr ? (double)stored : entry->is_bool ? (stored ? 1.0 : 0.0) : (double)stored;
+                    } else {
+                        double stored = entry->value;
+                        if (entry->address + sizeof(stored) <= scope->memory->used)
+                            memcpy(&stored, scope->memory->bytes + entry->address, sizeof(stored));
+                        *value = stored;
+                    }
+                    return 1;
+                }
+                *value = entry->value;
                 return 1;
             }
         }
@@ -352,55 +621,138 @@ int environment_get(const Environment *env, const char *name, double *value){
     return 0;
 }
 int environment_set_int(Environment *env, const char *name, int64_t value){
-    if (!env || !name)
+    EnvEntry *entry = find_entry_in_scope(env, name);
+    if (!entry)
+        entry = create_entry(env, name);
+    if (!entry)
         return 0;
-    for (size_t i = 0; i < env->count; i++){
-        if (strcmp(env->entries[i].name, name) == 0){
-            env->entries[i].ivalue = value;
-            env->entries[i].value = (double)value;
-            env->entries[i].is_int = 1;
-            env->entries[i].is_bool = 0;
-            return 1;
-        }
-    }
-    char *copy = copy_string(name);
-    if (!copy)
-        return 0;
-    if (env->count == env->capacity){
-        size_t capacity = env->capacity ? env->capacity * 2 : 8;
-        if (capacity < env->capacity || capacity > SIZE_MAX / sizeof(*env->entries)){
-            free(copy);
-            return 0;
-        }
-        EnvEntry *entries = realloc(env->entries, capacity * sizeof(*entries));
-        if (!entries){
-            free(copy);
-            return 0;
-        }
-        env->entries = entries;
-        env->capacity = capacity;
-    }
-    env->entries[env->count].name = copy;
-    env->entries[env->count].value = (double)value;
-    env->entries[env->count].ivalue = value;
-    env->entries[env->count].is_int = 1;
-    env->count++;
+    entry->ivalue = value;
+    entry->value = (double)value;
+    entry->is_int = 1;
+    entry->is_bool = 0;
+    entry->ptr_kind = 0;
+    entry->is_ptr = 0;
+    entry->array_length = 0;
+    entry_ensure_address(env, entry);
+    entry_write_bytes(env, entry);
     return 1;
 }
 int environment_assign_int(Environment *env, const char *name, int64_t value){
-    if (!env || !name)
+    Environment *owner = NULL;
+    EnvEntry *entry = find_entry(env, name, &owner);
+    if (!entry)
         return 0;
-    for (Environment *scope = env; scope; scope = (Environment *)scope->parent){
+    entry->ivalue = value;
+    entry->value = (double)value;
+    entry->is_int = 1;
+    entry->is_bool = 0;
+    entry->ptr_kind = 0;
+    entry->is_ptr = 0;
+    entry_write_bytes(owner, entry);
+    return 1;
+}
+int environment_set_bool(Environment *env, const char *name, int value){
+    EnvEntry *entry = find_entry_in_scope(env, name);
+    if (!entry)
+        entry = create_entry(env, name);
+    if (!entry)
+        return 0;
+    entry->ivalue = value ? 1 : 0;
+    entry->value = value ? 1.0 : 0.0;
+    entry->is_int = 0;
+    entry->is_bool = 1;
+    entry->ptr_kind = 0;
+    entry->is_ptr = 0;
+    entry->array_length = 0;
+    entry_ensure_address(env, entry);
+    entry_write_bytes(env, entry);
+    return 1;
+}
+int environment_assign_bool(Environment *env, const char *name, int value){
+    Environment *owner = NULL;
+    EnvEntry *entry = find_entry(env, name, &owner);
+    if (!entry)
+        return 0;
+    entry->ivalue = value ? 1 : 0;
+    entry->value = value ? 1.0 : 0.0;
+    entry->is_int = 0;
+    entry->is_bool = 1;
+    entry->ptr_kind = 0;
+    entry->is_ptr = 0;
+    entry_write_bytes(owner, entry);
+    return 1;
+}
+int environment_set_ptr(Environment *env, const char *name, size_t address, int pointee_kind){
+    EnvEntry *entry = find_entry_in_scope(env, name);
+    if (!entry)
+        entry = create_entry(env, name);
+    if (!entry)
+        return 0;
+    entry->ivalue = (int64_t)address;
+    entry->value = (double)address;
+    entry->is_int = 0;
+    entry->is_bool = 0;
+    entry->ptr_kind = pointee_kind;
+    entry->is_ptr = 1;
+    entry->array_length = 0;
+    entry_ensure_address(env, entry);
+    entry_write_bytes(env, entry);
+    return 1;
+}
+int environment_assign_ptr(Environment *env, const char *name, size_t address){
+    Environment *owner = NULL;
+    EnvEntry *entry = find_entry(env, name, &owner);
+    if (!entry)
+        return 0;
+    entry->ivalue = (int64_t)address;
+    entry->value = (double)address;
+    entry_write_bytes(owner, entry);
+    return 1;
+}
+int environment_set_array(Environment *env, const char *name, int elem_kind, size_t length){
+    EnvEntry *entry = find_entry_in_scope(env, name);
+    if (entry && entry->has_address && entry->array_length == length && entry->elem_kind == elem_kind){
+        memset(env->memory->bytes + entry->address, 0, length * 8);
+        return 1;
+    }
+    if (!entry)
+        entry = create_entry(env, name);
+    if (!entry)
+        return 0;
+    entry->is_int = 0;
+    entry->is_bool = 0;
+    entry->ptr_kind = 0;
+    entry->array_length = length;
+    entry->elem_kind = elem_kind;
+    entry->has_address = 0;
+    entry->address = 0;
+    if (!entry_ensure_address(env, entry))
+        return 0;
+    memset(env->memory->bytes + entry->address, 0, length * 8);
+    return 1;
+}
+int environment_entry_info(const Environment *env, const char *name, int *kind, int *ptr_kind, size_t *array_length, size_t *address, int *elem_kind){
+    if (!env || !name)
+        return -1;
+    for (const Environment *scope = env; scope; scope = scope->parent){
         for (size_t i = 0; i < scope->count; i++){
             if (strcmp(scope->entries[i].name, name) == 0){
-                scope->entries[i].ivalue = value;
-                scope->entries[i].value = (double)value;
-                scope->entries[i].is_int = 1;
-                return 1;
+                const EnvEntry *entry = &scope->entries[i];
+                if (kind)
+                    *kind = entry->is_ptr ? 3 : entry->is_int ? 1 : entry->is_bool ? 2 : 0;
+                if (ptr_kind)
+                    *ptr_kind = entry->ptr_kind;
+                if (array_length)
+                    *array_length = entry->array_length;
+                if (address)
+                    *address = entry->address;
+                if (elem_kind)
+                    *elem_kind = entry->elem_kind;
+                return entry->has_address ? 1 : 0;
             }
         }
     }
-    return 0;
+    return -1;
 }
 int environment_is_int_var(const Environment *env, const char *name){
     if (!env || !name)
@@ -413,59 +765,6 @@ int environment_is_int_var(const Environment *env, const char *name){
     }
     return -1;
 }
-int environment_set_bool(Environment *env, const char *name, int value){
-    if (!env || !name)
-        return 0;
-    for (size_t i = 0; i < env->count; i++){
-        if (strcmp(env->entries[i].name, name) == 0){
-            env->entries[i].ivalue = value ? 1 : 0;
-            env->entries[i].value = value ? 1.0 : 0.0;
-            env->entries[i].is_int = 0;
-            env->entries[i].is_bool = 1;
-            return 1;
-        }
-    }
-    char *copy = copy_string(name);
-    if (!copy)
-        return 0;
-    if (env->count == env->capacity){
-        size_t capacity = env->capacity ? env->capacity * 2 : 8;
-        if (capacity < env->capacity || capacity > SIZE_MAX / sizeof(*env->entries)){
-            free(copy);
-            return 0;
-        }
-        EnvEntry *entries = realloc(env->entries, capacity * sizeof(*entries));
-        if (!entries){
-            free(copy);
-            return 0;
-        }
-        env->entries = entries;
-        env->capacity = capacity;
-    }
-    env->entries[env->count].name = copy;
-    env->entries[env->count].value = value ? 1.0 : 0.0;
-    env->entries[env->count].ivalue = value ? 1 : 0;
-    env->entries[env->count].is_int = 0;
-    env->entries[env->count].is_bool = 1;
-    env->count++;
-    return 1;
-}
-int environment_assign_bool(Environment *env, const char *name, int value){
-    if (!env || !name)
-        return 0;
-    for (Environment *scope = env; scope; scope = (Environment *)scope->parent){
-        for (size_t i = 0; i < scope->count; i++){
-            if (strcmp(scope->entries[i].name, name) == 0){
-                scope->entries[i].ivalue = value ? 1 : 0;
-                scope->entries[i].value = value ? 1.0 : 0.0;
-                scope->entries[i].is_int = 0;
-                scope->entries[i].is_bool = 1;
-                return 1;
-            }
-        }
-    }
-    return 0;
-}
 int environment_is_bool_var(const Environment *env, const char *name){
     if (!env || !name)
         return -1;
@@ -477,7 +776,7 @@ int environment_is_bool_var(const Environment *env, const char *name){
     }
     return -1;
 }
-int environment_set_function_typed(Environment *env, const char *name, char *const *parameters, const SymType *parameter_types, size_t parameter_count, SymType return_type, const Stmt *body){
+int environment_set_function_typed(Environment *env, const char *name, char *const *parameters, const SymTypeRef *parameter_types, size_t parameter_count, SymTypeRef return_type, const Stmt *body){
     int ok = environment_set_function(env, name, parameters, parameter_count, body);
     if (!ok)
         return 0;

@@ -113,6 +113,12 @@ static MirValidateStatus validate_instruction_operands(const MirModule *module, 
     case MIR_ITOB:
     case MIR_TRUNC32:
         return instruction->destination >= 0 && instruction->source1 >= 0 ? MIR_VALID_OK : MIR_VALID_INVALID_INSTRUCTION;
+    case MIR_ADDR:
+        return instruction->destination >= 0 && instruction->slot_id >= 0 ? MIR_VALID_OK : MIR_VALID_INVALID_INSTRUCTION;
+    case MIR_LOAD_MEM:
+        return instruction->destination >= 0 && instruction->source1 >= 0 ? MIR_VALID_OK : MIR_VALID_INVALID_INSTRUCTION;
+    case MIR_STORE_MEM:
+        return instruction->source1 >= 0 && instruction->source2 >= 0 ? MIR_VALID_OK : MIR_VALID_INVALID_INSTRUCTION;
     case MIR_LOAD:
         return instruction->destination >= 0 && instruction->slot_id >= 0 ? MIR_VALID_OK : MIR_VALID_INVALID_INSTRUCTION;
     case MIR_STORE:
@@ -331,6 +337,8 @@ static int mir_instruction_definition(const MirInstruction *instruction){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_ADDR:
+    case MIR_LOAD_MEM:
     case MIR_CALL:
         return instruction->destination;
     default:
@@ -389,6 +397,10 @@ static int expected_dest_kind(const MirModule *module, const MirFunction *functi
         return src_kind == MIR_VALUE_INT || src_kind == MIR_VALUE_FLOAT ? MIR_VALUE_BOOL : (src_kind < 0 ? -1 : -2);
     case MIR_TRUNC32:
         return src_kind == MIR_VALUE_INT ? MIR_VALUE_INT : (src_kind < 0 ? -1 : -2);
+    case MIR_ADDR:
+        return MIR_VALUE_INT;
+    case MIR_LOAD_MEM:
+        return instruction->kind;
     case MIR_CALL: {
         if (instruction->function_id >= 0){
             for (size_t i = 0; i < module->function_count; i++){
@@ -427,6 +439,7 @@ static MirValidateStatus validate_registers(const MirModule *module, const MirFu
             case MIR_BTOI:
             case MIR_ITOB:
             case MIR_TRUNC32:
+            case MIR_LOAD_MEM:
             case MIR_BRANCH:
             case MIR_RETURN:
                 status = push_mir_id(&ids, &id_count, &id_capacity, instruction->source1);
@@ -637,6 +650,7 @@ static MirValidateStatus validate_registers(const MirModule *module, const MirFu
                 case MIR_BTOI:
                 case MIR_ITOB:
                 case MIR_TRUNC32:
+                case MIR_LOAD_MEM:
                 case MIR_BRANCH:
                 case MIR_RETURN: {
                     int column = mir_temp_column(ids, id_count, instruction->source1);

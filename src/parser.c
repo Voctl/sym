@@ -119,6 +119,8 @@ static Expr *parse_primary(Parser *parser){
     Token token = parser->current;
     if (match(parser, TOKEN_NUMBER))
         return located_expr(expr_number(token.start, token.length), token);
+    if (match(parser, TOKEN_NULL))
+        return located_expr(expr_null(), token);
     if (match(parser, TOKEN_TRUE))
         return located_expr(expr_bool(1), token);
     if (match(parser, TOKEN_FALSE))
@@ -127,6 +129,35 @@ static Expr *parse_primary(Parser *parser){
         if (match(parser, TOKEN_LPAREN))
             return parse_call(parser, token);
         return located_expr(expr_symbol(token.start, token.length), token);
+    }
+    if (match(parser, TOKEN_LBRACKET)){
+        Expr **elements = NULL;
+        size_t count = 0;
+        if (!check(parser, TOKEN_RBRACKET)){
+            while (1){
+                Expr *element = parser_parse_expression(parser);
+                if (!element)
+                    goto array_fail;
+                Expr **items = realloc(elements, (count + 1) * sizeof(*elements));
+                if (!items){
+                    expr_free(element);
+                    goto array_fail;
+                }
+                elements = items;
+                elements[count++] = element;
+                if (!match(parser, TOKEN_COMMA))
+                    break;
+            }
+        }
+        if (!match(parser, TOKEN_RBRACKET))
+            goto array_fail;
+        return located_expr(expr_array_init(elements, count), token);
+    array_fail:
+        set_error_expected(parser, "']'");
+        for (size_t i = 0; i < count; i++)
+            expr_free(elements[i]);
+        free(elements);
+        return NULL;
     }
     if (match(parser, TOKEN_LPAREN)){
         Expr *expr = parser_parse_expression(parser);
@@ -141,8 +172,32 @@ static Expr *parse_primary(Parser *parser){
     return NULL;
 }
 
+static Expr *parse_postfix(Parser *parser){
+    Expr *base = parse_primary(parser);
+    if (!base)
+        return NULL;
+    while (check(parser, TOKEN_LBRACKET)){
+        Token bracket = parser->current;
+        advance(parser);
+        Expr *index = parser_parse_expression(parser);
+        if (!index || !match(parser, TOKEN_RBRACKET)){
+            set_error_expected(parser, "']'");
+            expr_free(base);
+            expr_free(index);
+            return NULL;
+        }
+        Expr *indexed = located_expr(expr_index(base, index), bracket);
+        if (!indexed){
+            expr_free(base);
+            expr_free(index);
+            return NULL;
+        }
+        base = indexed;
+    }
+    return base;
+}
 static Expr *parse_power(Parser *parser){
-    Expr *left = parse_primary(parser);
+    Expr *left = parse_postfix(parser);
     if (!left)
         return NULL;
     Token operator = parser->current;
@@ -167,6 +222,10 @@ static Expr *parse_unary(Parser *parser){
     UnaryOp op;
     if (match(parser, TOKEN_NOT))
         op = UNARY_NOT;
+    else if (match(parser, TOKEN_AMP))
+        op = UNARY_ADDR;
+    else if (match(parser, TOKEN_STAR))
+        op = UNARY_DEREF;
     else if (match(parser, TOKEN_PLUS))
         op = UNARY_POSITIVE;
     else if (match(parser, TOKEN_MINUS))
@@ -334,7 +393,7 @@ static void free_parameters(char **parameters, size_t count){
     free(parameters);
 }
 
-static int parse_type_name(Parser *parser, SymType *out){
+static int parse_scalar_type_name(Parser *parser, SymType *out){
     if (!check(parser, TOKEN_IDENT)){
         set_error_expected(parser, "type name");
         return 0;
@@ -349,12 +408,70 @@ static int parse_type_name(Parser *parser, SymType *out){
     advance(parser);
     return 1;
 }
+static int parse_type_ref(Parser *parser, SymTypeRef *out){
+    if (match(parser, TOKEN_STAR)){
+        int pointee_const = 0;
+        if (check(parser, TOKEN_IDENT) && parser->current.length == 5 &&
+            memcmp(parser->current.start, "const", 5) == 0){
+            pointee_const = 1;
+            advance(parser);
+        }
+        SymType pointee = SYM_TYPE_INVALID;
+        if (!parse_scalar_type_name(parser, &pointee))
+            return 0;
+        *out = sym_type_ref_pointer(pointee, pointee_const);
+        return 1;
+    }
+    if (match(parser, TOKEN_LBRACKET)){
+        SymType element = SYM_TYPE_INVALID;
+        if (!parse_scalar_type_name(parser, &element))
+            return 0;
+        if (!match(parser, TOKEN_SEMICOLON)){
+            set_error_expected(parser, "';' in array type");
+            return 0;
+        }
+        if (!check(parser, TOKEN_NUMBER)){
+            set_error_expected(parser, "array length");
+            return 0;
+        }
+        Token length_token = parser->current;
+        size_t length = 0;
+        int overflow = 0;
+        for (size_t i = 0; i < length_token.length; i++){
+            char ch = length_token.start[i];
+            if (ch < '0' || ch > '9'){ overflow = 1; break; }
+            unsigned digit = (unsigned)(ch - '0');
+            if (length > (SIZE_MAX - digit) / 10)
+                overflow = 1;
+            else
+                length = length * 10 + digit;
+        }
+        if (overflow){
+            set_error_expected(parser, "array length");
+            return 0;
+        }
+        advance(parser);
+        if (!match(parser, TOKEN_RBRACKET)){
+            set_error_expected(parser, "']' in array type");
+            return 0;
+        }
+        *out = sym_type_ref_array(element, length);
+        return 1;
+    }
+    {
+        SymType scalar = SYM_TYPE_INVALID;
+        if (!parse_scalar_type_name(parser, &scalar))
+            return 0;
+        *out = sym_type_ref_scalar(scalar);
+        return 1;
+    }
+}
 static Stmt *parse_function(Parser *parser){
     Token name = parser->current;
     if (!match(parser, TOKEN_IDENT) || !match(parser, TOKEN_LPAREN))
         return NULL;
     char **parameters = NULL;
-    SymType *parameter_types = NULL;
+    SymTypeRef *parameter_types = NULL;
     size_t count = 0;
     if (!check(parser, TOKEN_RPAREN)){
         while (1){
@@ -385,17 +502,12 @@ static Stmt *parse_function(Parser *parser){
             parameters[count] = parameter;
             count++;
             advance(parser);
-            SymType parameter_type = SYM_TYPE_INVALID;
+            SymTypeRef parameter_type = sym_type_ref_scalar(SYM_TYPE_INVALID);
             if (match(parser, TOKEN_COLON)){
-                if (!check(parser, TOKEN_IDENT))
+                if (!parse_type_ref(parser, &parameter_type))
                     goto fail;
-                Token type_token = parser->current;
-                parameter_type = sym_type_from_name(type_token.start, type_token.length);
-                if (parameter_type == SYM_TYPE_INVALID)
-                    goto fail;
-                advance(parser);
             }
-            SymType *type_items = realloc(parameter_types, count * sizeof(*parameter_types));
+            SymTypeRef *type_items = realloc(parameter_types, count * sizeof(*parameter_types));
             if (!type_items)
                 goto fail;
             parameter_types = type_items;
@@ -406,9 +518,9 @@ static Stmt *parse_function(Parser *parser){
     }
     if (!match(parser, TOKEN_RPAREN))
         goto fail;
-    SymType return_type = SYM_TYPE_INVALID;
+    SymTypeRef return_type = sym_type_ref_scalar(SYM_TYPE_INVALID);
     if (match(parser, TOKEN_ARROW)){
-        if (!parse_type_name(parser, &return_type))
+        if (!parse_type_ref(parser, &return_type))
             goto fail;
     }
     Stmt *body = NULL;
@@ -603,9 +715,9 @@ Stmt *parser_parse_statement(Parser *parser){
             set_error_expected(parser, "identifier");
             return NULL;
         }
-        SymType let_type = SYM_TYPE_INVALID;
+        SymTypeRef let_type = sym_type_ref_scalar(SYM_TYPE_INVALID);
         if (match(parser, TOKEN_COLON)){
-            if (!parse_type_name(parser, &let_type))
+            if (!parse_type_ref(parser, &let_type))
                 return NULL;
         }
         if (!match(parser, TOKEN_ASSIGN)){
@@ -626,6 +738,56 @@ Stmt *parser_parse_statement(Parser *parser){
     Expr *expr = parser_parse_expression(parser);
     if (!expr)
         return NULL;
+    /* Assignment through a pointer or into an array element. */
+    if ((expr->kind == EXPR_UNARY && expr->as.unary.op == UNARY_DEREF) && check(parser, TOKEN_ASSIGN)){
+        advance(parser);
+        Expr *value = parser_parse_expression(parser);
+        if (!value){
+            expr_free(expr);
+            return NULL;
+        }
+        Stmt *assign = stmt_assign_deref(expr->as.unary.operand, value);
+        if (assign){
+            assign->line = expr->line;
+            assign->column = expr->column;
+            expr->as.unary.operand = NULL;
+        }
+        expr_free(expr);
+        if (!assign){
+            expr_free(value);
+            return NULL;
+        }
+        match(parser, TOKEN_SEMICOLON);
+        return assign;
+    }
+    if (expr->kind == EXPR_INDEX && check(parser, TOKEN_ASSIGN)){
+        advance(parser);
+        Expr *value = parser_parse_expression(parser);
+        if (!value){
+            expr_free(expr);
+            return NULL;
+        }
+        Stmt *assign = stmt_assign_index(expr->as.index.base, expr->as.index.index, value);
+        if (assign){
+            assign->line = expr->line;
+            assign->column = expr->column;
+        }
+        /* Re-home the base/index exprs into the statement. */
+        Expr *moved_base = assign ? expr->as.index.base : NULL;
+        Expr *moved_index = assign ? expr->as.index.index : NULL;
+        (void)moved_base;
+        (void)moved_index;
+        if (!assign){
+            expr_free(expr);
+            expr_free(value);
+            return NULL;
+        }
+        expr->as.index.base = NULL;
+        expr->as.index.index = NULL;
+        expr_free(expr);
+        match(parser, TOKEN_SEMICOLON);
+        return assign;
+    }
     /* Assignment statement: a bare symbol followed by =. */
     if (expr->kind == EXPR_SYMBOL && check(parser, TOKEN_ASSIGN)){
         advance(parser);

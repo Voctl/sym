@@ -848,6 +848,49 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         memory.symbol = NULL;
         return emit_mov(out_block, input, source1.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, memory, source1);
     }
+    case MIR_ALLOC_ADDR: {
+        X86Operand memory = mem_operand(X86_SLOT_LOCAL, input->slot_id, 64, MIR_VALUE_INT, NULL);
+        free(memory.symbol);
+        memory.symbol = NULL;
+        X86Instruction instruction = make_instruction(X86_LEA, input);
+        instruction.operands[0] = destination;
+        instruction.operands[1] = memory;
+        instruction.operand_count = 2;
+        instruction.width_bits = 64;
+        return emit(out_block, &instruction);
+    }
+    case MIR_ALLOC_LOAD_MEM: {
+        X86Operand memory;
+        memset(&memory, 0, sizeof(memory));
+        memory.kind = X86_OPERAND_MEMORY;
+        memory.reg = (X86Reg)-1;
+        memory.base = source1.reg;
+        memory.index = (X86Reg)-1;
+        memory.scale = 1;
+        memory.slot_kind = X86_SLOT_NONE;
+        memory.slot_id = -1;
+        memory.label_id = -1;
+        memory.virtual_register = -1;
+        memory.width_bits = destination.width_bits;
+        memory.value_kind = destination.value_kind;
+        return emit_mov(out_block, input, destination.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, destination, memory);
+    }
+    case MIR_ALLOC_STORE_MEM: {
+        X86Operand memory;
+        memset(&memory, 0, sizeof(memory));
+        memory.kind = X86_OPERAND_MEMORY;
+        memory.reg = (X86Reg)-1;
+        memory.base = source2.reg;
+        memory.index = (X86Reg)-1;
+        memory.scale = 1;
+        memory.slot_kind = X86_SLOT_NONE;
+        memory.slot_id = -1;
+        memory.label_id = -1;
+        memory.virtual_register = -1;
+        memory.width_bits = source1.width_bits;
+        memory.value_kind = source1.value_kind;
+        return emit_mov(out_block, input, source1.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, memory, source1);
+    }
     case MIR_ALLOC_LOAD: {
         X86Operand memory = mem_operand(X86_SLOT_LOCAL, input->slot_id, destination.width_bits, destination.value_kind, NULL);
         free(memory.symbol);
@@ -1377,7 +1420,11 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
             if (!forwarded)
                 status = select_instruction(function, pool, &scratch, function->blocks[b].start_index + i, out_block, input);
             if (status == X86_SELECT_OK && forward_map){
-                if (input->op == MIR_ALLOC_STORE && slot_index >= 0 && !is_capture_slot && input->source1.kind == MIR_OPERAND_REGISTER){
+                if (input->op == MIR_ALLOC_STORE_MEM){
+                    /* A store through a pointer may alias any slot. */
+                    for (size_t sl = 0; sl < function->slot_count; sl++)
+                        forward_map[sl] = -1;
+                } else if (input->op == MIR_ALLOC_STORE && slot_index >= 0 && !is_capture_slot && input->source1.kind == MIR_OPERAND_REGISTER){
                     forward_map[slot_index] = input->source1.physical_register;
                 } else {
                     if (input->destination.kind == MIR_OPERAND_REGISTER && input->op != MIR_ALLOC_STORE &&

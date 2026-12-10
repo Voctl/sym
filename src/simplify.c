@@ -211,6 +211,8 @@ static Expr *simplify_call(const Expr *expr){
 static Expr *simplify_node(const Expr *expr){
     if (!expr) return NULL;
     switch (expr->kind){
+    case EXPR_NULL:
+        return expr_null();
     case EXPR_BOOL:
         return expr_bool(expr->as.boolean.value);
     case EXPR_NUMBER:

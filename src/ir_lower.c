@@ -15,6 +15,10 @@ typedef struct {
     int id;
     int owner_function_id;
     int kind;
+    int is_ptr;
+    int ptr_kind;
+    size_t array_length;
+    int elem_kind;
 } VarBinding;
 typedef struct Scope {
     VarBinding *bindings;
@@ -198,9 +202,49 @@ static void declare_variable_kind(Lowerer *ctx, const char *name, int kind, int 
     ctx->scope->bindings[ctx->scope->count].id = id;
     ctx->scope->bindings[ctx->scope->count].owner_function_id = ctx->function_id;
     ctx->scope->bindings[ctx->scope->count].kind = kind;
+    ctx->scope->bindings[ctx->scope->count].is_ptr = 0;
+    ctx->scope->bindings[ctx->scope->count].ptr_kind = 0;
+    ctx->scope->bindings[ctx->scope->count].array_length = 0;
+    ctx->scope->bindings[ctx->scope->count].elem_kind = 0;
     ctx->scope->count++;
     *id_out = id;
     *created_out = 1;
+}
+static const VarBinding *scope_find_binding(Lowerer *ctx, const char *name){
+    for (Scope *scope = ctx->scope; scope; scope = scope->parent){
+        for (size_t i = 0; i < scope->count; i++){
+            if (strcmp(scope->bindings[i].name, name) == 0)
+                return &scope->bindings[i];
+        }
+    }
+    return NULL;
+}
+static int type_kind_of(SymTypeRef type);
+static void binding_apply_ref(VarBinding *binding, SymTypeRef ref){
+    binding->is_ptr = 0;
+    binding->ptr_kind = 0;
+    binding->array_length = 0;
+    binding->elem_kind = 0;
+    if (ref.kind == SYM_TYPE_REF_POINTER){
+        binding->kind = 1;
+        binding->is_ptr = 1;
+        binding->ptr_kind = type_kind_of(sym_type_ref_scalar(ref.scalar));
+    } else if (ref.kind == SYM_TYPE_REF_ARRAY){
+        binding->kind = type_kind_of(sym_type_ref_scalar(ref.scalar));
+        binding->array_length = ref.array_length;
+        binding->elem_kind = type_kind_of(sym_type_ref_scalar(ref.scalar));
+    } else {
+        binding->kind = type_kind_of(ref);
+    }
+}
+static void declare_variable_ref(Lowerer *ctx, const char *name, SymTypeRef ref, int *id_out, int *created_out){
+    declare_variable_kind(ctx, name, type_kind_of(ref), id_out, created_out);
+    if (ctx->status == IR_LOWER_OK && id_out && *id_out >= 0){
+        for (size_t i = 0; i < ctx->scope->count; i++){
+            if (ctx->scope->bindings[i].id == *id_out && strcmp(ctx->scope->bindings[i].name, name) == 0)
+                binding_apply_ref(&ctx->scope->bindings[i], ref);
+        }
+    }
 }
 static void fscope_free_chain(FScope *scope){
     while (scope){
@@ -480,10 +524,14 @@ static void emit_branch(Lowerer *ctx, int source, int label){
     instruction->label = label;
     emit(ctx, instruction);
 }
-static int type_kind_of(SymType type){
-    if (type == SYM_TYPE_I64 || type == SYM_TYPE_I32)
+static int type_kind_of(SymTypeRef type){
+    if (type.kind == SYM_TYPE_REF_POINTER || type.kind == SYM_TYPE_REF_ARRAY)
         return 1;
-    if (type == SYM_TYPE_BOOL)
+    if (type.kind != SYM_TYPE_REF_SCALAR)
+        return 0;
+    if (type.scalar == SYM_TYPE_I64 || type.scalar == SYM_TYPE_I32)
+        return 1;
+    if (type.scalar == SYM_TYPE_BOOL)
         return 2;
     return 0;
 }
@@ -860,6 +908,163 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
     emit(ctx, instruction);
     *result = destination;
 }
+static int emit_int_binary(Lowerer *ctx, BinaryOp op, int left, int right){
+    int destination = new_temp(ctx);
+    if (destination < 0)
+        return -1;
+    temp_kind_set(ctx, destination, 1);
+    IrInstruction *instruction = make_instruction(IR_BINARY);
+    if (!instruction){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return -1;
+    }
+    instruction->destination = destination;
+    instruction->source1 = left;
+    instruction->source2 = right;
+    instruction->binary_op = op;
+    set_instr_kind(instruction, 1);
+    emit(ctx, instruction);
+    return destination;
+}
+static int emit_int_const(Lowerer *ctx, int64_t value){
+    int destination = new_temp(ctx);
+    if (destination < 0)
+        return -1;
+    temp_kind_set(ctx, destination, 1);
+    IrInstruction *instruction = make_instruction(IR_CONST);
+    if (!instruction){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return -1;
+    }
+    instruction->destination = destination;
+    set_instr_kind(instruction, 1);
+    instruction->int_value = value;
+    instruction->constant_value = (double)value;
+    emit(ctx, instruction);
+    return destination;
+}
+static int expr_pointee_kind(Lowerer *ctx, const Expr *expr, int *kind_out);
+static int expr_element_kind(Lowerer *ctx, const Expr *expr, int *kind_out){
+    if (!expr)
+        return 0;
+    if (expr->kind == EXPR_SYMBOL){
+        const VarBinding *binding = scope_find_binding(ctx, expr->as.symbol.name);
+        if (!binding)
+            return 0;
+        if (binding->array_length){
+            *kind_out = binding->elem_kind;
+            return 1;
+        }
+        if (binding->is_ptr){
+            *kind_out = binding->ptr_kind;
+            return 1;
+        }
+        return 0;
+    }
+    return expr_pointee_kind(ctx, expr, kind_out);
+}
+static int expr_pointee_kind(Lowerer *ctx, const Expr *expr, int *kind_out){
+    if (!expr)
+        return 0;
+    switch (expr->kind){
+    case EXPR_SYMBOL: {
+        const VarBinding *binding = scope_find_binding(ctx, expr->as.symbol.name);
+        if (binding && binding->is_ptr){
+            *kind_out = binding->ptr_kind;
+            return 1;
+        }
+        return 0;
+    }
+    case EXPR_CALL: {
+        const FuncBinding *binding = fscope_lookup(ctx, expr->as.call.name);
+        if (binding && binding->decl && binding->decl->as.function.return_type.kind == SYM_TYPE_REF_POINTER){
+            *kind_out = type_kind_of(sym_type_ref_scalar(binding->decl->as.function.return_type.scalar));
+            return 1;
+        }
+        return 0;
+    }
+    case EXPR_UNARY:
+        if (expr->as.unary.op == UNARY_ADDR){
+            const Expr *operand = expr->as.unary.operand;
+            if (operand->kind == EXPR_SYMBOL){
+                const VarBinding *binding = scope_find_binding(ctx, operand->as.symbol.name);
+                if (!binding)
+                    return 0;
+                *kind_out = binding->array_length ? binding->elem_kind : binding->kind;
+                return 1;
+            }
+            if (operand->kind == EXPR_INDEX)
+                return expr_element_kind(ctx, operand->as.index.base, kind_out);
+            if (operand->kind == EXPR_UNARY && operand->as.unary.op == UNARY_DEREF)
+                return expr_pointee_kind(ctx, operand->as.unary.operand, kind_out);
+            return 0;
+        }
+        return 0;
+    case EXPR_INDEX:
+        return expr_element_kind(ctx, expr->as.index.base, kind_out);
+    default:
+        return 0;
+    }
+}
+static void lower_expr(Lowerer *ctx, const Expr *expr, int *result);
+static int lower_index_address(Lowerer *ctx, const Expr *base_expr, const Expr *index_expr, int *kind_out){
+    int elem_kind = 0;
+    if (!expr_element_kind(ctx, base_expr, &elem_kind)){
+        ctx->status = IR_LOWER_INVALID_AST;
+        return -1;
+    }
+    int base_temp = -1;
+    const VarBinding *binding = base_expr->kind == EXPR_SYMBOL ? scope_find_binding(ctx, base_expr->as.symbol.name) : NULL;
+    if (binding && binding->array_length){
+        int var_kind = 0;
+        int variable_id = scope_resolve_kind(ctx, base_expr->as.symbol.name, &var_kind);
+        if (variable_id < 0)
+            return -1;
+        base_temp = new_temp(ctx);
+        if (base_temp < 0)
+            return -1;
+        temp_kind_set(ctx, base_temp, 1);
+        IrInstruction *instruction = make_instruction(IR_ADDR);
+        if (!instruction){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return -1;
+        }
+        instruction->destination = base_temp;
+        instruction->variable_id = variable_id;
+        instruction->name = copy_string(base_expr->as.symbol.name);
+        if (!instruction->name){
+            instruction_free(instruction);
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return -1;
+        }
+        set_instr_kind(instruction, 1);
+        emit(ctx, instruction);
+    } else {
+        lower_expr(ctx, base_expr, &base_temp);
+        if (ctx->status != IR_LOWER_OK || base_temp < 0)
+            return -1;
+        base_temp = emit_cast_to(ctx, base_temp, 1);
+        if (ctx->status != IR_LOWER_OK)
+            return -1;
+    }
+    int index_temp = -1;
+    lower_expr(ctx, index_expr, &index_temp);
+    if (ctx->status != IR_LOWER_OK || index_temp < 0)
+        return -1;
+    index_temp = emit_cast_to(ctx, index_temp, 1);
+    if (ctx->status != IR_LOWER_OK)
+        return -1;
+    int scale = emit_int_const(ctx, 8);
+    if (scale < 0)
+        return -1;
+    int offset = emit_int_binary(ctx, BINARY_MUL, index_temp, scale);
+    if (offset < 0)
+        return -1;
+    int address = emit_int_binary(ctx, BINARY_ADD, base_temp, offset);
+    if (address >= 0 && kind_out)
+        *kind_out = elem_kind;
+    return address;
+}
 static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
     *result = -1;
     if (ctx->status != IR_LOWER_OK)
@@ -910,6 +1115,48 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
         *result = destination;
         return;
     }
+    case EXPR_NULL: {
+        int destination = new_temp(ctx);
+        if (destination < 0)
+            return;
+        temp_kind_set(ctx, destination, 1);
+        IrInstruction *instruction = make_instruction(IR_CONST);
+        if (!instruction){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return;
+        }
+        instruction->destination = destination;
+        set_instr_kind(instruction, 1);
+        instruction->int_value = 0;
+        instruction->constant_value = 0.0;
+        emit(ctx, instruction);
+        *result = destination;
+        return;
+    }
+    case EXPR_ARRAY_INIT:
+        ctx->status = IR_LOWER_INVALID_AST;
+        return;
+    case EXPR_INDEX: {
+        int kind = 0;
+        int address = lower_index_address(ctx, expr->as.index.base, expr->as.index.index, &kind);
+        if (address < 0)
+            return;
+        int destination = new_temp(ctx);
+        if (destination < 0)
+            return;
+        temp_kind_set(ctx, destination, kind);
+        IrInstruction *instruction = make_instruction(IR_LOAD_MEM);
+        if (!instruction){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return;
+        }
+        instruction->destination = destination;
+        instruction->source1 = address;
+        set_instr_kind(instruction, kind);
+        emit(ctx, instruction);
+        *result = destination;
+        return;
+    }
     case EXPR_SYMBOL: {
         if (!expr->as.symbol.name || !expr->as.symbol.name[0]){
             ctx->status = IR_LOWER_INVALID_AST;
@@ -945,6 +1192,79 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
         return;
     }
     case EXPR_UNARY: {
+        if (expr->as.unary.op == UNARY_ADDR){
+            const Expr *target = expr->as.unary.operand;
+            if (target->kind == EXPR_SYMBOL){
+                int var_kind = 0;
+                int variable_id = scope_resolve_kind(ctx, target->as.symbol.name, &var_kind);
+                if (variable_id < 0)
+                    return;
+                int destination = new_temp(ctx);
+                if (destination < 0)
+                    return;
+                temp_kind_set(ctx, destination, 1);
+                IrInstruction *instruction = make_instruction(IR_ADDR);
+                if (!instruction){
+                    ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                    return;
+                }
+                instruction->destination = destination;
+                instruction->variable_id = variable_id;
+                instruction->name = copy_string(target->as.symbol.name);
+                if (!instruction->name){
+                    instruction_free(instruction);
+                    ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                    return;
+                }
+                set_instr_kind(instruction, 1);
+                emit(ctx, instruction);
+                *result = destination;
+                return;
+            }
+            if (target->kind == EXPR_INDEX){
+                int kind = 0;
+                int address = lower_index_address(ctx, target->as.index.base, target->as.index.index, &kind);
+                if (address < 0)
+                    return;
+                *result = address;
+                return;
+            }
+            if (target->kind == EXPR_UNARY && target->as.unary.op == UNARY_DEREF){
+                lower_expr(ctx, target->as.unary.operand, result);
+                return;
+            }
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        if (expr->as.unary.op == UNARY_DEREF){
+            int kind = 0;
+            if (!expr_pointee_kind(ctx, expr->as.unary.operand, &kind)){
+                ctx->status = IR_LOWER_INVALID_AST;
+                return;
+            }
+            int pointer_temp = -1;
+            lower_expr(ctx, expr->as.unary.operand, &pointer_temp);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+            pointer_temp = emit_cast_to(ctx, pointer_temp, 1);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+            int destination = new_temp(ctx);
+            if (destination < 0)
+                return;
+            temp_kind_set(ctx, destination, kind);
+            IrInstruction *instruction = make_instruction(IR_LOAD_MEM);
+            if (!instruction){
+                ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                return;
+            }
+            instruction->destination = destination;
+            instruction->source1 = pointer_temp;
+            set_instr_kind(instruction, kind);
+            emit(ctx, instruction);
+            *result = destination;
+            return;
+        }
         int operand = -1;
         lower_expr(ctx, expr->as.unary.operand, &operand);
         if (ctx->status != IR_LOWER_OK)
@@ -1001,7 +1321,104 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
     }
     ctx->status = IR_LOWER_UNSUPPORTED;
 }
-static void emit_binding(Lowerer *ctx, IrOp op, const char *name, int variable_id, int source){
+static void emit_store_mem(Lowerer *ctx, int address, int value_temp, int kind){
+    IrInstruction *instruction = make_instruction(IR_STORE_MEM);
+    if (!instruction){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return;
+    }
+    instruction->source1 = value_temp;
+    instruction->source2 = address;
+    set_instr_kind(instruction, kind);
+    emit(ctx, instruction);
+}
+static int lower_array_elements(Lowerer *ctx, const Expr *init, int base_address, int elem_kind){
+    /* init is EXPR_ARRAY_INIT or a symbol naming another array.
+     * Caller has checked counts match. Returns last stored temp. */
+    int last = -1;
+    if (init->kind == EXPR_ARRAY_INIT){
+        for (size_t i = 0; i < init->as.array_init.element_count; i++){
+            int element = -1;
+            lower_expr(ctx, init->as.array_init.elements[i], &element);
+            if (ctx->status != IR_LOWER_OK || element < 0)
+                return -1;
+            element = emit_cast_to(ctx, element, elem_kind);
+            if (ctx->status != IR_LOWER_OK)
+                return -1;
+            int offset = emit_int_const(ctx, (int64_t)(i * 8));
+            if (offset < 0)
+                return -1;
+            int address = emit_int_binary(ctx, BINARY_ADD, base_address, offset);
+            if (address < 0)
+                return -1;
+            emit_store_mem(ctx, address, element, elem_kind);
+            if (ctx->status != IR_LOWER_OK)
+                return -1;
+            last = element;
+        }
+        return last;
+    }
+    /* Copy from another array variable. */
+    int var_kind = 0;
+    int source_id = scope_resolve_kind(ctx, init->as.symbol.name, &var_kind);
+    if (source_id < 0)
+        return -1;
+    const VarBinding *source_binding = scope_find_binding(ctx, init->as.symbol.name);
+    size_t count = source_binding ? source_binding->array_length : 0;
+    if (!count){
+        ctx->status = IR_LOWER_INVALID_AST;
+        return -1;
+    }
+    int source_base = new_temp(ctx);
+    if (source_base < 0)
+        return -1;
+    temp_kind_set(ctx, source_base, 1);
+    IrInstruction *addr_instr = make_instruction(IR_ADDR);
+    if (!addr_instr){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return -1;
+    }
+    addr_instr->destination = source_base;
+    addr_instr->variable_id = source_id;
+    addr_instr->name = copy_string(init->as.symbol.name);
+    if (!addr_instr->name){
+        instruction_free(addr_instr);
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return -1;
+    }
+    set_instr_kind(addr_instr, 1);
+    emit(ctx, addr_instr);
+    for (size_t i = 0; i < count; i++){
+        int offset = emit_int_const(ctx, (int64_t)(i * 8));
+        if (offset < 0)
+            return -1;
+        int load_address = emit_int_binary(ctx, BINARY_ADD, source_base, offset);
+        if (load_address < 0)
+            return -1;
+        int loaded = new_temp(ctx);
+        if (loaded < 0)
+            return -1;
+        temp_kind_set(ctx, loaded, elem_kind);
+        IrInstruction *load = make_instruction(IR_LOAD_MEM);
+        if (!load){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return -1;
+        }
+        load->destination = loaded;
+        load->source1 = load_address;
+        set_instr_kind(load, elem_kind);
+        emit(ctx, load);
+        int store_address = emit_int_binary(ctx, BINARY_ADD, base_address, offset);
+        if (store_address < 0)
+            return -1;
+        emit_store_mem(ctx, store_address, loaded, elem_kind);
+        if (ctx->status != IR_LOWER_OK)
+            return -1;
+        last = loaded;
+    }
+    return last;
+}
+static void emit_binding(Lowerer *ctx, IrOp op, const char *name, int variable_id, int source, size_t array_length){
     if (!name || !name[0]){
         ctx->status = IR_LOWER_INVALID_AST;
         return;
@@ -1014,6 +1431,7 @@ static void emit_binding(Lowerer *ctx, IrOp op, const char *name, int variable_i
     instruction->source1 = source;
     instruction->variable_id = variable_id;
     set_instr_kind(instruction, temp_kind_of(ctx, source));
+    instruction->array_length = array_length;
     instruction->name = copy_string(name);
     if (!instruction->name){
         instruction_free(instruction);
@@ -1046,26 +1464,140 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             ctx->status = IR_LOWER_INVALID_AST;
             return;
         }
+        if (stmt->as.let.type.kind == SYM_TYPE_REF_ARRAY){
+            SymTypeRef declared = stmt->as.let.type;
+            int elem_kind = type_kind_of(sym_type_ref_scalar(declared.scalar));
+            int variable_id = -1;
+            int created = 0;
+            declare_variable_ref(ctx, stmt->as.let.name, declared, &variable_id, &created);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+            int zero = emit_int_const(ctx, 0);
+            if (zero < 0)
+                return;
+            zero = emit_cast_to(ctx, zero, elem_kind);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+            if (created)
+                emit_binding(ctx, IR_DECLARE, stmt->as.let.name, variable_id, zero, declared.array_length);
+            int base_address = new_temp(ctx);
+            if (base_address < 0)
+                return;
+            temp_kind_set(ctx, base_address, 1);
+            IrInstruction *addr_instr = make_instruction(IR_ADDR);
+            if (!addr_instr){
+                ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                return;
+            }
+            addr_instr->destination = base_address;
+            addr_instr->variable_id = variable_id;
+            addr_instr->name = copy_string(stmt->as.let.name);
+            if (!addr_instr->name){
+                instruction_free(addr_instr);
+                ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                return;
+            }
+            set_instr_kind(addr_instr, 1);
+            emit(ctx, addr_instr);
+            int last = lower_array_elements(ctx, stmt->as.let.initializer, base_address, elem_kind);
+            if (ctx->status == IR_LOWER_OK && last >= 0)
+                emit_mov(ctx, ctx->result_temp, last);
+            return;
+        }
         int value = -1;
         lower_expr(ctx, stmt->as.let.initializer, &value);
         if (ctx->status != IR_LOWER_OK)
             return;
         int variable_id = -1;
         int created = 0;
-        declare_variable_kind(ctx, stmt->as.let.name, type_kind_of(stmt->as.let.type), &variable_id, &created);
+        declare_variable_ref(ctx, stmt->as.let.name, stmt->as.let.type, &variable_id, &created);
         if (ctx->status == IR_LOWER_OK){
             int binding_is_int = 0;
             scope_resolve_kind(ctx, stmt->as.let.name, &binding_is_int);
             value = emit_cast_to(ctx, value, binding_is_int);
         }
         if (ctx->status == IR_LOWER_OK)
-            emit_binding(ctx, created ? IR_DECLARE : IR_STORE, stmt->as.let.name, variable_id, value);
+            emit_binding(ctx, created ? IR_DECLARE : IR_STORE, stmt->as.let.name, variable_id, value, 0);
+        return;
+    }
+    case STMT_ASSIGN_DEREF: {
+        int kind = 0;
+        if (!expr_pointee_kind(ctx, stmt->as.assign_deref.pointer, &kind)){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        int pointer_temp = -1;
+        lower_expr(ctx, stmt->as.assign_deref.pointer, &pointer_temp);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        pointer_temp = emit_cast_to(ctx, pointer_temp, 1);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        int value = -1;
+        lower_expr(ctx, stmt->as.assign_deref.value, &value);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        value = emit_cast_to(ctx, value, kind);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        emit_store_mem(ctx, pointer_temp, value, kind);
+        if (ctx->status == IR_LOWER_OK)
+            emit_mov(ctx, ctx->result_temp, value);
+        return;
+    }
+    case STMT_ASSIGN_INDEX: {
+        int kind = 0;
+        int address = lower_index_address(ctx, stmt->as.assign_index.base, stmt->as.assign_index.index, &kind);
+        if (address < 0)
+            return;
+        int value = -1;
+        lower_expr(ctx, stmt->as.assign_index.value, &value);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        value = emit_cast_to(ctx, value, kind);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        emit_store_mem(ctx, address, value, kind);
+        if (ctx->status == IR_LOWER_OK)
+            emit_mov(ctx, ctx->result_temp, value);
         return;
     }
     case STMT_ASSIGN: {
         if (!stmt->as.assign.name || !stmt->as.assign.name[0]){
             ctx->status = IR_LOWER_INVALID_AST;
             return;
+        }
+        {
+            const VarBinding *target = scope_find_binding(ctx, stmt->as.assign.name);
+            if (target && target->array_length){
+                int var_kind = 0;
+                int variable_id = scope_resolve_kind(ctx, stmt->as.assign.name, &var_kind);
+                if (variable_id < 0)
+                    return;
+                int base_address = new_temp(ctx);
+                if (base_address < 0)
+                    return;
+                temp_kind_set(ctx, base_address, 1);
+                IrInstruction *addr_instr = make_instruction(IR_ADDR);
+                if (!addr_instr){
+                    ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                    return;
+                }
+                addr_instr->destination = base_address;
+                addr_instr->variable_id = variable_id;
+                addr_instr->name = copy_string(stmt->as.assign.name);
+                if (!addr_instr->name){
+                    instruction_free(addr_instr);
+                    ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                    return;
+                }
+                set_instr_kind(addr_instr, 1);
+                emit(ctx, addr_instr);
+                int last = lower_array_elements(ctx, stmt->as.assign.value, base_address, target->elem_kind);
+                if (ctx->status == IR_LOWER_OK && last >= 0)
+                    emit_mov(ctx, ctx->result_temp, last);
+                return;
+            }
         }
         int value = -1;
         lower_expr(ctx, stmt->as.assign.value, &value);
@@ -1081,7 +1613,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         value = emit_cast_to(ctx, value, assign_is_int);
         if (ctx->status != IR_LOWER_OK)
             return;
-        emit_binding(ctx, IR_STORE, stmt->as.assign.name, variable_id, value);
+        emit_binding(ctx, IR_STORE, stmt->as.assign.name, variable_id, value, 0);
         if (ctx->status == IR_LOWER_OK)
             emit_mov(ctx, ctx->result_temp, value);
         return;
@@ -1296,10 +1828,10 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         child.function_id = function_id;
         child.result_temp = -1;
         child.return_kind = type_kind_of(stmt->as.function.return_type);
-        child.typed = ctx->typed || stmt->as.function.return_type != SYM_TYPE_INVALID;
+        child.typed = ctx->typed || !sym_type_ref_is_invalid(stmt->as.function.return_type);
         if (!child.typed && stmt->as.function.parameter_types){
             for (size_t pi = 0; pi < stmt->as.function.parameter_count; pi++){
-                if (stmt->as.function.parameter_types[pi] != SYM_TYPE_INVALID)
+                if (!sym_type_ref_is_invalid(stmt->as.function.parameter_types[pi]))
                     child.typed = 1;
             }
         }
@@ -1327,9 +1859,10 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
                 break;
             }
             int created = 0;
-            int parameter_is_int = stmt->as.function.parameter_types
-                ? type_kind_of(stmt->as.function.parameter_types[i]) : 0;
-            declare_variable_kind(&child, parameter, parameter_is_int, &parameter_ids[i], &created);
+            if (stmt->as.function.parameter_types)
+                declare_variable_ref(&child, parameter, stmt->as.function.parameter_types[i], &parameter_ids[i], &created);
+            else
+                declare_variable_kind(&child, parameter, 0, &parameter_ids[i], &created);
             if (child.status == IR_LOWER_OK && !created)
                 child.status = IR_LOWER_INVALID_AST;
         }

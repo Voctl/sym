@@ -36,6 +36,11 @@ static Expr *clone_expr(const Expr *expr, DiffStatus *status, unsigned depth){
     }
     Expr *result = NULL;
     switch (expr->kind){
+    case EXPR_NULL:
+        result = expr_null();
+        break;
+    case EXPR_INDEX: result = NULL; *status = DIFF_INVALID_EXPRESSION; return NULL;
+    case EXPR_ARRAY_INIT: result = NULL; *status = DIFF_INVALID_EXPRESSION; return NULL;
     case EXPR_BOOL:
         result = expr_bool(expr->as.boolean.value);
         break;
@@ -128,9 +133,19 @@ static int depends_on(const Expr *expr, const char *variable, unsigned depth){
     if (!expr)
         return 0;
     switch (expr->kind){
+    case EXPR_NULL:
     case EXPR_BOOL:
     case EXPR_NUMBER:
         return 0;
+    case EXPR_INDEX:
+        return depends_on(expr->as.index.base, variable, depth + 1) || depends_on(expr->as.index.index, variable, depth + 1);
+    case EXPR_ARRAY_INIT: {
+        for (size_t i = 0; i < expr->as.array_init.element_count; i++){
+            if (depends_on(expr->as.array_init.elements[i], variable, depth + 1))
+                return 1;
+        }
+        return 0;
+    }
     case EXPR_SYMBOL:
         return strcmp(expr->as.symbol.name, variable) == 0;
     case EXPR_UNARY:
@@ -178,6 +193,7 @@ static Expr *diff_node(const Expr *expr, const char *variable, unsigned depth, D
         return NULL;
     }
     switch (expr->kind){
+    case EXPR_NULL:
     case EXPR_BOOL: {
         Expr *result = make_number(0.0);
         if (!result) *status = DIFF_OUT_OF_MEMORY;

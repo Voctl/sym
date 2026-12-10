@@ -71,6 +71,8 @@ static int is_definition_op(MirOp op){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_ADDR:
+    case MIR_LOAD_MEM:
     case MIR_CALL:
         return 1;
     default:
@@ -88,6 +90,7 @@ static size_t instruction_use_count(const MirInstruction *instruction){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_LOAD_MEM:
     case MIR_BRANCH:
     case MIR_RETURN:
         return 1;
@@ -100,6 +103,7 @@ static size_t instruction_use_count(const MirInstruction *instruction){
     case MIR_CMP:
     case MIR_AND:
     case MIR_OR:
+    case MIR_STORE_MEM:
         return 2;
     case MIR_CALL:
         return instruction->argument_count;
@@ -118,6 +122,7 @@ static int instruction_use_at(const MirInstruction *instruction, size_t index){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_LOAD_MEM:
     case MIR_BRANCH:
     case MIR_RETURN:
         return instruction->source1;
@@ -150,6 +155,9 @@ static int alloc_op_for(MirOp op){
     case MIR_BTOI: return MIR_ALLOC_BTOI;
     case MIR_ITOB: return MIR_ALLOC_ITOB;
     case MIR_TRUNC32: return MIR_ALLOC_TRUNC32;
+    case MIR_ADDR: return MIR_ALLOC_ADDR;
+    case MIR_LOAD_MEM: return MIR_ALLOC_LOAD_MEM;
+    case MIR_STORE_MEM: return MIR_ALLOC_STORE_MEM;
     case MIR_CALL: return MIR_ALLOC_CALL;
     case MIR_JUMP: return MIR_ALLOC_JUMP;
     case MIR_BRANCH: return MIR_ALLOC_BRANCH;
@@ -588,6 +596,8 @@ static int instruction_is_defining_alloc(MirOp op){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_ADDR:
+    case MIR_LOAD_MEM:
     case MIR_CALL:
         return 1;
     default:
@@ -633,6 +643,7 @@ MirRewriteStatus mir_promote_locals(MirModule *module){
                 case MIR_CMP:
                 case MIR_AND:
                 case MIR_OR:
+                case MIR_STORE_MEM:
                     uses = 2;
                     break;
                 case MIR_CALL:
@@ -673,6 +684,17 @@ MirRewriteStatus mir_promote_locals(MirModule *module){
                 for (size_t c = 0; c < other->capture_count; c++){
                     if (other->captures[c].function_id == function->id &&
                         other->captures[c].variable_id == function->slots[sl].variable_id)
+                        captured = 1;
+                }
+            }
+            if (function->slots[sl].array_length)
+                captured = 1;
+            /* A slot whose address is taken must stay in memory:
+             * stores through the pointer would bypass the register. */
+            for (size_t b = 0; b < function->block_count && !captured; b++){
+                for (size_t i = 0; i < function->blocks[b].instruction_count; i++){
+                    const MirInstruction *candidate = &function->blocks[b].instructions[i];
+                    if (candidate->op == MIR_ADDR && candidate->slot_id == slot_id)
                         captured = 1;
                 }
             }
@@ -859,6 +881,8 @@ static int alloc_is_definition(MirAllocOp op){
     case MIR_ALLOC_BTOI:
     case MIR_ALLOC_ITOB:
     case MIR_ALLOC_TRUNC32:
+    case MIR_ALLOC_ADDR:
+    case MIR_ALLOC_LOAD_MEM:
     case MIR_ALLOC_CALL:
         return 1;
     default:

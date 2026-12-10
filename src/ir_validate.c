@@ -202,6 +202,18 @@ static IrValidateStatus validate_instructions(const IrModule *module, const IrFu
             if (instruction->destination < 0 || instruction->source1 < 0)
                 return IR_VALID_INVALID_INSTRUCTION;
             break;
+        case IR_ADDR:
+            if (instruction->destination < 0 || instruction->variable_id < 0 || !instruction->name || !instruction->name[0])
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
+        case IR_LOAD_MEM:
+            if (instruction->destination < 0 || instruction->source1 < 0)
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
+        case IR_STORE_MEM:
+            if (instruction->source1 < 0 || instruction->source2 < 0)
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
         case IR_CAST:
             if (instruction->destination < 0 || instruction->source1 < 0)
                 return IR_VALID_INVALID_INSTRUCTION;
@@ -432,6 +444,8 @@ static int instruction_definition(const IrInstruction *instruction){
     case IR_CALL:
     case IR_CAST:
     case IR_TRUNC32:
+    case IR_ADDR:
+    case IR_LOAD_MEM:
         return instruction->destination;
     default:
         return -1;
@@ -456,8 +470,15 @@ static IrValidateStatus collect_temps(const IrFunction *function, int **ids_out,
         case IR_RETURN:
         case IR_CAST:
         case IR_TRUNC32:
+        case IR_LOAD_MEM:
             if (status == IR_VALID_OK)
                 status = push_temp(&ids, &count, &capacity, instruction->source1);
+            break;
+        case IR_STORE_MEM:
+            if (status == IR_VALID_OK)
+                status = push_temp(&ids, &count, &capacity, instruction->source1);
+            if (status == IR_VALID_OK)
+                status = push_temp(&ids, &count, &capacity, instruction->source2);
             break;
         case IR_BINARY:
             if (status == IR_VALID_OK)
@@ -514,7 +535,11 @@ static int all_uses_defined(const IrInstruction *instruction, const int *ids, si
     case IR_RETURN:
     case IR_CAST:
     case IR_TRUNC32:
+    case IR_LOAD_MEM:
         return use_is_defined_in(ids, id_count, in_bits, instruction->source1);
+    case IR_STORE_MEM:
+        return use_is_defined_in(ids, id_count, in_bits, instruction->source1) &&
+               use_is_defined_in(ids, id_count, in_bits, instruction->source2);
     case IR_BINARY:
         return use_is_defined_in(ids, id_count, in_bits, instruction->source1) &&
                use_is_defined_in(ids, id_count, in_bits, instruction->source2);
@@ -838,6 +863,34 @@ static IrValidateStatus validate_kinds(const IrModule *module, const IrFunction 
             if (source_kind >= 0 && source_kind != ikind)
                 bad = 1;
             break;
+        case IR_ADDR:
+            if (ikind != 1)
+                bad = 1;
+            break;
+        case IR_LOAD_MEM: {
+            int addr_kind = -1;
+            if (instruction->source1 >= 0){
+                int col = temp_column(ids, id_count, instruction->source1);
+                if (col >= 0)
+                    addr_kind = temp_kind[col];
+            }
+            if (addr_kind >= 0 && addr_kind != 1)
+                bad = 1;
+            break;
+        }
+        case IR_STORE_MEM: {
+            int addr_kind = -1;
+            if (instruction->source2 >= 0){
+                int col = temp_column(ids, id_count, instruction->source2);
+                if (col >= 0)
+                    addr_kind = temp_kind[col];
+            }
+            if (addr_kind >= 0 && addr_kind != 1)
+                bad = 1;
+            if (source_kind >= 0 && source_kind != ikind)
+                bad = 1;
+            break;
+        }
         case IR_TRUNC32:
             if (ikind != 1)
                 bad = 1;

@@ -33,8 +33,8 @@ typedef struct {
     const Stmt *statement;
     const Expr *expression;
     const char *function_name;
-    SymType expected;
-    SymType actual;
+    SymTypeRef expected;
+    SymTypeRef actual;
     size_t line;
     size_t column;
 } TypeDiagnostic;

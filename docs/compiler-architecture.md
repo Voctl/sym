@@ -39,13 +39,19 @@ kinds recorded. Integer modulo is `BINARY_MOD`, lowered only for
 integer operands, and `to_i32` is a dedicated `IR_TRUNC32`
 instruction (truncate to the low 32 bits, sign-extend). The IR interpreter executes this
 form directly, with int64 arithmetic (wrapping, truncating
-division) beside the original double arithmetic. The IR optimizer
+division) beside the original double arithmetic, and — since the
+pointer/array increment — over a flat byte memory: variables live
+at byte addresses in a shared buffer, `IR_ADDR` materializes a
+variable's address, and `IR_LOAD_MEM`/`IR_STORE_MEM` read and
+write through address temporaries, which is what makes aliasing
+through pointers work identically in every interpreter. Array
+variables carry their length on their `DECLARE` instruction. The IR optimizer
 folds constants and propagates copies only within basic blocks and
 only for floating-point instructions in the current increment —
 integer instructions are a barrier to folding, which is a
 conservative choice the optimizer's own tests pin down. IR also has
 a binary serialization (`src/ir_serialize.c`, format `SYMI` version
-3 since the boolean increment; older versions are rejected cleanly) used
+4 since the pointer/array increment; older versions are rejected cleanly) used
 for testing round-trips, not for distribution.
 
 MIR (`include/mir.h`) is the machine-independent backend IR:
@@ -61,7 +67,15 @@ comparison itself as a float.
 MIR lowering from IR now derives slot, parameter, and return kinds
 from the IR kind flags, so an `i64` variable occupies an integer
 slot and an `i64` function returns through the integer path all the
-way to selection. MIR has its own interpreter, validator (including
+way to selection. Pointers lower to `MIR_ADDR` (a slot's address as
+an integer register), `MIR_LOAD_MEM`, and `MIR_STORE_MEM`; array
+slots carry their length in the MIR slot and occupy one contiguous
+frame allocation. The slot-promotion pass refuses to promote a
+slot whose address is taken (or that is an array), because a store
+through a pointer would bypass the register — the same aliasing
+reason the selector's local forwarding clears its cache on any
+store through a pointer. The MIR interpreter mirrors the IR
+interpreter's flat-memory design. MIR has its own interpreter, validator (including
 a kind inference check that recomputes every register's kind from
 its definitions), liveness analysis, interference graph, and
 linear-scan allocator with spilling — unchanged in structure by

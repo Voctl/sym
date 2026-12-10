@@ -26,9 +26,16 @@ which is what lets a sym function and a C function call each other
 through the System V AMD64 ABI without conversion shims.
 
 In the current increment `i64`, `f64`, and `bool` annotations are
-lowered, and `i32` is lowered in exactly one place: as the return
-type of a top-level `fn main() -> i32`, where the value is
-truncated to 32 bits at the process boundary (see below). Every other built-in type name is accepted by the parser
+lowered, as are pointers to those scalar types and fixed-size
+arrays of them; `i32` is lowered in exactly one place: as the
+return type of a top-level `fn main() -> i32`, where the value is
+truncated to 32 bits at the process boundary (see below). Every
+supported scalar — `i64`, `f64`, `bool`, and every pointer —
+occupies one machine word (8 bytes, 8-byte aligned) in registers,
+slots, and array elements alike. That uniformity is deliberate:
+it keeps the layout rule for this increment to one sentence, and
+the narrower C types (`i32` storage, `_Bool` fields) arrive with
+the aggregate work, where C layout compatibility actually bites. Every other built-in type name is accepted by the parser
 and understood by the type checker, and then rejected with a
 diagnostic that names the type and states the limitation. Widening
 the lowered set is a backend increment (each width needs its
@@ -199,6 +206,49 @@ not portable results and must not be relied on. NaN converts to
 the platform's indefinite integer value natively and to 0 in the
 interpreters; again, a defined divergence, pinned by tests when
 the relevant cases are added.
+
+## Pointers and arrays
+
+A pointer type `*T` (mutable pointee) or `*const T` (read-only
+pointee) carries its scalar pointee type `T`. Three rules govern
+them. Mutability flows one way: a `*T` value is compatible where a
+`*const T` is expected, never the reverse, and writing through a
+`*const T` (a dereference assignment or an indexed store through
+it) is a type error. The pointee type must match exactly — there
+is no conversion between `*i64` and `*f64`, and none between a
+pointer and an integer in either direction; the explicit
+conversions below do not include pointer conversions. The `null`
+literal has the null type, compatible with every pointer type and
+with nothing else; it is represented by the all-zero machine word.
+
+`&e` requires `e` to be addressable: a variable, an array element
+`a[i]`, or a dereference `*p` (whose address is `p` itself). The
+address of anything else — a literal, a call result, an arithmetic
+expression — is rejected with the diagnostic "invalid expression"
+at the `&`. `*p` requires `p` to have a pointer type (dereferencing
+anything else is a type mismatch naming the expected pointer type)
+and yields the pointee type. Indexing `e[i]` requires `e` to be an
+array or a pointer and `i` to be an integer (an integer literal or
+an `i64` value; a floating or boolean index is a type error), and
+yields the element/pointee type. Writing through a pointer
+element of a `*const T` is rejected exactly like a dereference
+assignment.
+
+An array type `[T; N]` requires a compile-time length `N > 0`
+(a zero length is rejected as an unsupported type) and a supported
+scalar element type. Arrays are values only in storage: they can
+be declared, initialized, indexed, assigned element-wise or
+wholesale, and addressed; they cannot be passed or returned by
+value yet, and they cannot be captured by a nested function (the
+checker rejects both with an unsupported-type diagnostic), and
+using an array variable as a value (in arithmetic, as a call
+argument, or compared) is a type error — there is no decay.
+Pointer-to-pointer and array-of-pointer types are likewise
+rejected in this increment. Pointer equality (`==`/`!=`) between
+pointers of the same pointee type, and against `null`, is defined
+and produces `bool`; ordering pointers and doing arithmetic on
+them is a type error (indexing is the one sanctioned computation,
+defined in the memory-model document).
 
 ## Legacy typing
 

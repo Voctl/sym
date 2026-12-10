@@ -9,15 +9,20 @@
 typedef enum {
     EXPR_NUMBER,
     EXPR_BOOL,
+    EXPR_NULL,
     EXPR_SYMBOL,
     EXPR_UNARY,
     EXPR_BINARY,
+    EXPR_INDEX,
+    EXPR_ARRAY_INIT,
     EXPR_CALL
 } ExprKind;
 typedef enum {
     UNARY_POSITIVE,
     UNARY_NEGATIVE,
-    UNARY_NOT
+    UNARY_NOT,
+    UNARY_DEREF,
+    UNARY_ADDR
 } UnaryOp;
 typedef enum {
     BINARY_ADD,
@@ -43,6 +48,8 @@ struct Expr {
     union {
         struct { char *lexeme; } number;
         struct { int value; } boolean;
+        struct { Expr *base; Expr *index; } index;
+        struct { Expr **elements; size_t element_count; } array_init;
         struct { char *name; } symbol;
         struct { UnaryOp op; Expr *operand; } unary;
         struct { BinaryOp op; Expr *left; Expr *right; } binary;
@@ -60,6 +67,8 @@ typedef enum {
     STMT_BLOCK,
     STMT_IF,
     STMT_ASSIGN,
+    STMT_ASSIGN_DEREF,
+    STMT_ASSIGN_INDEX,
     STMT_WHILE,
     STMT_RETURN
 } StmtKind;
@@ -73,14 +82,14 @@ struct Stmt {
         struct {
             char *name;
             Expr *initializer;
-            SymType type;
+            SymTypeRef type;
         } let;
         struct {
             char *name;
             char **parameters;
             size_t parameter_count;
-            SymType *parameter_types;
-            SymType return_type;
+            SymTypeRef *parameter_types;
+            SymTypeRef return_type;
             Stmt *body;
         } function;
         struct {
@@ -97,6 +106,15 @@ struct Stmt {
             Expr *value;
         } assign;
         struct {
+            Expr *pointer;
+            Expr *value;
+        } assign_deref;
+        struct {
+            Expr *base;
+            Expr *index;
+            Expr *value;
+        } assign_index;
+        struct {
             Expr *condition;
             Stmt *body;
         } while_statement;
@@ -111,6 +129,9 @@ Expr *expr_symbol(const char *name, size_t length);
 Expr *expr_unary(UnaryOp op, Expr *operand);
 Expr *expr_binary(BinaryOp op, Expr *left, Expr *right);
 Expr *expr_call(const char *name, size_t length, Expr **arguments, size_t argument_count);
+Expr *expr_null(void);
+Expr *expr_index(Expr *base, Expr *index);
+Expr *expr_array_init(Expr **elements, size_t element_count);
 void expr_free(Expr *expr);
 Stmt *stmt_expression(Expr *expression);
 Stmt *stmt_let(const char *name, size_t length, Expr *initializer);
@@ -118,6 +139,8 @@ Stmt *stmt_function(const char *name, size_t length, char **parameters, size_t p
 Stmt *stmt_block(Stmt **statements, size_t statement_count);
 Stmt *stmt_if(Expr *condition, Stmt *then_branch, Stmt *else_branch);
 Stmt *stmt_assign(const char *name, size_t length, Expr *value);
+Stmt *stmt_assign_deref(Expr *pointer, Expr *value);
+Stmt *stmt_assign_index(Expr *base, Expr *index, Expr *value);
 Stmt *stmt_while(Expr *condition, Stmt *body);
 Stmt *stmt_return(Expr *value);
 void stmt_free(Stmt *stmt);

@@ -17,7 +17,9 @@ typedef struct {
     int label;
     size_t index;
 } LabelEntry;
+typedef struct ExecCtx ExecCtx;
 typedef struct Frame {
+    ExecCtx *ctx;
     const IrFunction *function;
     size_t function_index;
     struct Frame *parent_frame;
@@ -31,16 +33,23 @@ typedef struct Frame {
     int *variable_ids;
     size_t variable_count;
     double *variable_values;
+    size_t *var_addresses;
+    size_t memory_base;
     int64_t *variable_ivars;
     unsigned char *variable_is_int;
     unsigned char *variable_defined;
 } Frame;
-typedef struct {
+struct ExecCtx {
     const IrModule *module;
     unsigned long long steps;
     Frame *top;
     IrInterpreterDiagnostic *diag;
-} ExecCtx;
+    unsigned char *memory;
+    size_t memory_size;
+    size_t memory_used;
+};
+static int ctx_mem_ensure(ExecCtx *ctx, size_t needed_end);
+static size_t ctx_mem_alloc(ExecCtx *ctx, size_t size);
 static int compare_ints(const void *a, const void *b){
     int left = *(const int *)a;
     int right = *(const int *)b;
@@ -79,6 +88,8 @@ static int instruction_definition(const IrInstruction *instruction){
     case IR_CALL:
     case IR_CAST:
     case IR_TRUNC32:
+    case IR_ADDR:
+    case IR_LOAD_MEM:
         return instruction->destination;
     default:
         return -1;
@@ -103,6 +114,7 @@ static IrInterpreterStatus collect_temps(const IrFunction *function, int **ids_o
         case IR_RETURN:
         case IR_CAST:
         case IR_TRUNC32:
+        case IR_LOAD_MEM:
             if (status == IR_INTERPRETER_OK)
                 status = push_temp(&ids, &count, &capacity, instruction->source1);
             break;
@@ -262,6 +274,27 @@ static int variable_column(const Frame *frame, int id){
     const int *found = bsearch(&id, frame->variable_ids, frame->variable_count, sizeof(*frame->variable_ids), compare_ints);
     return found ? (int)(found - frame->variable_ids) : -1;
 }
+static void frame_write_var_bytes(Frame *owner, int column, int kind, double dvalue, int64_t ivalue){
+    if (!owner->var_addresses || !owner->var_addresses[column] || !owner->ctx || !owner->ctx->memory)
+        return;
+    size_t address = owner->var_addresses[column];
+    if (kind == 0)
+        memcpy(owner->ctx->memory + address, &dvalue, sizeof(dvalue));
+    else
+        memcpy(owner->ctx->memory + address, &ivalue, sizeof(ivalue));
+}
+static int frame_read_var_bytes(Frame *owner, int column, int kind, double *dvalue, int64_t *ivalue){
+    if (!owner->var_addresses || !owner->var_addresses[column] || !owner->ctx || !owner->ctx->memory)
+        return 0;
+    size_t address = owner->var_addresses[column];
+    if (address + 8 > owner->ctx->memory_used)
+        return 0;
+    if (kind == 0)
+        memcpy(dvalue, owner->ctx->memory + address, sizeof(*dvalue));
+    else
+        memcpy(ivalue, owner->ctx->memory + address, sizeof(*ivalue));
+    return 1;
+}
 static IrInterpreterStatus variable_define(Frame *frame, int id, double value){
     int column = variable_column(frame, id);
     if (column < 0)
@@ -270,6 +303,7 @@ static IrInterpreterStatus variable_define(Frame *frame, int id, double value){
     if (frame->variable_is_int)
         frame->variable_is_int[column] = 0;
     frame->variable_defined[column] = 1;
+    frame_write_var_bytes(frame, column, 0, value, 0);
     return IR_INTERPRETER_OK;
 }
 static IrInterpreterStatus variable_define_int(Frame *frame, int id, int64_t value){
@@ -281,6 +315,7 @@ static IrInterpreterStatus variable_define_int(Frame *frame, int id, int64_t val
     if (frame->variable_is_int)
         frame->variable_is_int[column] = 1;
     frame->variable_defined[column] = 1;
+    frame_write_var_bytes(frame, column, 1, 0.0, value);
     return IR_INTERPRETER_OK;
 }
 static IrInterpreterStatus variable_define_bool(Frame *frame, int id, int value){
@@ -292,6 +327,7 @@ static IrInterpreterStatus variable_define_bool(Frame *frame, int id, int value)
     if (frame->variable_is_int)
         frame->variable_is_int[column] = 2;
     frame->variable_defined[column] = 1;
+    frame_write_var_bytes(frame, column, 2, 0.0, frame->variable_ivars[column]);
     return IR_INTERPRETER_OK;
 }
 static IrInterpreterStatus resolve_variable_slot(Frame *frame, int id, Frame **owner_out, int *column_out){
@@ -321,6 +357,7 @@ static IrInterpreterStatus variable_assign(Frame *frame, int id, double value){
     if (!owner->variable_defined[column])
         return IR_INTERPRETER_UNDEFINED_VARIABLE;
     owner->variable_values[column] = value;
+    frame_write_var_bytes(owner, column, 0, value, 0);
     return IR_INTERPRETER_OK;
 }
 static IrInterpreterStatus variable_load(Frame *frame, int id, double *value){
@@ -331,6 +368,11 @@ static IrInterpreterStatus variable_load(Frame *frame, int id, double *value){
         return status;
     if (!owner->variable_defined[column])
         return IR_INTERPRETER_UNDEFINED_VARIABLE;
+    {
+        double stored = owner->variable_values[column];
+        if (frame_read_var_bytes(owner, column, 0, &stored, NULL))
+            owner->variable_values[column] = stored;
+    }
     *value = owner->variable_values[column];
     return IR_INTERPRETER_OK;
 }
@@ -346,6 +388,7 @@ static IrInterpreterStatus variable_assign_int(Frame *frame, int id, int64_t val
     owner->variable_values[column] = (double)value;
     if (owner->variable_is_int)
         owner->variable_is_int[column] = 1;
+    frame_write_var_bytes(owner, column, 1, 0.0, value);
     return IR_INTERPRETER_OK;
 }
 static IrInterpreterStatus variable_load_int(Frame *frame, int id, int64_t *value){
@@ -356,6 +399,11 @@ static IrInterpreterStatus variable_load_int(Frame *frame, int id, int64_t *valu
         return status;
     if (!owner->variable_defined[column])
         return IR_INTERPRETER_UNDEFINED_VARIABLE;
+    {
+        int64_t stored = owner->variable_ivars[column];
+        if (frame_read_var_bytes(owner, column, 1, NULL, &stored))
+            owner->variable_ivars[column] = stored;
+    }
     *value = owner->variable_is_int && owner->variable_is_int[column]
         ? owner->variable_ivars[column] : (int64_t)owner->variable_values[column];
     return IR_INTERPRETER_OK;
@@ -372,6 +420,7 @@ static IrInterpreterStatus variable_assign_bool(Frame *frame, int id, int value)
     owner->variable_values[column] = value ? 1.0 : 0.0;
     if (owner->variable_is_int)
         owner->variable_is_int[column] = 2;
+    frame_write_var_bytes(owner, column, 2, 0.0, owner->variable_ivars[column]);
     return IR_INTERPRETER_OK;
 }
 static IrInterpreterStatus variable_load_bool(Frame *frame, int id, int *value){
@@ -382,10 +431,38 @@ static IrInterpreterStatus variable_load_bool(Frame *frame, int id, int *value){
         return status;
     if (!owner->variable_defined[column])
         return IR_INTERPRETER_UNDEFINED_VARIABLE;
-    int64_t stored = owner->variable_is_int && owner->variable_is_int[column] != 0
-        ? owner->variable_ivars[column] : (int64_t)owner->variable_values[column];
+    int64_t stored = owner->variable_ivars[column];
+    if (frame_read_var_bytes(owner, column, 2, NULL, &stored))
+        owner->variable_ivars[column] = stored;
+    else
+        stored = owner->variable_is_int && owner->variable_is_int[column] != 0
+            ? owner->variable_ivars[column] : (int64_t)owner->variable_values[column];
     *value = stored != 0;
     return IR_INTERPRETER_OK;
+}
+static int ctx_mem_ensure(ExecCtx *ctx, size_t needed_end){
+    if (needed_end <= ctx->memory_size)
+        return 1;
+    size_t next_size = ctx->memory_size ? ctx->memory_size : 65536;
+    while (next_size < needed_end){
+        if (next_size > SIZE_MAX / 2)
+            return 0;
+        next_size *= 2;
+    }
+    unsigned char *next = realloc(ctx->memory, next_size);
+    if (!next)
+        return 0;
+    memset(next + ctx->memory_size, 0, next_size - ctx->memory_size);
+    ctx->memory = next;
+    ctx->memory_size = next_size;
+    return 1;
+}
+static size_t ctx_mem_alloc(ExecCtx *ctx, size_t size){
+    size_t aligned = (ctx->memory_used + 7) & ~(size_t)7;
+    if (!ctx_mem_ensure(ctx, aligned + size))
+        return 0;
+    ctx->memory_used = aligned + size;
+    return aligned;
 }
 static void frame_free(Frame *frame){
     free(frame->temp_ids);
@@ -394,6 +471,7 @@ static void frame_free(Frame *frame){
     free(frame->temp_is_int);
     free(frame->variable_ivars);
     free(frame->variable_is_int);
+    free(frame->var_addresses);
     free(frame->labels);
     free(frame->variable_ids);
     free(frame->variable_values);
@@ -410,6 +488,9 @@ static IrInterpreterStatus apply_unary(UnaryOp op, double value, double *result)
     case UNARY_NOT:
         *result = value == 0.0 ? 1.0 : 0.0;
         return IR_INTERPRETER_OK;
+    case UNARY_DEREF:
+    case UNARY_ADDR:
+        return IR_INTERPRETER_INVALID_IR;
     }
     return IR_INTERPRETER_INVALID_IR;
 }
@@ -613,6 +694,31 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
             return IR_INTERPRETER_OUT_OF_MEMORY;
         }
     }
+    frame.ctx = ctx;
+    frame.memory_base = ctx->memory_used;
+    if (frame.variable_count){
+        frame.var_addresses = calloc(frame.variable_count, sizeof(*frame.var_addresses));
+        if (!frame.var_addresses){
+            frame_free(&frame);
+            return IR_INTERPRETER_OUT_OF_MEMORY;
+        }
+        for (size_t vi = 0; vi < frame.variable_count && status == IR_INTERPRETER_OK; vi++){
+            size_t elements = 1;
+            for (size_t ii = 0; ii < function->instruction_count; ii++){
+                const IrInstruction *candidate = &function->instructions[ii];
+                if (candidate->op == IR_DECLARE && candidate->variable_id == frame.variable_ids[vi] && candidate->array_length > elements)
+                    elements = candidate->array_length;
+            }
+            frame.var_addresses[vi] = ctx_mem_alloc(ctx, elements * 8);
+            if (!frame.var_addresses[vi])
+                status = IR_INTERPRETER_OUT_OF_MEMORY;
+        }
+        if (status != IR_INTERPRETER_OK){
+            ctx->memory_used = frame.memory_base;
+            frame_free(&frame);
+            return status;
+        }
+    }
     for (size_t i = 0; i < argument_count && status == IR_INTERPRETER_OK; i++){
         if (arg_is_int && arg_is_int[i] == 2 && iarguments)
             status = variable_define_bool(&frame, function->parameter_ids[i], iarguments[i] != 0);
@@ -640,6 +746,52 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
             ctx->diag->column = instruction->column;
         }
         switch (instruction->op){
+        case IR_ADDR: {
+            Frame *owner = NULL;
+            int column = -1;
+            status = resolve_variable_slot(&frame, instruction->variable_id, &owner, &column);
+            if (status == IR_INTERPRETER_OK)
+                temp_set_int(&frame, instruction->destination, (int64_t)owner->var_addresses[column]);
+            pc++;
+            break;
+        }
+        case IR_LOAD_MEM: {
+            int64_t address_value = temp_get_int(&frame, instruction->source1);
+            if (address_value <= 0 || (size_t)address_value + 8 > ctx->memory_used){
+                status = IR_INTERPRETER_RUNTIME_ERROR;
+            } else if (instruction->is_bool){
+                int64_t stored = 0;
+                memcpy(&stored, ctx->memory + (size_t)address_value, sizeof(stored));
+                temp_set_bool(&frame, instruction->destination, stored != 0);
+            } else if (instruction->is_int){
+                int64_t stored = 0;
+                memcpy(&stored, ctx->memory + (size_t)address_value, sizeof(stored));
+                temp_set_int(&frame, instruction->destination, stored);
+            } else {
+                double stored = 0.0;
+                memcpy(&stored, ctx->memory + (size_t)address_value, sizeof(stored));
+                temp_set(&frame, instruction->destination, stored);
+            }
+            pc++;
+            break;
+        }
+        case IR_STORE_MEM: {
+            int64_t address_value = temp_get_int(&frame, instruction->source2);
+            if (address_value <= 0 || (size_t)address_value + 8 > ctx->memory_used){
+                status = IR_INTERPRETER_RUNTIME_ERROR;
+            } else if (instruction->is_bool){
+                int64_t stored = temp_get_int(&frame, instruction->source1) ? 1 : 0;
+                memcpy(ctx->memory + (size_t)address_value, &stored, sizeof(stored));
+            } else if (instruction->is_int){
+                int64_t stored = temp_get_int(&frame, instruction->source1);
+                memcpy(ctx->memory + (size_t)address_value, &stored, sizeof(stored));
+            } else {
+                double stored = temp_get(&frame, instruction->source1);
+                memcpy(ctx->memory + (size_t)address_value, &stored, sizeof(stored));
+            }
+            pc++;
+            break;
+        }
         case IR_CONST:
             if (instruction->is_bool)
                 temp_set_bool(&frame, instruction->destination, instruction->int_value != 0);
@@ -853,6 +1005,7 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
         status = IR_INTERPRETER_INVALID_IR;
     if (ctx->top == &frame)
         ctx->top = frame.parent_frame;
+    ctx->memory_used = frame.memory_base;
     frame_free(&frame);
     return status;
 }
@@ -912,7 +1065,16 @@ IrInterpreterStatus ir_interpret_diag(const IrModule *module, double *result, Ir
     memset(&ctx, 0, sizeof(ctx));
     ctx.module = module;
     ctx.diag = diagnostic;
+    ctx.memory_size = 65536;
+    ctx.memory_used = 16;
+    ctx.memory = calloc(ctx.memory_size, 1);
+    if (!ctx.memory){
+        if (diagnostic)
+            diagnostic->status = IR_INTERPRETER_OUT_OF_MEMORY;
+        return IR_INTERPRETER_OUT_OF_MEMORY;
+    }
     IrInterpreterStatus status = execute_function(&ctx, main_function, main_index, NULL, NULL, NULL, 0, 0, result, NULL, NULL);
+    free(ctx.memory);
     if (diagnostic && diagnostic->status == IR_INTERPRETER_OK)
         diagnostic->status = status;
     return status;

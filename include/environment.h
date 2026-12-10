@@ -8,19 +8,30 @@
 #include "ast.h"
 #include <stdint.h>
 typedef struct Environment Environment;
+typedef struct EnvMemory {
+    unsigned char *bytes;
+    size_t size;
+    size_t used;
+} EnvMemory;
 typedef struct {
     char *name;
     double value;
     int64_t ivalue;
     int is_int;
     int is_bool;
+    size_t address;
+    int has_address;
+    int ptr_kind;
+    int is_ptr;
+    size_t array_length;
+    int elem_kind;
 } EnvEntry;
 typedef struct {
     char *name;
     char **parameters;
     size_t parameter_count;
-    SymType *parameter_types;
-    SymType return_type;
+    SymTypeRef *parameter_types;
+    SymTypeRef return_type;
     Stmt *body;
     const Environment *closure;
 } FunctionEntry;
@@ -32,6 +43,7 @@ struct Environment {
     size_t function_count;
     size_t function_capacity;
     const Environment *parent;
+    EnvMemory *memory;
 };
 void environment_init(Environment *env);
 void environment_init_scope(Environment *env, const Environment *parent);
@@ -40,7 +52,14 @@ int environment_set(Environment *env, const char *name, double value);
 int environment_assign(Environment *env, const char *name, double value);
 int environment_get(const Environment *env, const char *name, double *value);
 int environment_set_function(Environment *env, const char *name, char *const *parameters, size_t parameter_count, const Stmt *body);
-int environment_set_function_typed(Environment *env, const char *name, char *const *parameters, const SymType *parameter_types, size_t parameter_count, SymType return_type, const Stmt *body);
+int environment_set_function_typed(Environment *env, const char *name, char *const *parameters, const SymTypeRef *parameter_types, size_t parameter_count, SymTypeRef return_type, const Stmt *body);
+int environment_set_ptr(Environment *env, const char *name, size_t address, int pointee_kind);
+int environment_assign_ptr(Environment *env, const char *name, size_t address);
+int environment_set_array(Environment *env, const char *name, int elem_kind, size_t length);
+int environment_mem_write(Environment *env, size_t address, const void *source, size_t size);
+int environment_mem_read(Environment *env, size_t address, void *dest, size_t size);
+size_t environment_alloc_bytes(Environment *env, size_t size);
+int environment_entry_info(const Environment *env, const char *name, int *kind, int *ptr_kind, size_t *array_length, size_t *address, int *elem_kind);
 int environment_set_int(Environment *env, const char *name, int64_t value);
 int environment_assign_int(Environment *env, const char *name, int64_t value);
 int environment_is_int_var(const Environment *env, const char *name);

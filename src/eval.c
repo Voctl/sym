@@ -81,6 +81,16 @@ int eval_is_builtin_function(const char *name){
 static EvalStatus eval_node(const Expr *expr, const Environment *env, double *result, unsigned depth);
 static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double *result, unsigned depth);
 
+static int ref_is_scalar(SymTypeRef ref, SymType type){
+    return ref.kind == SYM_TYPE_REF_SCALAR && ref.scalar == type;
+}
+static int scalar_kind_of(SymType type){
+    if (type == SYM_TYPE_I64 || type == SYM_TYPE_I32)
+        return 1;
+    if (type == SYM_TYPE_BOOL)
+        return 2;
+    return 0;
+}
 static int expr_is_int_literal_like(const Expr *expr){
     if (!expr)
         return 0;
@@ -118,7 +128,7 @@ static int expr_is_typed_int(const Expr *expr, const Environment *env){
         if (strcmp(expr->as.call.name, "to_i64") == 0)
             return 1;
         const FunctionEntry *function = environment_get_function(env, expr->as.call.name);
-        return function && function->return_type == SYM_TYPE_I64;
+        return function && ref_is_scalar(function->return_type, SYM_TYPE_I64);
     }
     default:
         return 0;
@@ -132,6 +142,150 @@ static int int_mode_for_binary(const Expr *expr, const Environment *env){
     int left_ok = left_typed || expr_is_int_literal_like(expr->as.binary.left);
     int right_ok = right_typed || expr_is_int_literal_like(expr->as.binary.right);
     return left_ok && right_ok;
+}
+static int expr_pointee_kind(const Expr *expr, const Environment *env, int *kind_out){
+    if (!expr)
+        return 0;
+    switch (expr->kind){
+    case EXPR_SYMBOL: {
+        int kind = 0;
+        int ptr_kind = 0;
+        size_t length = 0;
+        size_t address = 0;
+        int elem_kind = 0;
+        if (environment_entry_info(env, expr->as.symbol.name, &kind, &ptr_kind, &length, &address, &elem_kind) < 0)
+            return 0;
+        if (kind == 3){
+            *kind_out = ptr_kind;
+            return 1;
+        }
+        return 0;
+    }
+    case EXPR_CALL: {
+        const FunctionEntry *function = environment_get_function(env, expr->as.call.name);
+        if (function && function->return_type.kind == SYM_TYPE_REF_POINTER){
+            *kind_out = scalar_kind_of(function->return_type.scalar);
+            return 1;
+        }
+        return 0;
+    }
+    case EXPR_UNARY:
+        if (expr->as.unary.op == UNARY_ADDR){
+            const Expr *operand = expr->as.unary.operand;
+            if (operand->kind == EXPR_SYMBOL){
+                int kind = 0;
+                int ptr_kind = 0;
+                size_t length = 0;
+                size_t address = 0;
+                int elem_kind = 0;
+                if (environment_entry_info(env, operand->as.symbol.name, &kind, &ptr_kind, &length, &address, &elem_kind) < 0)
+                    return 0;
+                if (length)
+                    *kind_out = elem_kind;
+                else if (kind == 3)
+                    *kind_out = ptr_kind;
+                else
+                    *kind_out = kind;
+                return 1;
+            }
+            if (operand->kind == EXPR_INDEX)
+                return expr_pointee_kind(operand, env, kind_out);
+            return 0;
+        }
+        return 0;
+    case EXPR_INDEX:
+        return expr_pointee_kind(expr->as.index.base, env, kind_out);
+    default:
+        return 0;
+    }
+}
+static int expr_element_kind(const Expr *expr, const Environment *env, int *kind_out){
+    if (!expr)
+        return 0;
+    if (expr->kind == EXPR_SYMBOL){
+        int kind = 0;
+        int ptr_kind = 0;
+        size_t length = 0;
+        size_t address = 0;
+        int elem_kind = 0;
+        if (environment_entry_info(env, expr->as.symbol.name, &kind, &ptr_kind, &length, &address, &elem_kind) < 0)
+            return 0;
+        if (length){
+            *kind_out = elem_kind;
+            return 1;
+        }
+        if (kind == 3){
+            *kind_out = ptr_kind;
+            return 1;
+        }
+        return 0;
+    }
+    return expr_pointee_kind(expr, env, kind_out);
+}
+static EvalStatus read_memory_value(Environment *env, size_t address, int kind, double *result){
+    if (!address)
+        return EVAL_INVALID_EXPRESSION;
+    if (kind == 0){
+        double value = 0.0;
+        if (!environment_mem_read(env, address, &value, sizeof(value)))
+            return EVAL_INVALID_EXPRESSION;
+        *result = value;
+        return EVAL_OK;
+    }
+    int64_t value = 0;
+    if (!environment_mem_read(env, address, &value, sizeof(value)))
+        return EVAL_INVALID_EXPRESSION;
+    *result = kind == 2 ? (value ? 1.0 : 0.0) : (double)value;
+    return EVAL_OK;
+}
+static EvalStatus write_memory_value(Environment *env, size_t address, int kind, double value){
+    if (!address)
+        return EVAL_INVALID_EXPRESSION;
+    if (kind == 0)
+        return environment_mem_write(env, address, &value, sizeof(value)) ? EVAL_OK : EVAL_INVALID_EXPRESSION;
+    int64_t stored = kind == 2 ? (value != 0.0) : (int64_t)value;
+    return environment_mem_write(env, address, &stored, sizeof(stored)) ? EVAL_OK : EVAL_INVALID_EXPRESSION;
+}
+static EvalStatus eval_node(const Expr *expr, const Environment *env, double *result, unsigned depth);
+static EvalStatus eval_index_address(const Expr *expr, Environment *env, size_t *address_out, int *kind_out, unsigned depth){
+    /* expr is EXPR_INDEX. */
+    int kind = 0;
+    if (!expr_element_kind(expr->as.index.base, env, &kind))
+        return EVAL_INVALID_EXPRESSION;
+    double index_value = 0.0;
+    EvalStatus status = eval_node(expr->as.index.index, env, &index_value, depth + 1);
+    if (status != EVAL_OK)
+        return status;
+    int64_t index = (int64_t)index_value;
+    size_t base_address = 0;
+    int base_is_array = 0;
+    if (expr->as.index.base->kind == EXPR_SYMBOL){
+        int entry_kind = 0;
+        int ptr_kind = 0;
+        size_t length = 0;
+        size_t address = 0;
+        int elem_kind = 0;
+        if (environment_entry_info(env, expr->as.index.base->as.symbol.name, &entry_kind, &ptr_kind, &length, &address, &elem_kind) < 0)
+            return EVAL_UNDEFINED_SYMBOL;
+        if (length){
+            base_is_array = 1;
+            base_address = address;
+        }
+    }
+    if (!base_is_array) {
+        double pointer_value = 0.0;
+        status = eval_node(expr->as.index.base, env, &pointer_value, depth + 1);
+        if (status != EVAL_OK)
+            return status;
+        base_address = (size_t)(int64_t)pointer_value;
+    }
+    if (!base_address)
+        return EVAL_INVALID_EXPRESSION;
+    /* Signed offset computation with a bounds sanity check against
+     * the shared registry is done by the memory read/write helpers. */
+    *address_out = (size_t)((int64_t)base_address + index * 8);
+    *kind_out = kind;
+    return EVAL_OK;
 }
 static EvalStatus eval_call(const Expr *expr, const Environment *env, double *result, unsigned depth){
     const char *name = expr->as.call.name;
@@ -194,15 +348,16 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
             environment_free(&local);
             return status;
         }
-        int param_is_int = function->parameter_types &&
-            function->parameter_types[i] == SYM_TYPE_I64;
-        int param_is_bool = function->parameter_types &&
-            function->parameter_types[i] == SYM_TYPE_BOOL;
-        int stored = param_is_bool
-            ? environment_set_bool(&local, function->parameters[i], argument != 0.0)
-            : param_is_int
-            ? environment_set_int(&local, function->parameters[i], (int64_t)argument)
-            : environment_set(&local, function->parameters[i], argument);
+        SymTypeRef param_ref = function->parameter_types ? function->parameter_types[i] : sym_type_ref_scalar(SYM_TYPE_INVALID);
+        int stored;
+        if (param_ref.kind == SYM_TYPE_REF_POINTER)
+            stored = environment_set_ptr(&local, function->parameters[i], (size_t)(int64_t)argument, scalar_kind_of(param_ref.scalar));
+        else if (ref_is_scalar(param_ref, SYM_TYPE_BOOL))
+            stored = environment_set_bool(&local, function->parameters[i], argument != 0.0);
+        else if (ref_is_scalar(param_ref, SYM_TYPE_I64) || ref_is_scalar(param_ref, SYM_TYPE_I32))
+            stored = environment_set_int(&local, function->parameters[i], (int64_t)argument);
+        else
+            stored = environment_set(&local, function->parameters[i], argument);
         if (!stored){
             environment_free(&local);
             return EVAL_OUT_OF_MEMORY;
@@ -211,9 +366,9 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
     EvalStatus status = eval_statement_node(function->body, &local, result, depth);
     environment_free(&local);
     if (status == EVAL_RETURN){
-        if (function->return_type == SYM_TYPE_I64)
+        if (ref_is_scalar(function->return_type, SYM_TYPE_I64) || ref_is_scalar(function->return_type, SYM_TYPE_I32))
             *result = (double)(int64_t)*result;
-        else if (function->return_type == SYM_TYPE_BOOL)
+        else if (ref_is_scalar(function->return_type, SYM_TYPE_BOOL))
             *result = *result != 0.0 ? 1.0 : 0.0;
         return EVAL_OK;
     }
@@ -238,11 +393,73 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
     case EXPR_BOOL:
         *result = expr->as.boolean.value ? 1.0 : 0.0;
         return EVAL_OK;
-    case EXPR_SYMBOL:
+    case EXPR_NULL:
+        *result = 0.0;
+        return EVAL_OK;
+    case EXPR_ARRAY_INIT:
+        return EVAL_INVALID_EXPRESSION;
+    case EXPR_INDEX: {
+        size_t address = 0;
+        int kind = 0;
+        EvalStatus status = eval_index_address(expr, (Environment *)env, &address, &kind, depth);
+        if (status != EVAL_OK)
+            return status;
+        return read_memory_value((Environment *)env, address, kind, result);
+    }
+    case EXPR_SYMBOL: {
+        size_t array_length = 0;
+        int kind = 0;
+        int ptr_kind = 0;
+        size_t address = 0;
+        int elem_kind = 0;
+        int found = environment_entry_info(env, expr->as.symbol.name, &kind, &ptr_kind, &array_length, &address, &elem_kind);
+        if (found < 0)
+            return EVAL_UNDEFINED_SYMBOL;
+        if (array_length)
+            return EVAL_INVALID_EXPRESSION;
         if (!environment_get(env, expr->as.symbol.name, result))
             return EVAL_UNDEFINED_SYMBOL;
         return EVAL_OK;
+    }
     case EXPR_UNARY: {
+        if (expr->as.unary.op == UNARY_ADDR){
+            const Expr *operand = expr->as.unary.operand;
+            if (operand->kind == EXPR_SYMBOL){
+                size_t address = 0;
+                int kind = 0;
+                int ptr_kind = 0;
+                size_t length = 0;
+                int elem_kind = 0;
+                if (environment_entry_info(env, operand->as.symbol.name, &kind, &ptr_kind, &length, &address, &elem_kind) < 0)
+                    return EVAL_UNDEFINED_SYMBOL;
+                if (!address)
+                    return EVAL_INVALID_EXPRESSION;
+                *result = (double)address;
+                return EVAL_OK;
+            }
+            if (operand->kind == EXPR_INDEX){
+                size_t address = 0;
+                int kind = 0;
+                EvalStatus status = eval_index_address(operand, (Environment *)env, &address, &kind, depth);
+                if (status != EVAL_OK)
+                    return status;
+                *result = (double)address;
+                return EVAL_OK;
+            }
+            if (operand->kind == EXPR_UNARY && operand->as.unary.op == UNARY_DEREF)
+                return eval_node(operand->as.unary.operand, env, result, depth + 1);
+            return EVAL_INVALID_EXPRESSION;
+        }
+        if (expr->as.unary.op == UNARY_DEREF){
+            int kind = 0;
+            if (!expr_pointee_kind(expr->as.unary.operand, env, &kind))
+                return EVAL_INVALID_EXPRESSION;
+            double pointer_value = 0.0;
+            EvalStatus status = eval_node(expr->as.unary.operand, env, &pointer_value, depth + 1);
+            if (status != EVAL_OK)
+                return status;
+            return read_memory_value((Environment *)env, (size_t)(int64_t)pointer_value, kind, result);
+        }
         double value;
         EvalStatus status = eval_node(expr->as.unary.operand, env, &value, depth + 1);
         if (status != EVAL_OK)
@@ -392,25 +609,60 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
     case STMT_EXPRESSION:
         return eval_node(stmt->as.expression, env, result, depth);
     case STMT_LET: {
+        SymTypeRef declared = stmt->as.let.type;
+        if (declared.kind == SYM_TYPE_REF_ARRAY){
+            const Expr *init = stmt->as.let.initializer;
+            if (init->kind != EXPR_ARRAY_INIT || init->as.array_init.element_count != declared.array_length)
+                return EVAL_INVALID_EXPRESSION;
+            int elem_kind = scalar_kind_of(declared.scalar);
+            if (!environment_set_array(env, stmt->as.let.name, elem_kind, declared.array_length))
+                return EVAL_OUT_OF_MEMORY;
+            int kind = 0;
+            int ptr_kind = 0;
+            size_t length = 0;
+            size_t address = 0;
+            int stored_elem = 0;
+            if (environment_entry_info(env, stmt->as.let.name, &kind, &ptr_kind, &length, &address, &stored_elem) < 0 || !address)
+                return EVAL_INVALID_EXPRESSION;
+            for (size_t i = 0; i < declared.array_length; i++){
+                double element = 0.0;
+                EvalStatus status = eval_node(init->as.array_init.elements[i], env, &element, depth);
+                if (status != EVAL_OK)
+                    return status;
+                status = write_memory_value(env, address + i * 8, elem_kind, element);
+                if (status != EVAL_OK)
+                    return status;
+            }
+            *result = 0.0;
+            return EVAL_OK;
+        }
+        if (stmt->as.let.initializer->kind == EXPR_ARRAY_INIT)
+            return EVAL_INVALID_EXPRESSION;
         double value;
         EvalStatus status = eval_node(stmt->as.let.initializer, env, &value, depth);
         if (status != EVAL_OK)
             return status;
-        if (stmt->as.let.type == SYM_TYPE_I64){
+        if (declared.kind == SYM_TYPE_REF_POINTER){
+            if (!environment_set_ptr(env, stmt->as.let.name, (size_t)(int64_t)value, scalar_kind_of(declared.scalar)))
+                return EVAL_OUT_OF_MEMORY;
+            *result = value;
+            return EVAL_OK;
+        }
+        if (ref_is_scalar(declared, SYM_TYPE_I64) || ref_is_scalar(declared, SYM_TYPE_I32)){
             int64_t ivalue = (int64_t)value;
             if (!environment_set_int(env, stmt->as.let.name, ivalue))
                 return EVAL_OUT_OF_MEMORY;
             *result = (double)ivalue;
             return EVAL_OK;
         }
-        if (stmt->as.let.type == SYM_TYPE_BOOL){
+        if (ref_is_scalar(declared, SYM_TYPE_BOOL)){
             int bvalue = value != 0.0;
             if (!environment_set_bool(env, stmt->as.let.name, bvalue))
                 return EVAL_OUT_OF_MEMORY;
             *result = bvalue ? 1.0 : 0.0;
             return EVAL_OK;
         }
-        if (stmt->as.let.type != SYM_TYPE_INVALID && stmt->as.let.type != SYM_TYPE_F64)
+        if (!sym_type_ref_is_invalid(declared) && !ref_is_scalar(declared, SYM_TYPE_F64))
             return EVAL_INVALID_EXPRESSION;
         if (!environment_set(env, stmt->as.let.name, value))
             return EVAL_OUT_OF_MEMORY;
@@ -462,11 +714,81 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         *result = block_result;
         return EVAL_OK;
     }
+    case STMT_ASSIGN_DEREF: {
+        int kind = 0;
+        if (!expr_pointee_kind(stmt->as.assign_deref.pointer, env, &kind))
+            return EVAL_INVALID_EXPRESSION;
+        double pointer_value = 0.0;
+        EvalStatus status = eval_node(stmt->as.assign_deref.pointer, env, &pointer_value, depth);
+        if (status != EVAL_OK)
+            return status;
+        double value = 0.0;
+        status = eval_node(stmt->as.assign_deref.value, env, &value, depth);
+        if (status != EVAL_OK)
+            return status;
+        status = write_memory_value(env, (size_t)(int64_t)pointer_value, kind, value);
+        if (status != EVAL_OK)
+            return status;
+        *result = value;
+        return EVAL_OK;
+    }
+    case STMT_ASSIGN_INDEX: {
+        /* Build a temporary index node view through the shared helper. */
+        Expr index_view;
+        memset(&index_view, 0, sizeof(index_view));
+        index_view.kind = EXPR_INDEX;
+        index_view.as.index.base = stmt->as.assign_index.base;
+        index_view.as.index.index = stmt->as.assign_index.index;
+        size_t address = 0;
+        int kind = 0;
+        EvalStatus status = eval_index_address(&index_view, env, &address, &kind, depth);
+        if (status != EVAL_OK)
+            return status;
+        double value = 0.0;
+        status = eval_node(stmt->as.assign_index.value, env, &value, depth);
+        if (status != EVAL_OK)
+            return status;
+        status = write_memory_value(env, address, kind, value);
+        if (status != EVAL_OK)
+            return status;
+        *result = value;
+        return EVAL_OK;
+    }
     case STMT_ASSIGN: {
+        int entry_kind = 0;
+        int ptr_kind = 0;
+        size_t array_length = 0;
+        size_t entry_address = 0;
+        int elem_kind = 0;
+        int found = environment_entry_info(env, stmt->as.assign.name, &entry_kind, &ptr_kind, &array_length, &entry_address, &elem_kind);
+        if (found < 0)
+            return EVAL_UNDEFINED_SYMBOL;
+        if (array_length){
+            const Expr *init = stmt->as.assign.value;
+            if (init->kind != EXPR_ARRAY_INIT || init->as.array_init.element_count != array_length)
+                return EVAL_INVALID_EXPRESSION;
+            for (size_t i = 0; i < array_length; i++){
+                double element = 0.0;
+                EvalStatus status = eval_node(init->as.array_init.elements[i], env, &element, depth);
+                if (status != EVAL_OK)
+                    return status;
+                status = write_memory_value(env, entry_address + i * 8, elem_kind, element);
+                if (status != EVAL_OK)
+                    return status;
+            }
+            *result = 0.0;
+            return EVAL_OK;
+        }
         double value;
         EvalStatus status = eval_node(stmt->as.assign.value, env, &value, depth);
         if (status != EVAL_OK)
             return status;
+        if (entry_kind == 3){
+            if (!environment_assign_ptr(env, stmt->as.assign.name, (size_t)(int64_t)value))
+                return EVAL_UNDEFINED_SYMBOL;
+            *result = value;
+            return EVAL_OK;
+        }
         if (environment_is_bool_var(env, stmt->as.assign.name) == 1){
             int bvalue = value != 0.0;
             if (!environment_assign_bool(env, stmt->as.assign.name, bvalue))

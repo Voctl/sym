@@ -946,7 +946,7 @@ X86AbiStatus x86_abi_apply(X86MachineModule *module){
                 {
                     const MirCapture *capture = NULL;
                     size_t capture_operand_index = 0;
-                    if (instruction->op == X86_MOV || instruction->op == X86_MOVSD){
+                    if (instruction->op == X86_MOV || instruction->op == X86_MOVSD || instruction->op == X86_LEA){
                         for (size_t o = 0; o < instruction->operand_count && o < 3 && !capture; o++){
                             const X86Operand *operand = &instruction->operands[o];
                             if (operand->kind != X86_OPERAND_MEMORY || operand->slot_kind != X86_SLOT_LOCAL)

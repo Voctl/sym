@@ -2,6 +2,7 @@
  * Copyright (c) 2026, Voctl
  * SPDX-License-Identifier: BSD-2-Clause
  */
+#include <stdio.h>
 #include <string.h>
 #include "sym_types.h"
 const char *sym_type_name(SymType type){
@@ -98,4 +99,69 @@ int sym_type_lowering_supported(SymType type){
 const char *sym_type_status_note(SymType type){
     (void)type;
     return "only i64, f64 and bool annotations are lowered in this increment (i32 only as a main return type)";
+}
+SymTypeRef sym_type_ref_scalar(SymType type){
+    SymTypeRef ref;
+    ref.kind = SYM_TYPE_REF_SCALAR;
+    ref.scalar = type;
+    ref.pointee_const = 0;
+    ref.array_length = 0;
+    return ref;
+}
+SymTypeRef sym_type_ref_pointer(SymType pointee, int pointee_const){
+    SymTypeRef ref;
+    ref.kind = SYM_TYPE_REF_POINTER;
+    ref.scalar = pointee;
+    ref.pointee_const = pointee_const ? 1 : 0;
+    ref.array_length = 0;
+    return ref;
+}
+SymTypeRef sym_type_ref_array(SymType element, size_t length){
+    SymTypeRef ref;
+    ref.kind = SYM_TYPE_REF_ARRAY;
+    ref.scalar = element;
+    ref.pointee_const = 0;
+    ref.array_length = length;
+    return ref;
+}
+int sym_type_ref_is_invalid(SymTypeRef type){
+    return type.kind == SYM_TYPE_REF_SCALAR && type.scalar == SYM_TYPE_INVALID;
+}
+int sym_type_ref_equal(SymTypeRef a, SymTypeRef b){
+    if (a.kind != b.kind)
+        return 0;
+    switch (a.kind){
+    case SYM_TYPE_REF_SCALAR:
+    case SYM_TYPE_REF_NULL:
+        return a.scalar == b.scalar;
+    case SYM_TYPE_REF_POINTER:
+        return a.scalar == b.scalar && a.pointee_const == b.pointee_const;
+    case SYM_TYPE_REF_ARRAY:
+        return a.scalar == b.scalar && a.array_length == b.array_length;
+    }
+    return 0;
+}
+int sym_type_ref_is_pointer(SymTypeRef type){
+    return type.kind == SYM_TYPE_REF_POINTER;
+}
+int sym_type_ref_is_array(SymTypeRef type){
+    return type.kind == SYM_TYPE_REF_ARRAY;
+}
+void sym_type_ref_format(SymTypeRef type, char *buffer, size_t capacity){
+    if (!buffer || !capacity)
+        return;
+    switch (type.kind){
+    case SYM_TYPE_REF_SCALAR:
+        snprintf(buffer, capacity, "%s", sym_type_name(type.scalar));
+        return;
+    case SYM_TYPE_REF_POINTER:
+        snprintf(buffer, capacity, "*%s%s", type.pointee_const ? "const " : "", sym_type_name(type.scalar));
+        return;
+    case SYM_TYPE_REF_ARRAY:
+        snprintf(buffer, capacity, "[%s; %zu]", sym_type_name(type.scalar), type.array_length);
+        return;
+    case SYM_TYPE_REF_NULL:
+        snprintf(buffer, capacity, "null");
+        return;
+    }
 }

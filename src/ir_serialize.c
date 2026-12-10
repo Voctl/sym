@@ -7,7 +7,7 @@
 #include <string.h>
 #include "ir_serialize.h"
 #include "ir_validate.h"
-#define IR_FORMAT_VERSION 3u
+#define IR_FORMAT_VERSION 4u
 #define IR_FORMAT_NULL_STRING UINT32_MAX
 typedef struct {
     unsigned char *data;
@@ -110,6 +110,7 @@ static void writer_instruction(Writer *writer, const IrInstruction *instruction)
     writer_u8(writer, instruction->is_bool ? 2 : instruction->is_int ? 1 : 0);
     writer_u8(writer, instruction->source_is_bool ? 2 : instruction->source_is_int ? 1 : 0);
     writer_u64(writer, (uint64_t)instruction->int_value);
+    writer_u32(writer, (uint32_t)instruction->array_length);
     if (writer->status != IR_SER_OK)
         return;
     writer_string(writer, instruction->name);
@@ -246,7 +247,7 @@ static char *reader_string(Reader *reader){
 }
 static void reader_instruction(Reader *reader, IrInstruction *instruction){
     unsigned char opcode = 0;
-    if (!reader_bytes(reader, &opcode, 1) || opcode > IR_TRUNC32){
+    if (!reader_bytes(reader, &opcode, 1) || opcode > IR_STORE_MEM){
         if (reader->status == IR_SER_OK)
             reader->status = IR_SER_INVALID_DATA;
         return;
@@ -278,6 +279,9 @@ static void reader_instruction(Reader *reader, IrInstruction *instruction){
         instruction->source_is_bool = kind_flags[1] == 2;
     }
     instruction->int_value = (int64_t)reader_u64(reader);
+    instruction->array_length = reader_u32(reader);
+    if (reader->status == IR_SER_OK && instruction->array_length > 1000000u)
+        reader->status = IR_SER_INVALID_DATA;
     instruction->name = reader_string(reader);
     if (reader->status != IR_SER_OK)
         return;
@@ -336,7 +340,7 @@ static void reader_function(Reader *reader, IrFunction *function){
                 reader->status = IR_SER_INVALID_DATA;
         }
     }
-    function->instruction_count = reader_count(reader, 1000000u, 67);
+    function->instruction_count = reader_count(reader, 1000000u, 71);
     if (!function->instruction_count || reader->status != IR_SER_OK)
         return;
     function->instructions = calloc(function->instruction_count, sizeof(*function->instructions));

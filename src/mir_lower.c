@@ -113,7 +113,7 @@ static int append_temp_id(int **ids, size_t *count, size_t *capacity, int id){
     return 1;
 }
 static int is_definition_op(IrOp op){
-    return op == IR_CONST || op == IR_LOAD || op == IR_UNARY || op == IR_BINARY || op == IR_CALL || op == IR_MOV || op == IR_CAST;
+    return op == IR_CONST || op == IR_LOAD || op == IR_UNARY || op == IR_BINARY || op == IR_CALL || op == IR_MOV || op == IR_CAST || op == IR_ADDR || op == IR_LOAD_MEM;
 }
 static int variable_kind_of(const IrFunction *function, int variable_id){
     for (size_t i = 0; i < function->capture_count; i++){
@@ -156,7 +156,13 @@ static int collect_temps(const IrFunction *function, TempMap *map){
         case IR_BRANCH:
         case IR_RETURN:
         case IR_CAST:
+        case IR_LOAD_MEM:
             if (!append_temp_id(&map->temps, &map->temp_count, &capacity, instruction->source1))
+                return 0;
+            break;
+        case IR_STORE_MEM:
+            if (!append_temp_id(&map->temps, &map->temp_count, &capacity, instruction->source1) ||
+                !append_temp_id(&map->temps, &map->temp_count, &capacity, instruction->source2))
                 return 0;
             break;
         case IR_BINARY:
@@ -242,6 +248,12 @@ static MirLowerStatus build_slots(const IrFunction *function, MirFunction *out){
             slot->slot_id = variables[i];
             slot->variable_id = variables[i];
             slot->kind = kind_of(variable_kind_of(function, variables[i]));
+            slot->array_length = 0;
+            for (size_t k = 0; k < function->instruction_count; k++){
+                const IrInstruction *candidate = &function->instructions[k];
+                if (candidate->op == IR_DECLARE && candidate->variable_id == variables[i] && candidate->array_length > slot->array_length)
+                    slot->array_length = candidate->array_length;
+            }
             slot->name = copy_string(name);
             if (!slot->name){
                 status = MIR_LOWER_OUT_OF_MEMORY;
@@ -410,6 +422,32 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                 out_instruction.kind = MIR_VALUE_INT;
                 out_instruction.destination = destination;
                 out_instruction.source1 = source1;
+                break;
+            case IR_ADDR:
+                destination = def_temp(&map, instruction->destination);
+                out_instruction.op = MIR_ADDR;
+                out_instruction.kind = MIR_VALUE_INT;
+                out_instruction.destination = destination;
+                out_instruction.slot_id = instruction->variable_id;
+                out_instruction.name = copy_string(instruction->name);
+                if (instruction->name && !out_instruction.name)
+                    status = MIR_LOWER_OUT_OF_MEMORY;
+                break;
+            case IR_LOAD_MEM:
+                source1 = use_temp(&map, instruction->source1);
+                destination = def_temp(&map, instruction->destination);
+                out_instruction.op = MIR_LOAD_MEM;
+                out_instruction.kind = kind_of(ir_kind_of(instruction));
+                out_instruction.destination = destination;
+                out_instruction.source1 = source1;
+                break;
+            case IR_STORE_MEM:
+                source1 = use_temp(&map, instruction->source1);
+                source2 = use_temp(&map, instruction->source2);
+                out_instruction.op = MIR_STORE_MEM;
+                out_instruction.kind = kind_of(ir_kind_of(instruction));
+                out_instruction.source1 = source1;
+                out_instruction.source2 = source2;
                 break;
             case IR_CAST:
                 source1 = use_temp(&map, instruction->source1);

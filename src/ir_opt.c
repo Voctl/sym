@@ -166,6 +166,8 @@ static int instruction_definition_opt(const IrInstruction *instruction){
     case IR_CALL:
     case IR_CAST:
     case IR_TRUNC32:
+    case IR_ADDR:
+    case IR_LOAD_MEM:
         return instruction->destination;
     default:
         return -1;
@@ -190,10 +192,12 @@ static IrOptStatus collect_temp_ids(const IrFunction *function, int **ids_out, s
         case IR_RETURN:
         case IR_CAST:
         case IR_TRUNC32:
+        case IR_LOAD_MEM:
             if (status == IR_OPT_OK)
                 status = push_id(&ids, &count, &capacity, instruction->source1);
             break;
         case IR_BINARY:
+        case IR_STORE_MEM:
             if (status == IR_OPT_OK)
                 status = push_id(&ids, &count, &capacity, instruction->source1);
             if (status == IR_OPT_OK)
@@ -259,6 +263,9 @@ static int fold_unary_value(UnaryOp op, double value, double *result){
     switch (op){
     case UNARY_POSITIVE: *result = value; return 1;
     case UNARY_NEGATIVE: *result = -value; return 1;
+    case UNARY_DEREF:
+    case UNARY_ADDR:
+        return 0;
     case UNARY_NOT: *result = value == 0.0 ? 1.0 : 0.0; return 1;
     }
     return 0;
@@ -690,7 +697,10 @@ static int instruction_uses_temp(const IrInstruction *instruction, int id){
     case IR_RETURN:
     case IR_CAST:
     case IR_TRUNC32:
+    case IR_LOAD_MEM:
         return instruction->source1 == id;
+    case IR_STORE_MEM:
+        return instruction->source1 == id || instruction->source2 == id;
     case IR_BINARY:
         return instruction->source1 == id || instruction->source2 == id;
     case IR_CALL:

@@ -10,8 +10,12 @@ static int precedence(const Expr *expr){
     switch (expr->kind){
     case EXPR_NUMBER:
     case EXPR_BOOL:
+    case EXPR_NULL:
     case EXPR_SYMBOL:
     case EXPR_CALL:
+        return 6;
+    case EXPR_INDEX:
+    case EXPR_ARRAY_INIT:
         return 6;
     case EXPR_UNARY:
         return 5;
@@ -80,11 +84,28 @@ static void print_node(FILE *stream, const Expr *expr, int parent_precedence, in
     case EXPR_BOOL:
         fputs(expr->as.boolean.value ? "true" : "false", stream);
         break;
+    case EXPR_NULL:
+        fputs("null", stream);
+        break;
+    case EXPR_INDEX:
+        print_node(stream, expr->as.index.base, current_precedence, 0, BINARY_ADD);
+        fputc('[', stream);
+        print_node(stream, expr->as.index.index, 0, 0, BINARY_ADD);
+        fputc(']', stream);
+        break;
+    case EXPR_ARRAY_INIT:
+        fputc('[', stream);
+        for (size_t i = 0; i < expr->as.array_init.element_count; i++){
+            if (i) fputs(", ", stream);
+            print_node(stream, expr->as.array_init.elements[i], 0, 0, BINARY_ADD);
+        }
+        fputc(']', stream);
+        break;
     case EXPR_SYMBOL:
         fputs(expr->as.symbol.name, stream);
         break;
     case EXPR_UNARY:
-        fputc(expr->as.unary.op == UNARY_NEGATIVE ? '-' : expr->as.unary.op == UNARY_NOT ? '!' : '+', stream);
+        fputc(expr->as.unary.op == UNARY_NEGATIVE ? '-' : expr->as.unary.op == UNARY_NOT ? '!' : expr->as.unary.op == UNARY_DEREF ? '*' : expr->as.unary.op == UNARY_ADDR ? '&' : '+', stream);
         print_node(stream, expr->as.unary.operand, current_precedence, 0, BINARY_ADD);
         break;
     case EXPR_BINARY:

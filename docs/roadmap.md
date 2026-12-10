@@ -72,21 +72,30 @@ design calls for them, and decide the remaining entry-point
 questions (process arguments for `main`) when the process library
 needs them.
 
-## Then: pointers, arrays, and the memory interface
+## Done: pointers and fixed-size arrays
 
-Add pointer types (`*T`), address-of, dereference, fixed-size
-arrays with subscripting (unchecked, per `docs/memory-model.md`),
-and the allocation interface in the runtime (`alloc`/`free` over
-the C allocator, null on failure). MIR slots and the frame layout
-learn pointer kinds; the checker learns pointer arithmetic within
-a single array object. Acceptance: a file-copy program built from
-these pieces (open/read/write/close through extern declarations —
-see the next item), pointer-arithmetic tests against C-compiled
-equivalents, and native/interpreter agreement on every defined
-case. The extern declaration syntax (`extern "C" fn ...`) lands
-with this increment or the one before it, whichever makes the
-file-copy example writable first; the scalar classification it
-needs already exists and is tested through the runtime wrappers.
+Pointer types (`*T`, `*const T`, one mutability model), `&x`,
+`*p`, `null`, fixed-size arrays with initialization and unchecked
+indexing (including indexing through a pointer, without exposing
+arithmetic syntax), and flat byte memories in both the IR and MIR
+interpreters. Arrays occupy one contiguous frame slot; the
+promotion pass and the selector's forwarding cache both respect
+aliasing through pointer stores. Acceptance: checker cases for
+mutability violations, invalid address-of, and array lengths;
+three-interpreter agreement on aliasing, pointer-parameter
+mutation, and captured addresses; native driver tests for the
+same; and the `pointers`, `arrays`, and `array_sum` examples.
+Pointer arithmetic as a language operation, heap allocation, and
+arrays passed by value remain future increments.
+
+## Next: heap allocation and the memory interface
+
+Add the allocation interface in the runtime (`alloc`/`free` over
+the C allocator, null on failure) and `std.memory` on top of it.
+The extern declaration syntax (`extern "C" fn ...`) lands with or
+just before this increment, whichever makes the first file I/O
+example writable; the scalar classification it needs already
+exists and is tested through the runtime wrappers.
 
 ## Then: aggregates and C interoperability proper
 

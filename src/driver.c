@@ -318,12 +318,12 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
                 const Stmt *child = candidate->as.block.statements[i];
                 if (child && child->kind == STMT_FUNCTION && child->as.function.name &&
                     strcmp(child->as.function.name, "main") == 0 &&
-                    child->as.function.return_type == SYM_TYPE_I32)
+                    child->as.function.return_type.kind == SYM_TYPE_REF_SCALAR && child->as.function.return_type.scalar == SYM_TYPE_I32)
                     typed_main = 1;
             }
         } else if (candidate->kind == STMT_FUNCTION && candidate->as.function.name &&
                    strcmp(candidate->as.function.name, "main") == 0 &&
-                   candidate->as.function.return_type == SYM_TYPE_I32) {
+                   candidate->as.function.return_type.kind == SYM_TYPE_REF_SCALAR && candidate->as.function.return_type.scalar == SYM_TYPE_I32) {
             typed_main = 1;
         }
     }
@@ -351,12 +351,16 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         TypecheckStatus type_status = typecheck_statement(stmt, &type_diag);
         if (type_status != TYPECHECK_OK){
             static char type_message[256];
+            char expected_buf[64];
+            char actual_buf[64];
+            sym_type_ref_format(type_diag.expected, expected_buf, sizeof(expected_buf));
+            sym_type_ref_format(type_diag.actual, actual_buf, sizeof(actual_buf));
             if (type_status == TYPECHECK_TYPE_MISMATCH)
                 snprintf(type_message, sizeof(type_message), "type mismatch: expected %s but found %s",
-                         sym_type_name(type_diag.expected), sym_type_name(type_diag.actual));
+                         expected_buf, actual_buf);
             else if (type_status == TYPECHECK_UNSUPPORTED_TYPE)
                 snprintf(type_message, sizeof(type_message), "%s: %s",
-                         sym_type_name(type_diag.actual), sym_type_status_note(type_diag.actual));
+                         actual_buf, sym_type_status_note(type_diag.actual.scalar));
             else
                 snprintf(type_message, sizeof(type_message), "%s", typecheck_status_string(type_status));
             stage = SYM_STAGE_TYPECHECK;

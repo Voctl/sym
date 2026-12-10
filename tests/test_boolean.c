@@ -255,7 +255,7 @@ static void test_lexer_tokens(void){
     assert(lexer_next_token(&lexer).kind == TOKEN_FALSE);
     assert(lexer_next_token(&lexer).kind == TOKEN_IDENT);
     lexer_init(&lexer, "&");
-    assert(lexer_next_token(&lexer).kind == TOKEN_INVALID);
+    assert(lexer_next_token(&lexer).kind == TOKEN_AMP);
     lexer_init(&lexer, "|");
     assert(lexer_next_token(&lexer).kind == TOKEN_INVALID);
 }

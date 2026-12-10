@@ -114,6 +114,10 @@ static TokenKind identifier_type(const char *start, size_t length){
         return TOKEN_TRUE;
     if (length == 5 && memcmp(start, "false", 5) == 0)
         return TOKEN_FALSE;
+    if (length == 4 && memcmp(start, "null", 4) == 0)
+        return TOKEN_NULL;
+    if (length == 5 && memcmp(start, "const", 5) == 0)
+        return TOKEN_IDENT;
     return TOKEN_IDENT;
 }
 
@@ -230,7 +234,7 @@ Token lexer_next_token(Lexer *lexer)
         case '&':
             if (match(lexer, '&'))
                 return make_token(lexer, TOKEN_AND, start, line, column);
-            return make_token(lexer, TOKEN_INVALID, start, line, column);
+            return make_token(lexer, TOKEN_AMP, start, line, column);
 
         case '|':
             if (match(lexer, '|'))
@@ -249,6 +253,8 @@ Token lexer_next_token(Lexer *lexer)
 
         case '(': return make_token(lexer, TOKEN_LPAREN, start, line, column);
         case ')': return make_token(lexer, TOKEN_RPAREN, start, line, column);
+        case '[': return make_token(lexer, TOKEN_LBRACKET, start, line, column);
+        case ']': return make_token(lexer, TOKEN_RBRACKET, start, line, column);
         case '{': return make_token(lexer, TOKEN_LBRACE, start, line, column);
         case '}': return make_token(lexer, TOKEN_RBRACE, start, line, column);
 

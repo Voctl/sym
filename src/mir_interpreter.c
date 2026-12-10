@@ -18,7 +18,9 @@ typedef struct {
     int64_t integer;
     double floating;
 } MirValue;
+typedef struct ExecCtx ExecCtx;
 typedef struct Frame {
+    ExecCtx *ctx;
     const MirFunction *function;
     size_t function_index;
     struct Frame *parent_frame;
@@ -28,13 +30,42 @@ typedef struct Frame {
     unsigned char *reg_defined;
     MirValue *slots;
     unsigned char *slot_defined;
+    size_t *slot_addresses;
+    size_t memory_base;
 } Frame;
-typedef struct {
+struct ExecCtx {
     const MirModule *module;
     unsigned long long steps;
     Frame *top;
     MirInterpreterDiagnostic *diag;
-} ExecCtx;
+    unsigned char *memory;
+    size_t memory_size;
+    size_t memory_used;
+};
+static int ctx_mem_ensure(ExecCtx *ctx, size_t needed_end){
+    if (needed_end <= ctx->memory_size)
+        return 1;
+    size_t next_size = ctx->memory_size ? ctx->memory_size : 65536;
+    while (next_size < needed_end){
+        if (next_size > SIZE_MAX / 2)
+            return 0;
+        next_size *= 2;
+    }
+    unsigned char *next = realloc(ctx->memory, next_size);
+    if (!next)
+        return 0;
+    memset(next + ctx->memory_size, 0, next_size - ctx->memory_size);
+    ctx->memory = next;
+    ctx->memory_size = next_size;
+    return 1;
+}
+static size_t ctx_mem_alloc(ExecCtx *ctx, size_t size){
+    size_t aligned = (ctx->memory_used + 7) & ~(size_t)7;
+    if (!ctx_mem_ensure(ctx, aligned + size))
+        return 0;
+    ctx->memory_used = aligned + size;
+    return aligned;
+}
 static int compare_ints(const void *a, const void *b){
     int left = *(const int *)a;
     int right = *(const int *)b;
@@ -207,6 +238,30 @@ static MirInterpreterStatus resolve_slot(Frame *frame, int slot_id, Frame **owne
     *index_out = (size_t)index;
     return MIR_INTERPRETER_OK;
 }
+static MirValue value_from_memory(const unsigned char *bytes, MirValueKind kind){
+    MirValue value;
+    value.kind = kind;
+    if (kind == MIR_VALUE_FLOAT){
+        double stored = 0.0;
+        memcpy(&stored, bytes, sizeof(stored));
+        value.floating = stored;
+        value.integer = 0;
+    } else {
+        int64_t stored = 0;
+        memcpy(&stored, bytes, sizeof(stored));
+        value.integer = kind == MIR_VALUE_BOOL ? (stored ? 1 : 0) : stored;
+        value.floating = (double)value.integer;
+    }
+    return value;
+}
+static void value_to_memory(unsigned char *bytes, MirValue value){
+    if (value.kind == MIR_VALUE_FLOAT){
+        memcpy(bytes, &value.floating, sizeof(value.floating));
+    } else {
+        int64_t stored = value.kind == MIR_VALUE_BOOL ? (value.integer ? 1 : 0) : value.integer;
+        memcpy(bytes, &stored, sizeof(stored));
+    }
+}
 static MirInterpreterStatus slot_load(Frame *frame, int slot_id, MirValue *out){
     Frame *owner = NULL;
     size_t index = 0;
@@ -215,7 +270,11 @@ static MirInterpreterStatus slot_load(Frame *frame, int slot_id, MirValue *out){
         return status;
     if (!owner->slot_defined[index])
         return MIR_INTERPRETER_UNDEFINED_VARIABLE;
-    *out = owner->slots[index];
+    if (owner->slot_addresses && owner->ctx && owner->ctx->memory){
+        *out = value_from_memory(owner->ctx->memory + owner->slot_addresses[index], owner->function->slots[index].kind);
+    } else {
+        *out = owner->slots[index];
+    }
     return MIR_INTERPRETER_OK;
 }
 static MirInterpreterStatus slot_store(Frame *frame, int slot_id, MirValue value){
@@ -228,6 +287,8 @@ static MirInterpreterStatus slot_store(Frame *frame, int slot_id, MirValue value
         return MIR_INTERPRETER_RUNTIME_ERROR;
     owner->slots[index] = value;
     owner->slot_defined[index] = 1;
+    if (owner->slot_addresses && owner->ctx && owner->ctx->memory)
+        value_to_memory(owner->ctx->memory + owner->slot_addresses[index], value);
     return MIR_INTERPRETER_OK;
 }
 static void frame_free(Frame *frame){
@@ -236,6 +297,7 @@ static void frame_free(Frame *frame){
     free(frame->reg_defined);
     free(frame->slots);
     free(frame->slot_defined);
+    free(frame->slot_addresses);
 }
 static MirValue make_int(int64_t value){
     MirValue out;
@@ -472,6 +534,7 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
     memset(&frame, 0, sizeof(frame));
     frame.function = function;
     frame.function_index = function_index;
+    frame.ctx = ctx;
     MirInterpreterStatus status = collect_regs(function, &frame.reg_ids, &frame.reg_count);
     if (status != MIR_INTERPRETER_OK)
         return status;
@@ -502,6 +565,24 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
         }
         for (size_t i = 0; i < function->slot_count; i++)
             frame.slots[i] = make_float(0.0);
+        frame.slot_addresses = calloc(function->slot_count, sizeof(*frame.slot_addresses));
+        if (!frame.slot_addresses){
+            frame_free(&frame);
+            return MIR_INTERPRETER_OUT_OF_MEMORY;
+        }
+        frame.ctx = ctx;
+        frame.memory_base = ctx->memory_used;
+        for (size_t i = 0; i < function->slot_count && status == MIR_INTERPRETER_OK; i++){
+            size_t elements = function->slots[i].array_length ? function->slots[i].array_length : 1;
+            frame.slot_addresses[i] = ctx_mem_alloc(ctx, elements * 8);
+            if (!frame.slot_addresses[i])
+                status = MIR_INTERPRETER_OUT_OF_MEMORY;
+        }
+        if (status != MIR_INTERPRETER_OK){
+            ctx->memory_used = frame.memory_base;
+            frame_free(&frame);
+            return status;
+        }
     }
     for (size_t i = 0; i < argument_count && status == MIR_INTERPRETER_OK; i++)
         status = reg_set(&frame, function->parameters[i].vreg, arguments[i]);
@@ -535,6 +616,47 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
             ctx->diag->column = instruction->column;
         }
         switch (instruction->op){
+        case MIR_ADDR: {
+            Frame *owner = NULL;
+            size_t slot_index = 0;
+            status = resolve_slot(&frame, instruction->slot_id, &owner, &slot_index);
+            if (status == MIR_INTERPRETER_OK)
+                status = reg_set(&frame, instruction->destination, make_int((int64_t)owner->slot_addresses[slot_index]));
+            pc++;
+            break;
+        }
+        case MIR_LOAD_MEM: {
+            MirValue address_value;
+            status = reg_get(&frame, instruction->source1, &address_value);
+            if (status == MIR_INTERPRETER_OK){
+                if (address_value.kind == MIR_VALUE_FLOAT || address_value.integer <= 0 ||
+                    (size_t)address_value.integer + 8 > ctx->memory_used)
+                    status = MIR_INTERPRETER_RUNTIME_ERROR;
+                else
+                    status = reg_set(&frame, instruction->destination,
+                        value_from_memory(ctx->memory + (size_t)address_value.integer, instruction->kind));
+            }
+            pc++;
+            break;
+        }
+        case MIR_STORE_MEM: {
+            MirValue address_value;
+            MirValue stored_value;
+            status = reg_get(&frame, instruction->source2, &address_value);
+            if (status == MIR_INTERPRETER_OK)
+                status = reg_get(&frame, instruction->source1, &stored_value);
+            if (status == MIR_INTERPRETER_OK){
+                if (address_value.kind == MIR_VALUE_FLOAT || address_value.integer <= 0 ||
+                    (size_t)address_value.integer + 8 > ctx->memory_used)
+                    status = MIR_INTERPRETER_RUNTIME_ERROR;
+                else if (stored_value.kind != instruction->kind)
+                    status = MIR_INTERPRETER_RUNTIME_ERROR;
+                else
+                    value_to_memory(ctx->memory + (size_t)address_value.integer, stored_value);
+            }
+            pc++;
+            break;
+        }
         case MIR_CONST_INT:
             status = reg_set(&frame, instruction->destination, instruction->kind == MIR_VALUE_BOOL ? make_bool(instruction->int_value != 0) : make_int(instruction->int_value));
             pc++;
@@ -789,6 +911,7 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
         status = MIR_INTERPRETER_INVALID_MIR;
     if (ctx->top == &frame)
         ctx->top = frame.parent_frame;
+    ctx->memory_used = frame.memory_base;
     frame_free(&frame);
     return status;
 }
@@ -846,8 +969,17 @@ MirInterpreterStatus mir_interpret_diag(const MirModule *module, double *result,
     memset(&ctx, 0, sizeof(ctx));
     ctx.module = module;
     ctx.diag = diagnostic;
+    ctx.memory_size = 65536;
+    ctx.memory_used = 16;
+    ctx.memory = calloc(ctx.memory_size, 1);
+    if (!ctx.memory){
+        if (diagnostic)
+            diagnostic->status = MIR_INTERPRETER_OUT_OF_MEMORY;
+        return MIR_INTERPRETER_OUT_OF_MEMORY;
+    }
     MirValue value = make_float(0.0);
     MirInterpreterStatus status = execute_function(&ctx, main_function, main_index, NULL, 0, 0, &value);
+    free(ctx.memory);
     if (status == MIR_INTERPRETER_OK)
         *result = value.kind != MIR_VALUE_FLOAT ? (double)value.integer : value.floating;
     if (diagnostic && diagnostic->status == MIR_INTERPRETER_OK)

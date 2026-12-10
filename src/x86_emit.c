@@ -129,11 +129,11 @@ static X86EmitStatus emit_rm(EmitCtx *ctx, int reg_field, const X86Operand *oper
         return X86_EMIT_INVALID_OPERAND;
     }
     int has_index = operand->index >= 0;
-    int need_sib = has_index || base_enc == 4;
+    int need_sib = has_index || (base_enc & 7) == 4;
     int64_t disp = operand->displacement;
     int mod;
     int disp_bytes;
-    if (disp == 0 && base_enc != 5 && !need_sib){
+    if (disp == 0 && (base_enc & 7) != 5 && !need_sib){
         mod = 0;
         disp_bytes = 0;
     } else if (disp >= -128 && disp <= 127){
@@ -380,6 +380,16 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
             uint8_t opcode[2] = {0x0F, 0x63};
             status = emit_bytes(ctx, opcode, sizeof(opcode));
         }
+        if (status == X86_EMIT_OK)
+            status = emit_rm(ctx, op0->reg, op1, 0, 0);
+        return status;
+    }
+    case X86_LEA: {
+        if (instruction->operand_count != 2 || op0->kind != X86_OPERAND_REGISTER || op1->kind != X86_OPERAND_MEMORY)
+            return X86_EMIT_INVALID_OPERAND;
+        X86EmitStatus status = emit_rex(ctx, op0->width_bits == 64, op0->reg, op1, 0);
+        if (status == X86_EMIT_OK)
+            status = emit_byte(ctx, 0x8D);
         if (status == X86_EMIT_OK)
             status = emit_rm(ctx, op0->reg, op1, 0, 0);
         return status;

@@ -30,10 +30,14 @@ static void check_typecheck(const char *source, TypecheckStatus expected){
     Stmt *stmt = parse_stmt(source);
     TypeDiagnostic diag;
     TypecheckStatus status = typecheck_statement(stmt, &diag);
-    if (status != expected)
+    if (status != expected){
+        char exp_buf[64];
+        char act_buf[64];
+        sym_type_ref_format(diag.expected, exp_buf, sizeof(exp_buf));
+        sym_type_ref_format(diag.actual, act_buf, sizeof(act_buf));
         fprintf(stderr, "TYPEFAIL %s got=%d exp=%d expected_type=%s actual_type=%s\n",
-                source, (int)status, (int)expected,
-                sym_type_name(diag.expected), sym_type_name(diag.actual));
+                source, (int)status, (int)expected, exp_buf, act_buf);
+    }
     assert(status == expected);
     stmt_free(stmt);
 }
@@ -116,6 +120,29 @@ static void test_typechecking(void){
     check_typecheck("{ fn main() -> i32 { return 0 } }", TYPECHECK_OK);
     check_typecheck("{ fn main(a: i64) -> i32 { return 0 } }", TYPECHECK_UNSUPPORTED_TYPE);
     check_typecheck("{ fn f() -> i32 { return 0 } f() }", TYPECHECK_UNSUPPORTED_TYPE);
+    /* Pointers and arrays. */
+    check_typecheck("{ let x: i64 = 42; let p: *i64 = &x; *p }", TYPECHECK_OK);
+    check_typecheck("{ let x: i64 = 42; let p: *const i64 = &x; *p }", TYPECHECK_OK);
+    check_typecheck("{ let x: i64 = 42; let p: *const i64 = &x; *p = 2 }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let x: i64 = 42; let p: *i64 = &x; let q: *const i64 = p; *q }", TYPECHECK_OK);
+    check_typecheck("{ let x: i64 = 42; let p: *const i64 = &x; let q: *i64 = p; *q }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let x: i64 = 42; let p: *i64 = 5; *p }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let x: i64 = 42; let p: *i64 = &x; let y: i64 = p; y }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let x: f64 = 1.5; let p: *i64 = &x; *p }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let x: i64 = 42; *x }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let x: i64 = *&5; x }", TYPECHECK_INVALID_EXPRESSION);
+    check_typecheck("{ let p: *i64 = null; p }", TYPECHECK_OK);
+    check_typecheck("{ let x: i64 = null; x }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let a: [i64; 3] = [1, 2, 3]; a[1] }", TYPECHECK_OK);
+    check_typecheck("{ let a: [i64; 3] = [1, 2]; a[1] }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let a: [i64; 2] = [1, 2.5]; a[1] }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let a: [i64; 0] = []; a }", TYPECHECK_UNSUPPORTED_TYPE);
+    check_typecheck("{ let a: [i64; 2] = [1, 2]; a[1.5] }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let a: [i64; 2] = [1, 2]; a[true] }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let x: i64 = 5; x[0] }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ fn f(a: [i64; 2]) -> i64 { return a[0] } f([1, 2]) }", TYPECHECK_UNSUPPORTED_TYPE);
+    check_typecheck("{ let x: i64 = 1; let p: *i64 = &x; p + 1 }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let a: [i64; 3] = [10, 20, 30]; let p: *i64 = &a[0]; p[2] }", TYPECHECK_OK);
     /* Legacy unannotated programs keep working unchanged. */
     check_typecheck("{ let x = 7 / 2; x }", TYPECHECK_OK);
     check_typecheck("{ fn f(a) { return a + 1 } f(2.5) }", TYPECHECK_OK);
@@ -139,6 +166,17 @@ static void test_typed_execution(void){
     check_three("{ fn f(x: f64) -> bool { return x < 1.5 } if (f(1.25)) { 3 } else { 4 } }", 3);
     check_three("{ let b: bool = false && (1 / 0 == 0); if (b) { 1 } else { 2 } }", 2);
     check_three("{ let b: bool = true || (1 / 0 == 0); if (b) { 1 } else { 2 } }", 1);
+    check_three("{ let x: i64 = 40; let p: *i64 = &x; *p = *p + 2; x }", 42);
+    check_three("{ let x: i64 = 0; let p: *i64 = &x; let q: *i64 = &x; *p = 7; *q }", 7);
+    check_three("{ fn inc(p: *i64) -> i64 { *p = *p + 1; return *p } let x: i64 = 41; inc(&x) + x }", 84);
+    check_three("{ let x: i64 = 42; let p: *const i64 = &x; *p }", 42);
+    check_three("{ let a: [i64; 4] = [10, 20, 30, 40]; a[1] = 99; a[0] + a[1] + a[2] + a[3] }", 179);
+    check_three("{ let a: [i64; 5] = [1, 2, 3, 4, 5]; let s: i64 = 0; let i: i64 = 0; while (i < 5) { s = s + a[i]; i = i + 1 } s }", 15);
+    check_three("{ let a: [i64; 3] = [10, 20, 30]; let p: *i64 = &a[0]; p[1] + p[2] }", 50);
+    check_three("{ let a: [bool; 3] = [true, false, true]; if (a[0] && a[2]) { 1 } else { 0 } }", 1);
+    check_three("{ let a: [f64; 2] = [1.5, 2.5]; a[0] + a[1] }", 4);
+    check_three("{ let x: i64 = 5; let p: *i64 = &x; fn get() -> i64 { return *p } get() }", 5);
+    check_three("{ let x: i64 = 1; fn set() -> i64 { let q: *i64 = &x; *q = 9; return x } set() + x }", 18);
 }
 int main(void){
     test_type_names();

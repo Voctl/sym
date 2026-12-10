@@ -1,0 +1,12 @@
+fn bump(p: *i64) -> i64 {
+    *p = *p + 1;
+    return *p;
+}
+
+fn main() -> i32 {
+    let x: i64 = 41;
+    let p: *i64 = &x;
+    print(to_f64(bump(p)));
+    print(to_f64(x));
+    return 0;
+}

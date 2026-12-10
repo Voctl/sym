@@ -46,6 +46,9 @@ typedef enum {
     MIR_BTOI,
     MIR_ITOB,
     MIR_TRUNC32,
+    MIR_ADDR,
+    MIR_LOAD_MEM,
+    MIR_STORE_MEM,
     MIR_CALL,
     MIR_JUMP,
     MIR_BRANCH,
@@ -88,6 +91,7 @@ typedef struct {
     int variable_id;
     char *name;
     MirValueKind kind;
+    size_t array_length;
 } MirLocalSlot;
 typedef struct {
     int slot_id;

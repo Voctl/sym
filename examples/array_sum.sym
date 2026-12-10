@@ -1,0 +1,15 @@
+fn sum(a: *const i64, n: i64) -> i64 {
+    let total: i64 = 0;
+    let i: i64 = 0;
+    while (i < n) {
+        total = total + a[i];
+        i = i + 1;
+    }
+    return total;
+}
+
+fn main() -> i32 {
+    let values: [i64; 5] = [1, 2, 3, 4, 5];
+    print(to_f64(sum(&values[0], 5)));
+    return 0;
+}

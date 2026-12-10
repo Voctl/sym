@@ -42,4 +42,33 @@ size_t sym_type_alignment(SymType type);
  * approximated. */
 int sym_type_lowering_supported(SymType type);
 const char *sym_type_status_note(SymType type);
+/*
+ * Referential types. A pointer type names a scalar pointee and
+ * whether the pointee may be written through it (`*T` may,
+ * `*const T` may not). An array type names a scalar element type
+ * and a compile-time length. Pointers to pointers and arrays of
+ * pointers are not part of this increment; the checker rejects
+ * them with a diagnostic. The null type is the type of the `null`
+ * literal and is compatible with every pointer type.
+ */
+typedef enum {
+    SYM_TYPE_REF_SCALAR,
+    SYM_TYPE_REF_POINTER,
+    SYM_TYPE_REF_ARRAY,
+    SYM_TYPE_REF_NULL
+} SymTypeRefKind;
+typedef struct {
+    SymTypeRefKind kind;
+    SymType scalar;
+    int pointee_const;
+    size_t array_length;
+} SymTypeRef;
+SymTypeRef sym_type_ref_scalar(SymType type);
+SymTypeRef sym_type_ref_pointer(SymType pointee, int pointee_const);
+SymTypeRef sym_type_ref_array(SymType element, size_t length);
+int sym_type_ref_is_invalid(SymTypeRef type);
+int sym_type_ref_equal(SymTypeRef a, SymTypeRef b);
+int sym_type_ref_is_pointer(SymTypeRef type);
+int sym_type_ref_is_array(SymTypeRef type);
+void sym_type_ref_format(SymTypeRef type, char *buffer, size_t capacity);
 #endif

@@ -154,8 +154,10 @@ static X86FrameStatus collect_frame_inputs(const X86MachineFunction *function, S
     *saved_out = NULL;
     *saved_count_out = 0;
     X86FrameStatus status = X86_FRAME_OK;
-    for (size_t i = 0; i < function->slot_count && status == X86_FRAME_OK; i++)
-        status = slot_inputs_push(list, X86_SLOT_LOCAL, function->slots[i].slot_id, 8, 8, function->slots[i].kind);
+    for (size_t i = 0; i < function->slot_count && status == X86_FRAME_OK; i++){
+        int width = function->slots[i].array_length ? (int)(function->slots[i].array_length * 8) : 8;
+        status = slot_inputs_push(list, X86_SLOT_LOCAL, function->slots[i].slot_id, width, 8, function->slots[i].kind);
+    }
     unsigned char callee_used[16];
     memset(callee_used, 0, sizeof(callee_used));
     for (size_t p = 0; p < function->parameter_count && status == X86_FRAME_OK; p++){

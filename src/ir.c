@@ -9,6 +9,8 @@ static const char *unary_symbol(UnaryOp op){
     case UNARY_POSITIVE: return "+";
     case UNARY_NEGATIVE: return "-";
     case UNARY_NOT: return "!";
+    case UNARY_DEREF: return "*";
+    case UNARY_ADDR: return "&";
     }
     return "?";
 }
@@ -78,6 +80,15 @@ static void print_instruction(FILE *stream, const IrInstruction *instruction){
         break;
     case IR_MOV:
         fprintf(stream, "    %%%d = mov %%%d\n", instruction->destination, instruction->source1);
+        break;
+    case IR_ADDR:
+        fprintf(stream, "    %%%d = addr %s#%d\n", instruction->destination, instruction->name ? instruction->name : "?", instruction->variable_id);
+        break;
+    case IR_LOAD_MEM:
+        fprintf(stream, "    %%%d = load_mem %%%d\n", instruction->destination, instruction->source1);
+        break;
+    case IR_STORE_MEM:
+        fprintf(stream, "    store_mem %%%d, %%%d\n", instruction->source1, instruction->source2);
         break;
     case IR_TRUNC32:
         fprintf(stream, "    %%%d = trunc32 %%%d\n", instruction->destination, instruction->source1);

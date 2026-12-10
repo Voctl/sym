@@ -53,6 +53,7 @@ typedef enum {
     X86_MOVD,
     X86_MOVZX,
     X86_MOVSXD,
+    X86_LEA,
     X86_XCHG,
     X86_PUSH,
     X86_POP,

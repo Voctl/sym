@@ -54,7 +54,22 @@ static SemanticStatus analyze_expr(const Expr *expr, const Environment *scope, S
     case EXPR_NUMBER:
         return SEMANTIC_OK;
     case EXPR_BOOL:
+    case EXPR_NULL:
         return SEMANTIC_OK;
+    case EXPR_INDEX: {
+        SemanticStatus status = analyze_expr(expr->as.index.base, scope, diag, function_name);
+        if (status != SEMANTIC_OK)
+            return status;
+        return analyze_expr(expr->as.index.index, scope, diag, function_name);
+    }
+    case EXPR_ARRAY_INIT: {
+        for (size_t i = 0; i < expr->as.array_init.element_count; i++){
+            SemanticStatus status = analyze_expr(expr->as.array_init.elements[i], scope, diag, function_name);
+            if (status != SEMANTIC_OK)
+                return status;
+        }
+        return SEMANTIC_OK;
+    }
     case EXPR_SYMBOL:
         if (!expr->as.symbol.name || !expr->as.symbol.name[0]){
             diag_set_expr(diag, SEMANTIC_INVALID_EXPRESSION, expr, function_name);
@@ -203,6 +218,29 @@ static SemanticStatus analyze_stmt(const Stmt *stmt, Environment *scope, int in_
             return SEMANTIC_INVALID_ASSIGNMENT;
         }
         return SEMANTIC_OK;
+    }
+    case STMT_ASSIGN_DEREF: {
+        if (!stmt->as.assign_deref.pointer || !stmt->as.assign_deref.value){
+            diag_set_stmt(diag, SEMANTIC_INVALID_EXPRESSION, stmt, function_name);
+            return SEMANTIC_INVALID_EXPRESSION;
+        }
+        SemanticStatus status = analyze_expr(stmt->as.assign_deref.pointer, scope, diag, function_name);
+        if (status != SEMANTIC_OK)
+            return status;
+        return analyze_expr(stmt->as.assign_deref.value, scope, diag, function_name);
+    }
+    case STMT_ASSIGN_INDEX: {
+        if (!stmt->as.assign_index.base || !stmt->as.assign_index.index || !stmt->as.assign_index.value){
+            diag_set_stmt(diag, SEMANTIC_INVALID_EXPRESSION, stmt, function_name);
+            return SEMANTIC_INVALID_EXPRESSION;
+        }
+        SemanticStatus status = analyze_expr(stmt->as.assign_index.base, scope, diag, function_name);
+        if (status != SEMANTIC_OK)
+            return status;
+        status = analyze_expr(stmt->as.assign_index.index, scope, diag, function_name);
+        if (status != SEMANTIC_OK)
+            return status;
+        return analyze_expr(stmt->as.assign_index.value, scope, diag, function_name);
     }
     case STMT_WHILE: {
         SemanticStatus status = analyze_expr(stmt->as.while_statement.condition, scope, diag, function_name);

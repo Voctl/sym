@@ -11,11 +11,12 @@ uses is either part of a stack frame the program's own calls
 created, part of a static object, or obtained by the program
 through the allocation interface described here. This document
 defines where storage lives, how pointers behave, and which
-accesses are outside the defined semantics. Most of it describes
-the target model; the parts that are already implemented (stack
-slots for scalars, frame layout, alignment for the scalar types)
-say so, and the rest is sequenced in the roadmap so that no rule
-here is implemented before it is defined.
+accesses are outside the defined semantics. Stack slots for
+scalars, fixed-size arrays, pointers, address-of, dereference,
+and the frame layout they need are implemented today and defined
+here precisely; heap allocation, static objects, structs, and
+pointer arithmetic beyond array indexing are sequenced in the
+roadmap and are not current behavior.
 
 ## Storage classes
 
@@ -54,19 +55,32 @@ order within a file, before `main` runs.
 ## Pointers and arithmetic
 
 Pointers are typed by their pointee. `*T` is a mutable pointer to
-`T`; `*const T` appears in extern declarations and in library
-signatures where the callee promises not to write through it (the
-constness is documentation the checker enforces at the boundary,
-exactly as in C — it is not a proof). Address-of (`&x`) and
-dereference (`*p`) are the primitive operations. Pointer
-arithmetic, when it lands, is defined only within a single array
-object (plus the one-past-the-end position that may be formed but
-not dereferenced), scaled by the pointee's size, following the C
-rule because the ABI and every library sym interoperates with
-already follow it. Forming a pointer further out of bounds is
-outside the defined semantics. Null pointers are representable and
-comparable; dereferencing null is outside the defined semantics
-and faults natively.
+`T`; `*const T` is a pointer whose pointee may not be written
+through it. There is one mutability model: `let` bindings are
+mutable, `*T` may write, `*const T` may not, a `*T` value may be
+assigned where a `*const T` is expected (writability can only be
+discarded, never invented), and the checker enforces exactly
+that. Address-of (`&x`, `&a[i]`, `&*p` which is just `p`) and
+dereference (`*p`) are the primitive operations; the address of a
+temporary that is not a variable, an array element, or a
+dereference is a compile-time error. A pointer occupies one
+machine word (8 bytes, 8-byte aligned) holding a raw address; a
+pointer variable's storage is that word. The literal `null` has
+the null type, is compatible with every pointer type, and is
+represented by the all-zero word; comparing pointers with `==`
+and `!=` (including against `null`) is defined, ordering them is
+not. There is no pointer arithmetic syntax in this increment:
+`p + 1` is a type error. The one sanctioned form of address
+computation is indexing — `a[i]` on an array and `p[i]` on a
+pointer both compute `base + i * sizeof(pointee)` internally,
+which is defined only when the result stays within the array
+object the base points into; anything else is outside the defined
+semantics. Dereferencing null or a dangling pointer is outside
+the defined semantics: native code faults or reads whatever the
+address holds, and the interpreters report a runtime error for
+addresses outside their memory (for a stale stack address they
+read the bytes that were there last, which is itself outside the
+language definition — a program must not rely on it).
 
 Pointer-to-integer and integer-to-pointer conversions go through
 explicit conversion builtins with the same "no silent conversion"
@@ -76,18 +90,30 @@ pointer with an integer anywhere else.
 ## Arrays
 
 A fixed-size array type `[T; N]` is a contiguous block of `N`
-elements of `T`, with size `N * sizeof(T)` and the alignment of
-`T`. Indexing `a[i]` is defined for `0 <= i < N`; the language
-does not bounds-check, deliberately: a check on every access is
-exactly the kind of hidden cost this language refuses to impose,
-and the standard library provides checked accessors for the cases
-that want them. Out-of-bounds indexing is outside the defined
-semantics. Array assignment copies element-wise. An array decays
-to a pointer to its first element only where the signature asks
-for a pointer — there is no implicit decay in expressions, so an
-array value is never silently confused with a pointer. Slice types
-(a pointer plus a length) are a library-level convention built from
-those primitives, not a language feature, in the first version.
+elements of `T` in one stack slot (or, when captured by value
+through a pointer, in the caller's frame), with stride
+`sizeof(T)` between elements and the alignment of `T`. Indexing
+`a[i]` is defined for `0 <= i < N`; the language does not
+bounds-check, deliberately: a check on every access is exactly
+the kind of hidden cost this language refuses to impose, and the
+standard library provides checked accessors for the cases that
+want them. Out-of-bounds indexing is outside the defined
+semantics — native code reads or writes whatever memory the
+computed address names, and the interpreters report a runtime
+error only when the address falls outside their memory entirely.
+Array initialization `[e0, e1, ...]` is allowed only as a `let`
+initializer or a whole-array assignment, its length must match
+the declared length exactly, and each element must be compatible
+with `T`. Whole-array assignment from another array of the same
+type copies element-wise. An array does not decay to a pointer:
+to pass an array's storage to a function you write `&a[0]` (or
+`&a`), whose type is `*T`, and the callee indexes it as `p[i]`.
+Passing an array by value (as a parameter or return type) is not
+supported in this increment and is rejected by the checker.
+Element types are the scalar types lowered today (`i64`, `f64`,
+`bool`); every element occupies one machine word in this
+increment, including `bool` (see the type-system document), so
+stride and alignment are 8 for every supported element type.
 
 ## Structs, enums, and unions
 

@@ -41,7 +41,9 @@ typedef enum {
 
     TOKEN_LPAREN,     /* ( */
     TOKEN_RPAREN,     /* ) */
-    TOKEN_LBRACE,     /* { */
+    TOKEN_LBRACE,    /* { */
+    TOKEN_LBRACKET,   /* [ */
+    TOKEN_RBRACKET,   /* ] */
     TOKEN_RBRACE,     /* } */
     TOKEN_COLON,      /* : */
     TOKEN_SEMICOLON,  /* ; */
@@ -55,6 +57,8 @@ typedef enum {
     TOKEN_FALSE,    /* false */
 
     TOKEN_NOT,      /* ! */
+    TOKEN_AMP,      /* & */
+    TOKEN_NULL,     /* null */
     TOKEN_AND,      /* && */
     TOKEN_OR        /* || */
 } TokenKind;

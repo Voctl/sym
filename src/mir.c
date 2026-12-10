@@ -97,6 +97,15 @@ static void print_instruction(FILE *stream, const MirInstruction *instruction){
         fprintf(stream, "    %%%d = %s_%s %%%d, %%%d\n", instruction->destination,
             instruction->op == MIR_AND ? "and" : "or", kind_name(instruction->kind), instruction->source1, instruction->source2);
         break;
+    case MIR_ADDR:
+        fprintf(stream, "    %%%d = addr slot%d\n", instruction->destination, instruction->slot_id);
+        break;
+    case MIR_LOAD_MEM:
+        fprintf(stream, "    %%%d = load_mem %%%d\n", instruction->destination, instruction->source1);
+        break;
+    case MIR_STORE_MEM:
+        fprintf(stream, "    store_mem %%%d, %%%d\n", instruction->source1, instruction->source2);
+        break;
     case MIR_TRUNC32:
         fprintf(stream, "    %%%d = trunc32 %%%d\n", instruction->destination, instruction->source1);
         break;
