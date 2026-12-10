@@ -1,10 +1,11 @@
 # sym x86-64 backend
 
-The backend so far is a target model, a machine IR, and instruction
-selection. It deliberately stops before emitting bytes: there is no
-encoder, no assembler output, and no linker-facing ELF material yet,
-so everything described here can be inspected and validated as data
-structures. The target is x86-64 System V AMD64 on Linux ELF, and the
+The backend is a target model, a machine IR, instruction selection,
+stack frame layout, System V ABI lowering, and a machine-code
+emitter that writes real instruction bytes into a code buffer with
+relocations and a constant pool. There is no ELF writer or linker
+stage yet, so the emitted bytes are the final product of this chain
+rather than a linked executable. The target is x86-64 System V AMD64 on Linux ELF, and the
 register descriptions carry the calling-convention facts that later
 stages need: argument register order for integer and xmm classes,
 which registers the caller saves, which ones a function must preserve
@@ -104,3 +105,57 @@ arrangement from scratch: offsets are unique, aligned, in bounds and
 below the saved area, the total size keeps the alignment promise,
 the prologue and every epilogue match the recorded layout exactly,
 and every RBP-relative operand names a slot the layout assigned.
+
+ABI lowering runs after frame layout and turns each abstract call
+into the explicit sequence the System V rules require. Argument
+classification keeps separate counters per class: integer arguments
+consume rdi, rsi, rdx, rcx, r8 and r9 in order, floating arguments
+consume xmm0 through xmm7, and anything beyond that goes on the
+stack in declaration order, at rbp+16 and upward in the callee and
+at rsp and upward in the caller. The callee side is a short series
+of moves at the head of the entry block, after the prologue, placing
+each parameter from its argument register or its stack slot into the
+location the allocator chose. The caller side first pushes every
+caller-saved register the caller function actually uses, because the
+callee is entitled to destroy all of them; gp registers go on the
+stack directly, while xmm registers are saved into a reserved area
+inside the outgoing allocation, since there is no push instruction
+for them. Register arguments are then staged through the stack,
+integer values by pushes and floating values by stores into the
+reserved area, so that writing one argument register can never
+destroy a value a later argument still needs to read; stack
+arguments are written into the outgoing area before any register is
+overwritten, and the staged register arguments are popped or loaded
+into place in reverse order. The outgoing allocation is padded so
+rsp is sixteen-byte aligned at the call instruction, and the actual
+call instruction carries metadata listing every caller-saved
+register it clobbers. After the call, the return register is parked
+in a stack slot below the outgoing area, the preserved registers
+are restored, and only then is the result moved into its allocated
+destination, so restoring rax or xmm0 can never lose the result.
+Variadic functions are not part of sym, and calls to unknown symbols
+are rejected as unsupported rather than being given invented
+conventions, since a real variadic call would additionally need the
+vector register count in al and the register save area in the
+callee prologue. The ABI validator regenerates the expected entry
+moves and call sequences from the same rules and compares them
+instruction by instruction, and it simulates the stack pointer
+depth to check alignment at every call.
+
+The emitter encodes the validated machine IR into bytes with a
+two-pass layout: instruction sizes are fixed first, function and
+block offsets are assigned, and only then are displacements filled
+in, so forward and backward branches as well as internal calls get
+correct relative offsets without assuming final addresses. Floating
+constants that cannot be immediates live in a small constant pool
+appended after the code, referenced RIP-relative, with the sign-mask
+constant used by float negation pooled the same way. Relocation
+records are emitted for every call and constant reference with an
+explicit type and the offset of the displacement field, including
+internal calls, so a future link stage could rebind them without
+re-reading the code. Encodings follow the canonical forms a system
+assembler would choose for the register-register cases, extended
+registers get their REX bits, memory operands use disp8 when the
+offset fits and disp32 otherwise, and immediates use the sign-extended
+imm8 form when they fit. Anything the emitter cannot encode exactly
+is refused with a structured error instead of being approximated.
