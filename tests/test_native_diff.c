@@ -280,7 +280,16 @@ static void test_corpus(void){
         {"{ fn f(a, b, c, d, e, g, h, i, j, k) { return a + b + c + d + e + g + h + i + j + k } f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10) }", 55},
         {"{ fn even(n) { if (n == 0) { return 1 } return odd(n - 1) } fn odd(n) { if (n == 0) { return 0 } return even(n - 1) } even(10) }", 1},
         {"{ 1.5 * 2 + 0.5 }", 3.5},
-        {"{ let x = 5; -x * 2 }", -10}
+        {"{ let x = 5; -x * 2 }", -10},
+        {"{ let c = 0; fn inc() { c = c + 1; return c } inc(); inc(); c = 10; inc() }", 11},
+        {"{ let c = 0; fn inc() { c = c + 1; return c } fn get() { return c } inc(); inc(); get() }", 2},
+        {"{ let a = 1; let b = 2; fn sum() { return a + b } a = 10; b = 20; sum() }", 30},
+        {"{ let v = 7; fn mid() { fn leaf() { return v } return leaf() } v = 42; mid() }", 42},
+        {"{ fn outer() { fn fact(n) { if (n <= 1) { return 1 } return n * fact(n - 1) } return fact(5) } outer() }", 120},
+        {"{ fn make(start) { let c = start; fn inc() { c = c + 1; return c } inc() } make(10) + make(100) }", 112},
+        {"{ let c = 100; fn add(x) { c = c + x; return c } add(1) + add(2) }", 204},
+        {"{ let c = 5; fn set(x) { c = x; return c } set(9) }", 9},
+        {"{ let c = 0; fn inc() { c = c + 1; return c } fn get() { return c } inc(); c = 50; get() }", 50}
     };
     for (size_t i = 0; i < sizeof(corpus) / sizeof(corpus[0]); i++)
         check_program(corpus[i].source, corpus[i].expected, 424242u, (int)i);
@@ -316,6 +325,25 @@ static void test_corpus(void){
     check_program(pool_source, pool_expected, 424242u, 1001);
     /* branch-heavy nested ifs */
     check_program("{ let x = 7; if (x > 10) { x = 1 } else if (x > 5) { if (x > 6) { x = 3 } else { x = 2 } } else { x = 0 } x }", 3, 424242u, 1002);
+}
+static void test_escaping_closure_rejected(void){
+    char src_path[512];
+    char exe_path[1024];
+    tmp_path(src_path, sizeof(src_path), "sym_native_escape.sym");
+    snprintf(exe_path, sizeof(exe_path), "%s.exe", src_path);
+    FILE *file = fopen(src_path, "wb");
+    assert(file != NULL);
+    fputs("{ fn make() { let c = 1; fn get() { return c } return get } make() }", file);
+    fclose(file);
+    SymDriverOptions options;
+    memset(&options, 0, sizeof(options));
+    options.optimize = 1;
+    options.input_path = src_path;
+    options.output_path = exe_path;
+    SymDriverDiagnostic diag;
+    SymDriverStatus status = sym_driver_compile(&options, &diag);
+    assert(status != SYM_DRIVER_OK);
+    remove(src_path);
 }
 static void test_semantic_divergence(void){
     AllResults results = run_interpreters("{ 1 / 0 }");
@@ -375,6 +403,7 @@ static void test_randomized(void){
 int main(void){
     test_corpus();
     test_semantic_divergence();
+    test_escaping_closure_rejected();
     test_randomized();
     puts("native differential tests passed");
     return 0;
