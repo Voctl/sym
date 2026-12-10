@@ -233,7 +233,7 @@ static size_t caller_saved_used_for_validation(const X86MachineFunction *functio
         for (size_t i = 0; i < function->blocks[b].instruction_count; i++){
             const X86Instruction *instruction = &function->blocks[b].instructions[i];
             int is_abi_generated = instruction->source_alloc_op == MIR_ALLOC_CALL && instruction->op != X86_CALL;
-            if (is_abi_generated)
+            if (is_abi_generated || instruction->source_alloc_op < 0)
                 continue;
             for (size_t o = 0; o < instruction->operand_count && o < 3; o++){
                 if (instruction->operands[o].kind == X86_OPERAND_REGISTER && instruction->operands[o].reg >= 0 && instruction->operands[o].reg < X86_REGISTER_COUNT)
@@ -283,7 +283,30 @@ static int is_known_builtin(const char *name, size_t *expected_args){
     }
     return 0;
 }
-static X86AbiStatus build_call_setup(const X86Instruction *call, const X86Reg *preserved, size_t preserved_count, InstrList *setup, InstrList *teardown){
+static const X86MachineFunction *find_machine_function(const X86MachineModule *module, int id){
+    for (size_t i = 0; i < module->function_count; i++){
+        if (module->functions[i].id == id)
+            return &module->functions[i];
+    }
+    return NULL;
+}
+/* Collects functions from `from` up to but excluding target_id by
+ * following lexical parents. Returns count or -1 if target is not an
+ * ancestor of (or equal to) `from`. */
+static int lexical_chain(const X86MachineModule *module, const X86MachineFunction *from, int target_id, const X86MachineFunction **chain, size_t max_chain){
+    size_t count = 0;
+    const X86MachineFunction *current = from;
+    while (current && current->id != target_id){
+        if (count >= max_chain)
+            return -1;
+        chain[count++] = current;
+        if (current->lexical_parent_id < 0)
+            return -1;
+        current = find_machine_function(module, current->lexical_parent_id);
+    }
+    return current ? (int)count : -1;
+}
+static X86AbiStatus build_call_setup(const X86MachineModule *module, const X86MachineFunction *caller, const X86MachineFunction *callee, const X86Instruction *call, const X86Reg *preserved, size_t preserved_count, InstrList *setup, InstrList *teardown){
     size_t count = call->argument_count;
     ArgClass *classes = count ? calloc(count, sizeof(*classes)) : NULL;
     MirValueKind *kinds = count ? malloc(count * sizeof(*kinds)) : NULL;
@@ -380,6 +403,34 @@ static X86AbiStatus build_call_setup(const X86Instruction *call, const X86Reg *p
             }
         }
     }
+    if (status == X86_ABI_OK && callee && callee->lexical_parent_id >= 0){
+        const X86MachineFunction **chain = malloc((module->function_count ? module->function_count : 1) * sizeof(*chain));
+        if (!chain)
+            status = X86_ABI_OUT_OF_MEMORY;
+        else {
+            int chain_count = lexical_chain(module, caller, callee->lexical_parent_id, chain, module->function_count);
+            if (chain_count < 0)
+                status = X86_ABI_INVALID_CALL;
+            else {
+                status = emit_mov2(setup, call, reg_op(X86_R10, 64, -1, MIR_VALUE_INT), reg_op(X86_RBP, 64, -1, MIR_VALUE_INT));
+                for (int ci = 0; ci < chain_count && status == X86_ABI_OK; ci++){
+                    X86Operand memory;
+                    memset(&memory, 0, sizeof(memory));
+                    memory.kind = X86_OPERAND_MEMORY;
+                    memory.reg = (X86Reg)-1;
+                    memory.base = X86_R10;
+                    memory.index = X86_REG_NONE;
+                    memory.scale = 1;
+                    memory.displacement = chain[ci]->frame->static_link_offset;
+                    memory.slot_id = -1;
+                    memory.virtual_register = -1;
+                    memory.value_kind = MIR_VALUE_INT;
+                    status = emit_mov2(setup, call, reg_op(X86_R10, 64, -1, MIR_VALUE_INT), memory);
+                }
+            }
+            free(chain);
+        }
+    }
     X86Operand destination = call->operand_count ? call->operands[0] : reg_op(X86_RAX, 64, -1, MIR_VALUE_INT);
     X86Operand return_reg = destination.value_kind == MIR_VALUE_INT ?
         reg_op(X86_RAX, 64, destination.virtual_register, MIR_VALUE_INT) :
@@ -420,6 +471,11 @@ static X86AbiStatus build_call_setup(const X86Instruction *call, const X86Reg *p
 }
 static X86AbiStatus build_entry_moves(const X86MachineFunction *function, InstrList *out){
     size_t count = function->parameter_count;
+    {
+        X86AbiStatus store_status = emit_mov2(out, NULL, rbp_mem_op(function->frame->static_link_offset, 64, -1, MIR_VALUE_INT), reg_op(X86_R10, 64, -1, MIR_VALUE_INT));
+        if (store_status != X86_ABI_OK)
+            return store_status;
+    }
     if (!count)
         return X86_ABI_OK;
     MirValueKind *kinds = malloc(count * sizeof(*kinds));
@@ -543,6 +599,37 @@ static void set_call_clobbers(X86Instruction *call){
             call->implicit_registers[call->implicit_count++] = (X86Reg)r;
     }
 }
+static const X86StackSlot *find_frame_slot(const X86StackFrame *frame, int kind, int id){
+    for (size_t i = 0; i < frame->slot_count; i++){
+        if (frame->slots[i].slot_kind == kind && frame->slots[i].slot_id == id)
+            return &frame->slots[i];
+    }
+    return NULL;
+}
+static X86AbiStatus emit_walk_instruction(InstrList *list, const X86Instruction *source, X86Mnemonic op, X86Operand destination, X86Operand input, int has_input){
+    X86Instruction instruction = make_instr(op, source);
+    instruction.source_alloc_op = -2;
+    instruction.operands[0] = destination;
+    if (has_input)
+        instruction.operands[1] = input;
+    instruction.operand_count = has_input ? 2 : 1;
+    instruction.width_bits = destination.width_bits;
+    return list_append(list, &instruction);
+}
+static X86Operand rax_mem_op(int64_t displacement, int width, int vreg, MirValueKind kind){
+    X86Operand operand;
+    memset(&operand, 0, sizeof(operand));
+    operand.kind = X86_OPERAND_MEMORY;
+    operand.reg = (X86Reg)-1;
+    operand.base = X86_RAX;
+    operand.index = X86_REG_NONE;
+    operand.scale = 1;
+    operand.displacement = displacement;
+    operand.width_bits = width;
+    operand.virtual_register = vreg;
+    operand.value_kind = kind;
+    return operand;
+}
 X86AbiStatus x86_abi_apply(X86MachineModule *module){
     if (!module)
         return X86_ABI_INVALID_MODULE;
@@ -570,6 +657,72 @@ X86AbiStatus x86_abi_apply(X86MachineModule *module){
             X86AbiStatus status = X86_ABI_OK;
             for (size_t i = 0; i < block->instruction_count && status == X86_ABI_OK; i++){
                 X86Instruction *instruction = &block->instructions[i];
+                {
+                    const MirCapture *capture = NULL;
+                    size_t capture_operand_index = 0;
+                    if (instruction->op == X86_MOV || instruction->op == X86_MOVSD){
+                        for (size_t o = 0; o < instruction->operand_count && o < 3 && !capture; o++){
+                            const X86Operand *operand = &instruction->operands[o];
+                            if (operand->kind != X86_OPERAND_MEMORY || operand->slot_kind != X86_SLOT_LOCAL)
+                                continue;
+                            for (size_t c = 0; c < function->capture_count; c++){
+                                if (function->captures[c].slot_id == operand->slot_id){
+                                    capture = &function->captures[c];
+                                    capture_operand_index = o;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (capture){
+                        const X86MachineFunction *owner = find_machine_function(module, capture->function_id);
+                        const X86StackSlot *owner_slot = NULL;
+                        if (owner && owner->frame){
+                            int owner_slot_id = -1;
+                            for (size_t sl = 0; sl < owner->slot_count; sl++){
+                                if (owner->slots[sl].variable_id == capture->variable_id)
+                                    owner_slot_id = owner->slots[sl].slot_id;
+                            }
+                            if (owner_slot_id >= 0)
+                                owner_slot = find_frame_slot(owner->frame, X86_SLOT_LOCAL, owner_slot_id);
+                        }
+                        const X86MachineFunction **chain = malloc((module->function_count ? module->function_count : 1) * sizeof(*chain));
+                        if (!owner || !owner_slot || !chain){
+                            free(chain);
+                            list_instruction_dispose(&rebuilt);
+                            return X86_ABI_INVALID_CALL;
+                        }
+                        int chain_count = lexical_chain(module, function, owner->id, chain, module->function_count);
+                        if (chain_count < 0){
+                            free(chain);
+                            list_instruction_dispose(&rebuilt);
+                            return X86_ABI_INVALID_CALL;
+                        }
+                        status = emit_walk_instruction(&rebuilt, instruction, X86_PUSH, reg_op(X86_RAX, 64, -1, MIR_VALUE_INT), reg_op(X86_RAX, 64, -1, MIR_VALUE_INT), 0);
+                        if (status == X86_ABI_OK){
+                            X86Operand first_mem = rbp_mem_op(function->frame->static_link_offset, 64, -1, MIR_VALUE_INT);
+                            status = emit_walk_instruction(&rebuilt, instruction, X86_MOV, reg_op(X86_RAX, 64, -1, MIR_VALUE_INT), first_mem, 1);
+                        }
+                        for (int ci = 1; ci < chain_count && status == X86_ABI_OK; ci++){
+                            X86Operand mem = rax_mem_op(chain[ci]->frame->static_link_offset, 64, -1, MIR_VALUE_INT);
+                            status = emit_walk_instruction(&rebuilt, instruction, X86_MOV, reg_op(X86_RAX, 64, -1, MIR_VALUE_INT), mem, 1);
+                        }
+                        if (status == X86_ABI_OK){
+                            X86Instruction copy = *instruction;
+                            copy.operands[capture_operand_index] = rax_mem_op(owner_slot->offset, instruction->operands[capture_operand_index].width_bits, instruction->operands[capture_operand_index].virtual_register, instruction->operands[capture_operand_index].value_kind);
+                            status = list_append(&rebuilt, &copy);
+                        }
+                        if (status == X86_ABI_OK)
+                            status = emit_walk_instruction(&rebuilt, instruction, X86_POP, reg_op(X86_RAX, 64, -1, MIR_VALUE_INT), reg_op(X86_RAX, 64, -1, MIR_VALUE_INT), 0);
+                        free(chain);
+                        if (status != X86_ABI_OK){
+                            list_instruction_dispose(&rebuilt);
+                            return status;
+                        }
+                        continue;
+                    }
+                }
+                const X86MachineFunction *callee_fn = NULL;
                 if (instruction->op == X86_CALL){
                     if (instruction->function_id < 0){
                         size_t expected = 0;
@@ -586,6 +739,7 @@ X86AbiStatus x86_abi_apply(X86MachineModule *module){
                         for (size_t cf = 0; cf < module->function_count; cf++){
                             if (module->functions[cf].id == instruction->function_id){
                                 found = 1;
+                                callee_fn = &module->functions[cf];
                                 if (instruction->argument_count != module->functions[cf].parameter_count){
                                     list_instruction_dispose(&rebuilt);
                                     return X86_ABI_INVALID_CALL;
@@ -607,7 +761,7 @@ X86AbiStatus x86_abi_apply(X86MachineModule *module){
                     InstrList teardown;
                     memset(&setup, 0, sizeof(setup));
                     memset(&teardown, 0, sizeof(teardown));
-                    status = build_call_setup(instruction, preserved, preserved_count, &setup, &teardown);
+                    status = build_call_setup(module, function, callee_fn, instruction, preserved, preserved_count, &setup, &teardown);
                     if (status == X86_ABI_OK){
                         for (size_t s = 0; s < setup.count && status == X86_ABI_OK; s++)
                             status = list_append(&rebuilt, &setup.items[s]);
@@ -710,6 +864,20 @@ X86AbiStatus x86_abi_validate(const X86MachineModule *module){
         }
         list_free(&entry_moves);
         for (size_t b = 0; b < function->block_count; b++){
+            for (size_t i = 0; i < function->blocks[b].instruction_count; i++){
+                const X86Instruction *instruction = &function->blocks[b].instructions[i];
+                for (size_t o = 0; o < instruction->operand_count && o < 3; o++){
+                    const X86Operand *operand = &instruction->operands[o];
+                    if (operand->kind == X86_OPERAND_MEMORY && operand->slot_kind == X86_SLOT_LOCAL){
+                        for (size_t c = 0; c < function->capture_count; c++){
+                            if (function->captures[c].slot_id == operand->slot_id)
+                                return X86_ABI_INVALID_MIR;
+                        }
+                    }
+                }
+            }
+        }
+        for (size_t b = 0; b < function->block_count; b++){
             const X86BasicBlock *block = &function->blocks[b];
             int64_t rsp_delta = b == 0 ? 8 : 0;
             for (size_t i = 0; i < block->instruction_count; i++){
@@ -718,11 +886,21 @@ X86AbiStatus x86_abi_validate(const X86MachineModule *module){
                     if (rsp_delta % 16 != 0){
                         return X86_ABI_INVALID_MIR;
                     }
+                    if (instruction->function_id < 0){
+                        size_t expected_args = 0;
+                        if (!instruction->symbol || !is_known_builtin(instruction->symbol, &expected_args))
+                            return X86_ABI_UNSUPPORTED_VARIADIC;
+                        if (instruction->argument_count != expected_args)
+                            return X86_ABI_INVALID_CALL;
+                    } else if (!find_machine_function(module, instruction->function_id)) {
+                        return X86_ABI_INVALID_CALL;
+                    }
                     InstrList setup;
                     InstrList teardown;
                     memset(&setup, 0, sizeof(setup));
                     memset(&teardown, 0, sizeof(teardown));
-                    X86AbiStatus built = build_call_setup(instruction, preserved, preserved_count, &setup, &teardown);
+                    const X86MachineFunction *callee_fn = instruction->function_id >= 0 ? find_machine_function(module, instruction->function_id) : NULL;
+                    X86AbiStatus built = build_call_setup(module, function, callee_fn, instruction, preserved, preserved_count, &setup, &teardown);
                     if (built != X86_ABI_OK){
                         list_free(&setup);
                         list_free(&teardown);
@@ -786,6 +964,7 @@ X86AbiStatus x86_abi_validate(const X86MachineModule *module){
                         for (size_t cf = 0; cf < module->function_count; cf++){
                             if (module->functions[cf].id == instruction->function_id){
                                 found = 1;
+                                callee_fn = &module->functions[cf];
                                 if (instruction->argument_count != module->functions[cf].parameter_count){
                                     list_free(&setup);
                                     list_free(&teardown);
