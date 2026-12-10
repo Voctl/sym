@@ -103,13 +103,17 @@ X86FrameStatus x86_frame_layout(int function_id, const X86FrameSlotInput *slots,
     }
     int64_t slots_bytes = -(cursor) - (int64_t)(saved_count + 1) * 8;
     int64_t pushed = (int64_t)(saved_count + 1) * 8;
-    if (slots_bytes > INT64_MAX - pushed - 16){
+    if (slots_bytes > INT64_MAX - pushed - 24){
         x86_frame_free(frame);
         return X86_FRAME_OVERFLOW;
     }
-    int64_t total_before_pad = pushed + slots_bytes;
-    int64_t padding = (16 - (total_before_pad % 16)) % 16;
-    frame->local_size = slots_bytes + padding;
+    /* The subtraction must also skip the eight bytes below the saved
+     * area so rsp lands at the bottom of the lowest local slot;
+     * total_size % 16 == 8 leaves rsp 16-byte aligned in the body
+     * (entry rsp is 8 mod 16). */
+    int64_t total_before_pad = pushed + slots_bytes + 8;
+    int64_t padding = (8 - (total_before_pad % 16) + 16) % 16;
+    frame->local_size = slots_bytes + padding + 8;
     frame->total_size = pushed + frame->local_size;
     *out_frame = frame;
     return X86_FRAME_OK;
@@ -491,7 +495,7 @@ X86FrameStatus x86_frame_validate(const X86MachineModule *module){
         const X86StackFrame *frame = function->frame;
         if (!frame || frame->function_id != function->id || frame->stack_alignment != 16)
             return X86_FRAME_INVALID_FRAME;
-        if (frame->local_size < 0 || frame->total_size < 0 || frame->total_size % 16 != 0)
+        if (frame->local_size < 0 || frame->total_size < 0 || frame->total_size % 16 != 8)
             return X86_FRAME_INVALID_FRAME;
         if (frame->total_size != frame->local_size + (int64_t)(frame->saved_count + 1) * 8)
             return X86_FRAME_INVALID_FRAME;

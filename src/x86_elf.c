@@ -309,7 +309,9 @@ X86ElfStatus x86_elf_write_as(const X86EmittedModule *emitted, const X86MachineM
             out_reloc->offset = reloc->offset;
             if (reloc->type == X86_RELOC_CONST_PC32){
                 size_t entry_offset = 0;
-                if (!checked_mul_size(reloc->constant_index, 8, &entry_offset)){
+                if (emitted->constant_offsets)
+                    entry_offset = emitted->constant_offsets[reloc->constant_index];
+                else if (!checked_mul_size(reloc->constant_index, 8, &entry_offset)){
                     status = X86_ELF_OVERFLOW;
                     break;
                 }
@@ -355,12 +357,11 @@ X86ElfStatus x86_elf_write_as(const X86EmittedModule *emitted, const X86MachineM
         for (size_t i = 0; i < ELF_SECTION_COUNT; i++)
             status = strtab_add(&shstrtab, section_names[i], &section_name_offsets[i]);
     }
-    size_t rodata_size = 0;
+    size_t rodata_size = emitted->constant_pool_size ? emitted->constant_pool_size : emitted->constant_count * 8;
     size_t rela_size = 0;
     size_t symtab_size = 0;
     if (status == X86_ELF_OK){
-        if (!checked_mul_size(emitted->constant_count, 8, &rodata_size) ||
-            !checked_mul_size(emitted->relocation_count, 24, &rela_size) ||
+        if (!checked_mul_size(emitted->relocation_count, 24, &rela_size) ||
             !checked_mul_size(symbol_count, 24, &symtab_size))
             status = X86_ELF_OVERFLOW;
     }
@@ -369,7 +370,7 @@ X86ElfStatus x86_elf_write_as(const X86EmittedModule *emitted, const X86MachineM
         size_t cursor = 64;
         if (!align_up_size(cursor, 16, &text_offset) ||
             !checked_add_size(text_offset, text_size, &cursor) ||
-            !align_up_size(cursor, 8, &rodata_offset) ||
+            !align_up_size(cursor, 16, &rodata_offset) ||
             !checked_add_size(rodata_offset, rodata_size, &cursor) ||
             !align_up_size(cursor, 8, &rela_offset) ||
             !checked_add_size(rela_offset, rela_size, &cursor) ||
@@ -419,8 +420,9 @@ X86ElfStatus x86_elf_write_as(const X86EmittedModule *emitted, const X86MachineM
         memcpy(buffer + text_offset, emitted->data, text_size);
         for (size_t i = 0; i < emitted->constant_count; i++){
             uint64_t bits_value = emitted->constants[i];
+            size_t entry_offset = emitted->constant_offsets ? emitted->constant_offsets[i] : i * 8;
             for (int b = 0; b < 8; b++)
-                buffer[rodata_offset + i * 8 + (size_t)b] = (uint8_t)(bits_value >> (8 * b));
+                buffer[rodata_offset + entry_offset + (size_t)b] = (uint8_t)(bits_value >> (8 * b));
         }
         for (size_t i = 0; i < emitted->relocation_count; i++){
             size_t base = rela_offset + i * 24;
@@ -454,7 +456,7 @@ X86ElfStatus x86_elf_write_as(const X86EmittedModule *emitted, const X86MachineM
         } sections[ELF_SECTION_COUNT];
         memset(sections, 0, sizeof(sections));
         sections[1].type = SHT_PROGBITS; sections[1].flags = SHF_ALLOC | SHF_EXECINSTR; sections[1].offset = text_offset; sections[1].size = text_size; sections[1].align = 16;
-        sections[2].type = SHT_PROGBITS; sections[2].flags = SHF_ALLOC; sections[2].offset = rodata_offset; sections[2].size = rodata_size; sections[2].align = 8;
+        sections[2].type = SHT_PROGBITS; sections[2].flags = SHF_ALLOC; sections[2].offset = rodata_offset; sections[2].size = rodata_size; sections[2].align = 16;
         sections[3].type = SHT_RELA; sections[3].offset = rela_offset; sections[3].size = rela_size; sections[3].link = 4; sections[3].info = 1; sections[3].align = 8; sections[3].entsize = 24;
         sections[4].type = SHT_SYMTAB; sections[4].offset = symtab_offset; sections[4].size = symtab_size; sections[4].link = 5; sections[4].info = (uint32_t)first_global; sections[4].align = 8; sections[4].entsize = 24;
         sections[5].type = SHT_STRTAB; sections[5].offset = strtab_offset; sections[5].size = strtab.length; sections[5].align = 1;

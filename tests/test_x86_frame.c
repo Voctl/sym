@@ -47,13 +47,13 @@ static void test_layout_core(void){
     X86StackFrame *frame = NULL;
     assert(x86_frame_layout(0, NULL, 0, NULL, 0, 16, &frame) == X86_FRAME_OK);
     assert(frame->slot_count == 0 && frame->saved_count == 0);
-    assert(frame->total_size % 16 == 0);
-    assert(frame->total_size == 16);
+    assert(frame->total_size % 16 == 8);
+    assert(frame->total_size == 24);
     x86_frame_free(frame);
     X86FrameSlotInput one[] = {{X86_SLOT_LOCAL, 5, 8, 8, MIR_VALUE_FLOAT}};
     assert(x86_frame_layout(0, one, 1, NULL, 0, 16, &frame) == X86_FRAME_OK);
     assert(frame->slots[0].offset == -16);
-    assert(frame->local_size == 8 && frame->total_size == 16);
+    assert(frame->local_size == 16 && frame->total_size == 24);
     x86_frame_free(frame);
     X86FrameSlotInput mixed[] = {
         {X86_SLOT_LOCAL, 0, 4, 4, MIR_VALUE_INT},
@@ -65,13 +65,13 @@ static void test_layout_core(void){
     assert(frame->slots[0].offset == -12);
     assert(frame->slots[1].offset == -24);
     assert(frame->slots[2].offset == -32);
-    assert(frame->total_size % 16 == 0);
+    assert(frame->total_size % 16 == 8);
     x86_frame_free(frame);
     X86Reg saved[] = {X86_RBX, X86_R12};
     assert(x86_frame_layout(0, one, 1, saved, 2, 16, &frame) == X86_FRAME_OK);
     assert(frame->saved_count == 2);
     assert(frame->slots[0].offset == -32);
-    assert(frame->local_size == 8 && frame->total_size == 32);
+    assert(frame->local_size == 16 && frame->total_size == 40);
     x86_frame_free(frame);
 }
 static void test_layout_rejections(void){
@@ -120,7 +120,7 @@ static void test_apply_locals_and_spills(void){
     assert(x86_frame_apply(machine) == X86_FRAME_OK);
     assert(x86_frame_validate(machine) == X86_FRAME_OK);
     const X86StackFrame *frame = machine->functions[0].frame;
-    assert(frame != NULL && frame->total_size % 16 == 0);
+    assert(frame != NULL && frame->total_size % 16 == 8);
     int local_slots = 0;
     int spill_slots = 0;
     for (size_t i = 0; i < frame->slot_count; i++){
@@ -195,7 +195,7 @@ static void test_multiple_returns_and_nested_calls(void){
     size_t pop_rbp_before_ret = 0;
     for (size_t f = 0; f < machine->function_count; f++){
         assert(machine->functions[f].frame != NULL);
-        assert(machine->functions[f].frame->total_size % 16 == 0);
+        assert(machine->functions[f].frame->total_size % 16 == 8);
         for (size_t b = 0; b < machine->functions[f].block_count; b++){
             const X86BasicBlock *block = &machine->functions[f].blocks[b];
             for (size_t i = 0; i < block->instruction_count; i++){
@@ -221,7 +221,7 @@ static void test_empty_and_large_frames(void){
     X86MachineModule *machine = select_from_mir(mir, &pool);
     assert(x86_frame_apply(machine) == X86_FRAME_OK);
     assert(x86_frame_validate(machine) == X86_FRAME_OK);
-    assert(machine->functions[0].frame->total_size % 16 == 0);
+    assert(machine->functions[0].frame->total_size % 16 == 8);
     x86_machine_free(machine);
     mir_module_free(mir);
     char source[65536];

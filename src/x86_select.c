@@ -866,7 +866,7 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
             if (status == X86_SELECT_OK)
                 status = emit_unary(out_block, input, X86_SETE, scratch8);
             if (status == X86_SELECT_OK)
-                status = emit_mov(out_block, input, X86_MOVD, destination, scratch32);
+                status = emit_binary_reg(out_block, input, X86_CVTSI2SD, destination, scratch32);
             return status;
         }
     case MIR_ALLOC_ADD:

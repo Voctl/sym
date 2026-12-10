@@ -68,7 +68,9 @@ static X86Operand rsp_mem_op(int64_t displacement, int width, int vreg, MirValue
     operand.kind = X86_OPERAND_MEMORY;
     operand.reg = (X86Reg)-1;
     operand.base = X86_RSP;
-    operand.index = (X86Reg)-1;
+    operand.index = X86_REG_NONE;
+    operand.label_id = -1;
+    operand.slot_id = -1;
     operand.scale = 1;
     operand.displacement = displacement;
     operand.width_bits = width;
@@ -85,6 +87,8 @@ static X86Instruction make_instr(X86Mnemonic op, const X86Instruction *source){
     X86Instruction instruction;
     memset(&instruction, 0, sizeof(instruction));
     instruction.op = op;
+    instruction.source_virtual_register = -1;
+    instruction.source_alloc_op = -1;
     if (source){
         instruction.line = source->line;
         instruction.column = source->column;
@@ -428,26 +432,87 @@ static X86AbiStatus build_entry_moves(const X86MachineFunction *function, InstrL
     for (size_t i = 0; i < count; i++)
         kinds[i] = function->parameters[i].kind;
     classify_args(kinds, count, classes);
+    size_t float_reg_count = 0;
+    for (size_t i = 0; i < count; i++){
+        if (!classes[i].is_stack && kinds[i] == MIR_VALUE_FLOAT)
+            float_reg_count++;
+    }
+    size_t float_stage_bytes = float_reg_count * 8;
     X86AbiStatus status = X86_ABI_OK;
+    /* Stage register-classified argument registers through the stack
+     * so no entry move can destroy a value a later move still needs:
+     * integer arguments by pushes, floating arguments by stores into
+     * a reserved area below rsp. */
     for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
+        if (!classes[i].is_stack && kinds[i] == MIR_VALUE_INT)
+            status = emit_push(out, NULL, reg_op(classes[i].reg, 64, function->parameters[i].vreg, MIR_VALUE_INT));
+    }
+    if (status == X86_ABI_OK && float_stage_bytes)
+        status = emit_rsp_imm(out, NULL, X86_SUB, (int64_t)float_stage_bytes);
+    {
+        size_t stage_index = 0;
+        for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
+            if (!classes[i].is_stack && kinds[i] == MIR_VALUE_FLOAT){
+                X86Operand memory = rsp_mem_op((int64_t)stage_index * 8, 128, function->parameters[i].vreg, MIR_VALUE_FLOAT);
+                status = emit_mov2(out, NULL, memory, reg_op(classes[i].reg, 128, function->parameters[i].vreg, MIR_VALUE_FLOAT));
+                stage_index++;
+            }
+        }
+    }
+    for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
+        if (!classes[i].is_stack)
+            continue;
         const X86MachineParameter *param = &function->parameters[i];
         X86Operand *location = (X86Operand *)&param->location;
-        if (classes[i].is_stack){
-            X86Operand memory = rbp_mem_op(16 + classes[i].stack_offset, param->kind == MIR_VALUE_INT ? 64 : 128, param->vreg, param->kind);
+        X86Operand memory = rbp_mem_op(16 + classes[i].stack_offset, param->kind == MIR_VALUE_INT ? 64 : 128, param->vreg, param->kind);
+        if (location->kind == X86_OPERAND_REGISTER){
+            status = emit_mov2(out, NULL, *location, memory);
+        } else {
+            X86Operand temp = reg_op(param->kind == MIR_VALUE_INT ? X86_RAX : X86_XMM0, param->kind == MIR_VALUE_INT ? 64 : 128, param->vreg, param->kind);
+            status = emit_mov2(out, NULL, temp, memory);
+            if (status == X86_ABI_OK)
+                status = emit_mov2(out, NULL, *location, temp);
+        }
+    }
+    if (status == X86_ABI_OK && float_stage_bytes)
+        status = emit_rsp_imm(out, NULL, X86_ADD, (int64_t)float_stage_bytes);
+    for (size_t rev = count; rev > 0 && status == X86_ABI_OK; rev--){
+        size_t i = rev - 1;
+        if (classes[i].is_stack || kinds[i] != MIR_VALUE_INT)
+            continue;
+        const X86MachineParameter *param = &function->parameters[i];
+        X86Operand *location = (X86Operand *)&param->location;
+        if (location->kind == X86_OPERAND_REGISTER){
+            status = emit_pop(out, NULL, *location);
+        } else {
+            X86Operand temp = reg_op(X86_RAX, 64, param->vreg, MIR_VALUE_INT);
+            status = emit_pop(out, NULL, temp);
+            if (status == X86_ABI_OK)
+                status = emit_mov2(out, NULL, *location, temp);
+        }
+    }
+    if (status == X86_ABI_OK && float_stage_bytes){
+        status = emit_rsp_imm(out, NULL, X86_SUB, (int64_t)float_stage_bytes);
+        size_t stage_index = float_reg_count;
+        for (size_t rev = count; rev > 0 && status == X86_ABI_OK; rev--){
+            size_t i = rev - 1;
+            if (classes[i].is_stack || kinds[i] != MIR_VALUE_FLOAT)
+                continue;
+            stage_index--;
+            const X86MachineParameter *param = &function->parameters[i];
+            X86Operand *location = (X86Operand *)&param->location;
+            X86Operand memory = rsp_mem_op((int64_t)stage_index * 8, 128, param->vreg, MIR_VALUE_FLOAT);
             if (location->kind == X86_OPERAND_REGISTER){
                 status = emit_mov2(out, NULL, *location, memory);
             } else {
-                X86Operand temp = reg_op(param->kind == MIR_VALUE_INT ? X86_RAX : X86_XMM0, param->kind == MIR_VALUE_INT ? 64 : 128, param->vreg, param->kind);
+                X86Operand temp = reg_op(X86_XMM0, 128, param->vreg, MIR_VALUE_FLOAT);
                 status = emit_mov2(out, NULL, temp, memory);
                 if (status == X86_ABI_OK)
                     status = emit_mov2(out, NULL, *location, temp);
             }
-        } else {
-            if (location->kind == X86_OPERAND_REGISTER && location->reg == classes[i].reg)
-                continue;
-            X86Operand arg_reg = reg_op(classes[i].reg, param->kind == MIR_VALUE_INT ? 64 : 128, param->vreg, param->kind);
-            status = emit_mov2(out, NULL, *location, arg_reg);
         }
+        if (status == X86_ABI_OK)
+            status = emit_rsp_imm(out, NULL, X86_ADD, (int64_t)float_stage_bytes);
     }
     free(kinds);
     free(classes);
@@ -617,8 +682,9 @@ X86AbiStatus x86_abi_validate(const X86MachineModule *module){
     X86FrameStatus frame_status = x86_frame_validate(module);
     if (frame_status == X86_FRAME_OUT_OF_MEMORY)
         return X86_ABI_OUT_OF_MEMORY;
-    if (frame_status != X86_FRAME_OK)
+    if (frame_status != X86_FRAME_OK){
         return X86_ABI_INVALID_MIR;
+    }
     for (size_t f = 0; f < module->function_count; f++){
         const X86MachineFunction *function = &module->functions[f];
         X86Reg preserved[X86_REGISTER_COUNT];
@@ -645,12 +711,13 @@ X86AbiStatus x86_abi_validate(const X86MachineModule *module){
         list_free(&entry_moves);
         for (size_t b = 0; b < function->block_count; b++){
             const X86BasicBlock *block = &function->blocks[b];
-            int64_t rsp_delta = 0;
+            int64_t rsp_delta = b == 0 ? 8 : 0;
             for (size_t i = 0; i < block->instruction_count; i++){
                 const X86Instruction *instruction = &block->instructions[i];
                 if (instruction->op == X86_CALL){
-                    if (rsp_delta % 16 != 0)
+                    if (rsp_delta % 16 != 0){
                         return X86_ABI_INVALID_MIR;
+                    }
                     InstrList setup;
                     InstrList teardown;
                     memset(&setup, 0, sizeof(setup));

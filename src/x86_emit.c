@@ -16,7 +16,9 @@ typedef struct {
     size_t *block_offsets;
     size_t *function_offsets;
     uint64_t *pool_bits;
+    size_t *pool_offsets;
     size_t pool_count;
+    size_t pool_end;
     size_t pool_base;
     size_t pos;
     int count_only;
@@ -284,7 +286,7 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
             if (status == X86_EMIT_OK)
                 status = emit_modrm(ctx, 0, reg_encoding(op0->reg), 5);
             size_t disp_offset = ctx->pos;
-            int32_t disp = (int32_t)((ctx->pool_base + (size_t)pool_index * 8) - (instr_offset + instr_size));
+            int32_t disp = (int32_t)((ctx->pool_base + ctx->pool_offsets[pool_index]) - (instr_offset + instr_size));
             if (status == X86_EMIT_OK)
                 status = emit_u32(ctx, (uint32_t)disp);
             if (status == X86_EMIT_OK)
@@ -293,6 +295,8 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
         }
         if (op0->kind == X86_OPERAND_REGISTER){
             X86EmitStatus status = emit_byte(ctx, 0xF2);
+            if (status == X86_EMIT_OK)
+                status = emit_rex(ctx, 0, op0->reg, op1, 0);
             if (status == X86_EMIT_OK){
                 uint8_t opcode[2] = {0x0F, 0x10};
                 status = emit_bytes(ctx, opcode, sizeof(opcode));
@@ -303,18 +307,16 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
                     int pool_index = pool_index_for_bits(ctx, bits);
                     if (pool_index < 0)
                         return X86_EMIT_INVALID_OPERAND;
-                    status = emit_rex(ctx, 0, op0->reg, NULL, 0);
                     if (status == X86_EMIT_OK)
                         status = emit_modrm(ctx, 0, reg_encoding(op0->reg), 5);
                     size_t disp_offset = ctx->pos;
-                    int32_t disp = (int32_t)((ctx->pool_base + (size_t)pool_index * 8) - (instr_offset + instr_size));
+                    int32_t disp = (int32_t)((ctx->pool_base + ctx->pool_offsets[pool_index]) - (instr_offset + instr_size));
                     if (status == X86_EMIT_OK)
                         status = emit_u32(ctx, (uint32_t)disp);
                     if (status == X86_EMIT_OK)
                         status = record_reloc(ctx, X86_RELOC_CONST_PC32, disp_offset, -1, op1->symbol, (size_t)pool_index);
                     return status;
                 }
-                status = emit_rex(ctx, 0, op0->reg, op1, 0);
             }
             if (status == X86_EMIT_OK)
                 status = emit_rm(ctx, op0->reg, op1, 0, 0);
@@ -322,12 +324,12 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
         }
         {
             X86EmitStatus status = emit_byte(ctx, 0xF2);
+            if (status == X86_EMIT_OK)
+                status = emit_rex(ctx, 0, op1->reg, op0, 0);
             if (status == X86_EMIT_OK){
                 uint8_t opcode[2] = {0x0F, 0x11};
                 status = emit_bytes(ctx, opcode, sizeof(opcode));
             }
-            if (status == X86_EMIT_OK)
-                status = emit_rex(ctx, 0, op1->reg, op0, 0);
             if (status == X86_EMIT_OK)
                 status = emit_rm(ctx, op1->reg, op0, 0, 0);
             return status;
@@ -538,6 +540,21 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
             uint8_t opcode[2] = {0x0F, opcode2};
             status = emit_bytes(ctx, opcode, sizeof(opcode));
         }
+        if (status == X86_EMIT_OK && op1->kind == X86_OPERAND_MEMORY && op1->symbol){
+            if (strcmp(op1->symbol, "__sym_sign_mask") != 0)
+                return X86_EMIT_INVALID_OPERAND;
+            int pool_index = pool_index_for_bits(ctx, 0x8000000000000000ULL);
+            if (pool_index < 0)
+                return X86_EMIT_INVALID_OPERAND;
+            status = emit_modrm(ctx, 0, reg_encoding(op0->reg), 5);
+            size_t disp_offset = ctx->pos;
+            int32_t disp = (int32_t)((ctx->pool_base + ctx->pool_offsets[pool_index]) - (instr_offset + instr_size));
+            if (status == X86_EMIT_OK)
+                status = emit_u32(ctx, (uint32_t)disp);
+            if (status == X86_EMIT_OK)
+                status = record_reloc(ctx, X86_RELOC_CONST_PC32, disp_offset, -1, op1->symbol, (size_t)pool_index);
+            return status;
+        }
         if (status == X86_EMIT_OK)
             status = emit_rm(ctx, op0->reg, op1, 0, 0);
         return status;
@@ -680,10 +697,25 @@ static X86EmitStatus pool_add(EmitCtx *ctx, uint64_t bits){
             return X86_EMIT_OK;
     }
     uint64_t *next = realloc(ctx->pool_bits, (ctx->pool_count + 1) * sizeof(*next));
-    if (!next)
+    size_t *next_offsets = realloc(ctx->pool_offsets, (ctx->pool_count + 1) * sizeof(*next_offsets));
+    if (!next || !next_offsets){
+        free(next);
+        free(next_offsets);
         return X86_EMIT_OUT_OF_MEMORY;
+    }
     ctx->pool_bits = next;
-    ctx->pool_bits[ctx->pool_count++] = bits;
+    ctx->pool_offsets = next_offsets;
+    size_t alignment = bits == 0x8000000000000000ULL ? 16 : 8;
+    size_t mask = alignment - 1;
+    if (ctx->pool_end > SIZE_MAX - mask)
+        return X86_EMIT_OVERFLOW;
+    size_t offset = (ctx->pool_end + mask) & ~mask;
+    ctx->pool_offsets[ctx->pool_count] = offset;
+    ctx->pool_bits[ctx->pool_count] = bits;
+    ctx->pool_count++;
+    if (offset > SIZE_MAX - 8)
+        return X86_EMIT_OVERFLOW;
+    ctx->pool_end = offset + 8;
     return X86_EMIT_OK;
 }
 X86EmitStatus x86_emit_module(const X86MachineModule *module, X86EmittedModule **out_module){
@@ -737,7 +769,7 @@ X86EmitStatus x86_emit_module(const X86MachineModule *module, X86EmittedModule *
         for (size_t b = 0; b < function->block_count && status == X86_EMIT_OK; b++){
             for (size_t i = 0; i < function->blocks[b].instruction_count && status == X86_EMIT_OK; i++){
                 const X86Instruction *instruction = &function->blocks[b].instructions[i];
-                if (instruction->op == X86_MOVSD){
+                if (1){
                     for (size_t o = 0; o < instruction->operand_count && o < 3; o++){
                         const X86Operand *operand = &instruction->operands[o];
                         if (operand->kind == X86_OPERAND_IMMEDIATE && operand->width_bits == 128){
@@ -806,8 +838,14 @@ X86EmitStatus x86_emit_module(const X86MachineModule *module, X86EmittedModule *
             }
             block_base += function->block_count;
         }
-        for (size_t i = 0; i < ctx.pool_count && status == X86_EMIT_OK; i++)
-            status = emit_u64(&ctx, ctx.pool_bits[i]);
+        for (size_t i = 0; i < ctx.pool_count && status == X86_EMIT_OK; i++){
+            while (ctx.pos < ctx.pool_base + ctx.pool_offsets[i])
+                status = emit_byte(&ctx, 0);
+            if (status == X86_EMIT_OK)
+                status = emit_u64(&ctx, ctx.pool_bits[i]);
+        }
+        while (status == X86_EMIT_OK && ctx.pos < ctx.pool_base + ctx.pool_end)
+            status = emit_byte(&ctx, 0);
     }
     if (status == X86_EMIT_OK){
         if (ctx.pool_count){
@@ -816,7 +854,14 @@ X86EmitStatus x86_emit_module(const X86MachineModule *module, X86EmittedModule *
                 status = X86_EMIT_OUT_OF_MEMORY;
             else {
                 memcpy(out->constants, ctx.pool_bits, ctx.pool_count * sizeof(*out->constants));
-                out->constant_count = ctx.pool_count;
+                out->constant_offsets = malloc(ctx.pool_count * sizeof(*out->constant_offsets));
+                if (!out->constant_offsets)
+                    status = X86_EMIT_OUT_OF_MEMORY;
+                else {
+                    memcpy(out->constant_offsets, ctx.pool_offsets, ctx.pool_count * sizeof(*out->constant_offsets));
+                    out->constant_count = ctx.pool_count;
+                    out->constant_pool_size = ctx.pool_end;
+                }
             }
         }
         for (size_t i = 0; i < out->relocation_count && status == X86_EMIT_OK; i++){
@@ -829,6 +874,7 @@ X86EmitStatus x86_emit_module(const X86MachineModule *module, X86EmittedModule *
     free(ctx.block_offsets);
     free(ctx.function_offsets);
     free(ctx.pool_bits);
+    free(ctx.pool_offsets);
     if (status != X86_EMIT_OK){
         x86_emitted_free(out);
         return status;
@@ -846,6 +892,7 @@ void x86_emitted_free(X86EmittedModule *module){
         free(module->relocations);
     }
     free(module->constants);
+    free(module->constant_offsets);
     free(module->functions);
     free(module);
 }

@@ -46,7 +46,9 @@ typedef struct {
     X86Relocation *relocations;
     size_t relocation_count;
     uint64_t *constants;
+    size_t *constant_offsets;
     size_t constant_count;
+    size_t constant_pool_size;
     X86EmittedFunction *functions;
     size_t function_count;
 } X86EmittedModule;
