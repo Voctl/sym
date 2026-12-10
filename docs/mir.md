@@ -1,0 +1,140 @@
+# MIR in sym
+
+MIR sits between the existing IR and any future machine-specific
+lowering. The IR is a good description of what a program means, but it
+is not shaped like code a backend wants to consume: control flow is
+implicit in the order of a flat instruction list, labels and jumps do
+the work that basic blocks usually do, variables are identified by
+numbers that only the lowerer understands, and every value is an
+untyped double. MIR keeps the program's meaning and changes only the
+shape. A MIR function is a list of basic blocks, each block ends in one
+explicit terminator, and every block records its successors and
+predecessors instead of leaving them to be rediscovered by the next
+pass. Values move through virtual registers, named locals live in
+explicit stack slots, and arithmetic says whether it is integer or
+floating point. There is no register allocation, no machine instruction
+selection and no target anywhere in the representation yet; those are
+later problems, and MIR is the form in which they will be solved.
+
+The lowering from IR to MIR starts from the basic blocks the IR
+already has. It runs the IR validator first, builds the same blocks
+with the CFG code, and then converts one block at a time. Labels
+disappear because the block they named is now the block itself, and
+jumps and branches point at block numbers instead of label numbers. A
+block that fell through in the IR gets an explicit jump to the next
+block in MIR, since every MIR block has to state how execution leaves
+it. The successor and predecessor lists are written out from the
+terminators, and reachability and immediate dominators are copied from
+the CFG analysis rather than recomputed, because the block structure is
+identical. Execution order within a block does not change, and the IR
+module handed to the lowerer is never modified.
+
+Virtual registers are where the single-assignment discipline that the
+IR only mostly followed becomes explicit. Most IR temporaries are
+written once, and each such definition becomes a fresh virtual
+register; uses pick up whichever register the most recent definition
+produced. The exception is temporary zero, the result slot, which the
+IR rewrites constantly and MIR keeps as one register for the whole
+function. That works because the slot is initialized at entry and is
+therefore defined on every path that reads it. Parameters get the
+first registers of the function, numbered from zero, and temp
+conversions added during lowering take the next free numbers, so the
+same IR always lowers to the same MIR. Hand-written MIR is not
+required to use dense numbering; the validator compresses register ids
+before its analyses rather than allocating arrays sized by the largest
+id, just as the IR validator does.
+
+Locals are slots, not registers. Each distinct variable in a function,
+whether it is a parameter, a declared local or a captured variable,
+gets one slot, and loads and stores name the slot. The slot keeps the
+variable's debug name and the variable id it came from, and for now the
+slot id is exactly that variable id, which keeps the conversion simple
+and makes the mapping from IR variables to MIR slots readable in dumps.
+Function entry stores each parameter register into its slot before any
+original instruction runs, so the rest of the body sees parameters
+through the same load and store instructions as every other local.
+There are no phi nodes. A value that has to survive a merge between
+branches does so either because it is single-assignment and defined
+before the branch, or because it lives in a slot, which is how the
+source language's variables behaved in the IR as well.
+
+Almost everything sym computes is a double, and MIR lowering reflects
+that honestly: constants, arithmetic, loads, stores and call results
+are all floating point. Integer kinds exist in the representation
+because a backend will want them, and because one place in the lowering
+genuinely produces an integer. Comparisons yield integer zero or one,
+so a sym comparison becomes a floating point comparison instruction
+whose integer result is immediately converted back to float with an
+explicit conversion before anything observes it as a sym value. That
+extra instruction looks redundant until a register allocator or an
+instruction selector sits behind MIR, at which point knowing that the
+comparison produced an integer is exactly the information those passes
+need. The explicit conversion operations also cover float-to-int, even
+though the current lowering never emits it; it is there so the
+operation set is complete for the next stage rather than added
+awkwardly later. Logical and, logical or, negation and logical not
+stay floating point, matching the values the evaluator produces.
+Division and power keep their error behavior at the IR level; MIR
+records the operation and its kind, and what a zero divisor means is
+still a question for the eventual backend, not something lowering
+settles by rewriting.
+
+Calls keep the distinction the IR introduced. A user call carries the
+callee's function id, and the validator checks that the id exists and
+that the argument count matches the callee's parameter list, with
+argument kinds checked against the parameter declarations. A builtin
+call carries no id and is dispatched by name, with arity checked
+against the known builtin set. Function ids and names are copied from
+the IR unchanged, including duplicate names with different ids, and
+the lexical parent id of nested functions is preserved as metadata.
+Recursion needs no special case: it is an ordinary call to the
+function's own id from a fresh activation, exactly as in the IR
+interpreter.
+
+Closures deserve a careful paragraph because MIR could easily have
+changed their meaning by accident. In the IR a capture is a shared
+reference to a slot in an enclosing frame, resolved at runtime to the
+nearest live frame of the owning function, and it works only while that
+frame is still on the call stack. MIR preserves that mechanism rather
+than improving it. A capture becomes a descriptor naming the local
+slot in the capturing function and the owning function and variable it
+aliases, flattened by the IR lowerer long before MIR sees it. No heap
+object is created, no frame lifetime is extended, and a nested function
+called after its defining call has returned is still an error in
+waiting, not a supported case that happens to work. When a real backend
+arrives it will have to decide how to represent these shared slots,
+but until then MIR simply refuses to pretend the question is settled.
+
+The MIR validator is stricter than the lowering needs it to be,
+because hand-written or later-generated MIR cannot rely on the lowerer
+having been careful. It checks function metadata, duplicate ids,
+parameters, slots and captures, then the block structure itself:
+blocks are numbered in order, each block is non-empty and ends with
+exactly one terminator, branch and jump targets exist, and the
+successor and predecessor lists agree with the terminators. Operand
+checks follow, including call targets and arity, and finally a
+register analysis assigns a kind to every register and requires that
+every use be defined on all paths reaching it, computed with a
+must-defined analysis over the explicit CFG. A register defined on
+only one side of a branch is not defined after the merge. Unreachable
+blocks are retained, as they are in the IR, and their uses are not
+checked, which is what allows the implicit return after an explicit
+one to survive lowering. The lowerer validates its own output before
+returning it, so a lowering bug surfaces as a lowering failure instead
+of as invalid MIR handed to the next stage.
+
+The limitations are worth stating plainly. MIR is not executed by
+anything yet; there is no MIR interpreter, no register allocator and
+no machine code, so the tests check structure, validation and
+determinism rather than results. All values the lowering produces are
+floating point except the transient integer result of a comparison.
+Slot ids equal variable ids, which is simple but ties the MIR slot
+namespace to the IR's; a future stage that wants denser slots can
+renumber because nothing else depends on the equality except the
+validator's param and capture checks, which use the same convention.
+Locations are copied from IR instructions where available, with the
+same best-effort caveats as IR lowering itself. And MIR has no binary
+serialization of its own. The IR format from the previous task remains
+the persisted form; MIR is a compile-time representation produced from
+it, and if it ever needs to be stored, that will be a new format
+version decision rather than an accident of struct layout.
