@@ -58,6 +58,21 @@ cc -o nob nob.c
 ./nob -t
 ```
 
+To install the compiler and runtime library into a prefix
+(`/usr/local` by default), use the top-level Makefile:
+
+```sh
+make install            # or make install PREFIX=$HOME/.local
+```
+
+This copies `sym` and `symc` to `$PREFIX/bin` and
+`libsymruntime.a` to `$PREFIX/lib`; the driver finds the runtime
+archive next to the executable or in the sibling `lib` directory,
+so installed binaries work from any working directory. Without
+installing, run `build/symc` from the repository root, where it
+finds `build/libsymruntime.a` directly. `SYM_RUNTIME_LIB` can
+point the driver at a runtime archive in a nonstandard location.
+
 `./nob` builds the compiler (`build/sym`, also copied to
 `build/symc`), the runtime static library (`build/libsymruntime.a`,
 compiled from `runtime/sym_runtime.c` with the same C compiler and

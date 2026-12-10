@@ -125,8 +125,9 @@ static char *find_runtime_lib(const SymDriverOptions *options){
     const char *env = getenv("SYM_RUNTIME_LIB");
     if (env && env[0])
         return with_suffix(env, "");
-    const char *candidates[7];
+    const char *candidates[8];
     char exe_candidate[1024];
+    char exe_lib_candidate[1024];
     size_t candidate_count = 0;
     if (options->executable_path && strchr(options->executable_path, '/')){
         const char *slash = strrchr(options->executable_path, '/');
@@ -135,6 +136,11 @@ static char *find_runtime_lib(const SymDriverOptions *options){
             memcpy(exe_candidate, options->executable_path, dir_length);
             strcpy(exe_candidate + dir_length, "/libsymruntime.a");
             candidates[candidate_count++] = exe_candidate;
+        }
+        if (dir_length + 40 < sizeof(exe_lib_candidate)){
+            memcpy(exe_lib_candidate, options->executable_path, dir_length);
+            strcpy(exe_lib_candidate + dir_length, "/../lib/libsymruntime.a");
+            candidates[candidate_count++] = exe_lib_candidate;
         }
     }
     candidates[candidate_count++] = "build/libsymruntime.a";
