@@ -154,6 +154,31 @@ static void test_truncated_buffers(void){
     ir_serialize_free(data);
     ir_module_free(module);
 }
+static void test_bad_magic_version_and_trailing(void){
+    IrModule *module = lower_ok("42");
+    size_t size = 0;
+    unsigned char *data = serialize_ok(module, &size);
+    IrModule *copy = (IrModule *)1;
+    data[0] = 'X';
+    assert(ir_deserialize(data, size, &copy) == IR_SER_INVALID_DATA);
+    assert(copy == NULL);
+    data[0] = 'S';
+    data[4] = 99;
+    copy = (IrModule *)1;
+    assert(ir_deserialize(data, size, &copy) == IR_SER_UNSUPPORTED_VERSION);
+    assert(copy == NULL);
+    data[4] = 1;
+    unsigned char *with_trailing = malloc(size + 1);
+    assert(with_trailing != NULL);
+    memcpy(with_trailing, data, size);
+    with_trailing[size] = 0xFF;
+    copy = (IrModule *)1;
+    assert(ir_deserialize(with_trailing, size + 1, &copy) == IR_SER_INVALID_DATA);
+    assert(copy == NULL);
+    free(with_trailing);
+    ir_serialize_free(data);
+    ir_module_free(module);
+}
 int main(void){
     test_empty_module();
     test_simple_roundtrip_execution();
@@ -161,6 +186,7 @@ int main(void){
     test_recursive_and_capture_roundtrip();
     test_locations_preserved();
     test_truncated_buffers();
+    test_bad_magic_version_and_trailing();
     puts("ir serialization tests passed");
     return 0;
 }
