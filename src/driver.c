@@ -597,24 +597,9 @@ done:
     return status;
 }
 int sym_driver_should_handle(int argc, char **argv){
-    if (argc < 2)
-        return 0;
-    for (int i = 1; i < argc; i++){
-        const char *arg = argv[i];
-        if (strcmp(arg, "--version") == 0 || strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0 ||
-            strcmp(arg, "-c") == 0 || strcmp(arg, "-o") == 0 || strcmp(arg, "-O") == 0 ||
-            strcmp(arg, "--optimize") == 0 || strcmp(arg, "--no-optimize") == 0 ||
-            strcmp(arg, "--object-only") == 0 || strncmp(arg, "--dump-", 7) == 0 ||
-            strncmp(arg, "-o", 2) == 0)
-            return 1;
-        if (arg[0] != '-'){
-            size_t length = strlen(arg);
-            if (length > 4 && strcmp(arg + length - 4, ".sym") == 0)
-                return 1;
-            return 1;
-        }
-    }
-    return 0;
+    (void)argv;
+    /* The REPL takes no arguments; any argument means CLI mode. */
+    return argc >= 2;
 }
 static void print_usage(FILE *stream){
     fprintf(stream,
