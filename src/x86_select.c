@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "x86_select.h"
@@ -215,8 +216,9 @@ static int phys_mapped_vreg_live(const MirAllocatedFunction *function, int physi
     return 0;
 }
 static int choose_live_scratch(const MirAllocatedFunction *function, const MirRegisterPool *pool, const ScratchInfo *scratch, size_t instr_index, MirValueKind kind, const int *excluded, size_t excluded_count){
-    if (!scratch->live_before_all || instr_index >= scratch->live_total)
+    if (!scratch->live_before_all || instr_index >= scratch->live_total){
         return -1;
+    }
     const MirRegisterSet *before = &scratch->live_before_all[instr_index];
     const MirRegisterSet *after = &scratch->live_after_all[instr_index];
     for (size_t p = 0; p < pool->register_count; p++){
@@ -613,11 +615,11 @@ static X86SelectStatus scratch_build(const MirAllocatedFunction *function, const
     }
     return X86_SELECT_OK;
 }
-static int phys_used_by_other_vreg(const MirAllocatedFunction *function, int physical, int exclude_a, int exclude_b){
+static int phys_used_by_other_vreg(const MirAllocatedFunction *function, int physical, int exclude_a, int exclude_b, int exclude_c){
     for (size_t p = 0; p < function->parameter_count; p++){
         const MirAllocatedOperand *operand = &function->parameters[p].location;
         if (operand->kind == MIR_OPERAND_REGISTER && operand->physical_register == physical &&
-            operand->virtual_register != exclude_a && operand->virtual_register != exclude_b)
+            operand->virtual_register != exclude_a && operand->virtual_register != exclude_b && operand->virtual_register != exclude_c)
             return 1;
     }
     for (size_t b = 0; b < function->block_count; b++){
@@ -626,12 +628,12 @@ static int phys_used_by_other_vreg(const MirAllocatedFunction *function, int phy
             const MirAllocatedOperand *operands[3] = {&instruction->destination, &instruction->source1, &instruction->source2};
             for (size_t o = 0; o < 3; o++){
                 if (operands[o]->kind == MIR_OPERAND_REGISTER && operands[o]->physical_register == physical &&
-                    operands[o]->virtual_register != exclude_a && operands[o]->virtual_register != exclude_b)
+                    operands[o]->virtual_register != exclude_a && operands[o]->virtual_register != exclude_b && operands[o]->virtual_register != exclude_c)
                     return 1;
             }
             for (size_t a = 0; a < instruction->argument_count; a++){
                 if (instruction->arguments[a].kind == MIR_OPERAND_REGISTER && instruction->arguments[a].physical_register == physical &&
-                    instruction->arguments[a].virtual_register != exclude_a && instruction->arguments[a].virtual_register != exclude_b)
+                    instruction->arguments[a].virtual_register != exclude_a && instruction->arguments[a].virtual_register != exclude_b && instruction->arguments[a].virtual_register != exclude_c)
                     return 1;
             }
         }
@@ -672,6 +674,38 @@ static X86Mnemonic setcc_for_cmp(BinaryOp op, int floating){
     case BINARY_GT: return floating ? X86_SETA : X86_SETG;
     default: return floating ? X86_SETAE : X86_SETGE;
     }
+}
+static X86SelectStatus emit_two_address(const MirAllocatedFunction *function, const MirRegisterPool *pool, const ScratchInfo *scratch, size_t instr_index, X86BasicBlock *block, const MirAllocatedInstruction *input, X86Mnemonic op, X86Operand destination, X86Operand source1, X86Operand source2){
+    if (destination.reg == source2.reg && source1.reg != destination.reg && source1.virtual_register != source2.virtual_register){
+        int gp_scratch = choose_live_scratch(function, pool, scratch, instr_index, destination.value_kind, (int[]){destination.reg, source1.reg, source2.reg}, 3);
+        if (gp_scratch < 0){
+            /* XCHG swaps destination with source1, after which the
+             * source1 register holds the old destination value, which
+             * is exactly source2 here. That is only safe when source1
+             * is dead after this instruction. */
+            if (scratch->live_after_all && instr_index < scratch->live_total &&
+                !live_set_contains(&scratch->live_after_all[instr_index], source1.virtual_register)){
+                X86SelectStatus exchange_status = emit_binary_reg(block, input, X86_XCHG, destination, source1);
+                if (exchange_status == X86_SELECT_OK){
+                    X86Operand swapped = reg_operand(source1.reg, source1.width_bits, source2.virtual_register, source2.value_kind);
+                    return emit_binary_reg(block, input, op, destination, swapped);
+                }
+                return exchange_status;
+            }
+            return X86_SELECT_NO_TEMP_REGISTER;
+        }
+        X86Operand scratch_op = reg_operand((X86Reg)gp_scratch, destination.width_bits, source2.virtual_register, destination.value_kind);
+        X86SelectStatus status = emit_mov(block, input, destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, scratch_op, source2);
+        if (status == X86_SELECT_OK)
+            status = emit_mov(block, input, destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, destination, source1);
+        if (status == X86_SELECT_OK)
+            status = emit_binary_reg(block, input, op, destination, scratch_op);
+        return status;
+    }
+    X86SelectStatus status = emit_mov(block, input, destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, destination, source1);
+    if (status == X86_SELECT_OK)
+        status = emit_binary_reg(block, input, op, destination, source2);
+    return status;
 }
 static X86SelectStatus select_instruction(const MirAllocatedFunction *function, const MirRegisterPool *pool, const ScratchInfo *scratch, size_t instr_index, X86BasicBlock *out_block, const MirAllocatedInstruction *input){
     X86SelectStatus status = X86_SELECT_OK;
@@ -800,9 +834,9 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
             X86Operand scratch8 = reg_operand((X86Reg)gp_scratch, 8, -1, MIR_VALUE_INT);
             status = emit_binary_reg(out_block, input, X86_XORPS, zero_xmm, zero_xmm);
             if (status == X86_SELECT_OK)
-                status = emit_binary_reg(out_block, input, X86_UCOMISD, source1, zero_xmm);
-            if (status == X86_SELECT_OK)
                 status = emit_binary_reg(out_block, input, X86_XOR, scratch32, scratch32);
+            if (status == X86_SELECT_OK)
+                status = emit_binary_reg(out_block, input, X86_UCOMISD, source1, zero_xmm);
             if (status == X86_SELECT_OK)
                 status = emit_unary(out_block, input, X86_SETE, scratch8);
             if (status == X86_SELECT_OK)
@@ -822,33 +856,36 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
             X86Operand zero_xmm = reg_operand((X86Reg)xmm_scratch, 128, -1, MIR_VALUE_FLOAT);
             X86Operand scratch32 = reg_operand((X86Reg)gp_scratch, 32, -1, MIR_VALUE_INT);
             X86Operand scratch8 = reg_operand((X86Reg)gp_scratch, 8, -1, MIR_VALUE_INT);
-            status = emit_binary_reg(out_block, input, X86_XORPS, zero_xmm, zero_xmm);
-            if (status == X86_SELECT_OK)
-                status = emit_binary_reg(out_block, input, X86_UCOMISD, source1, zero_xmm);
-            if (status == X86_SELECT_OK)
-                status = emit_binary_reg(out_block, input, X86_XOR, scratch32, scratch32);
-            if (status == X86_SELECT_OK)
-                status = emit_unary(out_block, input, X86_SETNE, scratch8);
-            if (status == X86_SELECT_OK)
-                status = emit_binary_reg(out_block, input, X86_CVTSI2SD, destination, scratch32);
-            if (status == X86_SELECT_OK)
-                status = emit_binary_reg(out_block, input, X86_UCOMISD, source2, zero_xmm);
-            if (status == X86_SELECT_OK)
-                status = emit_binary_reg(out_block, input, X86_XOR, scratch32, scratch32);
-            if (status == X86_SELECT_OK)
-                status = emit_unary(out_block, input, X86_SETNE, scratch8);
-            if (status == X86_SELECT_OK)
-                status = emit_binary_reg(out_block, input, X86_CVTSI2SD, zero_xmm, scratch32);
-            if (status == X86_SELECT_OK)
-                status = emit_binary_reg(out_block, input, input->op == MIR_ALLOC_AND ? X86_ANDPD : X86_ORPD, destination, zero_xmm);
+            {
+                X86Operand first = destination.reg == source2.reg ? source2 : source1;
+                X86Operand second = destination.reg == source2.reg ? source1 : source2;
+                status = emit_binary_reg(out_block, input, X86_XORPS, zero_xmm, zero_xmm);
+                if (status == X86_SELECT_OK)
+                    status = emit_binary_reg(out_block, input, X86_XOR, scratch32, scratch32);
+                if (status == X86_SELECT_OK)
+                    status = emit_binary_reg(out_block, input, X86_UCOMISD, first, zero_xmm);
+                if (status == X86_SELECT_OK)
+                    status = emit_unary(out_block, input, X86_SETNE, scratch8);
+                if (status == X86_SELECT_OK)
+                    status = emit_binary_reg(out_block, input, X86_CVTSI2SD, zero_xmm, scratch32);
+                if (status == X86_SELECT_OK)
+                    status = emit_binary_reg(out_block, input, X86_XORPS, destination, destination);
+                if (status == X86_SELECT_OK)
+                    status = emit_binary_reg(out_block, input, X86_XOR, scratch32, scratch32);
+                if (status == X86_SELECT_OK)
+                    status = emit_binary_reg(out_block, input, X86_UCOMISD, second, destination);
+                if (status == X86_SELECT_OK)
+                    status = emit_unary(out_block, input, X86_SETNE, scratch8);
+                if (status == X86_SELECT_OK)
+                    status = emit_binary_reg(out_block, input, X86_CVTSI2SD, destination, scratch32);
+                if (status == X86_SELECT_OK)
+                    status = emit_binary_reg(out_block, input, input->op == MIR_ALLOC_AND ? X86_ANDPD : X86_ORPD, destination, zero_xmm);
+            }
             return status;
         }
         if (destination.value_kind == MIR_VALUE_FLOAT){
             X86Mnemonic op = input->op == MIR_ALLOC_ADD ? X86_ADDSD : input->op == MIR_ALLOC_SUB ? X86_SUBSD : X86_MULSD;
-            status = emit_mov(out_block, input, X86_MOVSD, destination, source1);
-            if (status == X86_SELECT_OK)
-                status = emit_binary_reg(out_block, input, op, destination, source2);
-            return status;
+            return emit_two_address(function, pool, scratch, instr_index, out_block, input, op, destination, source1, source2);
         }
         if (input->op == MIR_ALLOC_AND || input->op == MIR_ALLOC_OR){
             int gp_scratch = choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_INT, (int[]){(int)source1.reg, (int)source2.reg, (int)destination.reg}, 3);
@@ -857,30 +894,36 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
             X86Operand scratch32 = reg_operand((X86Reg)gp_scratch, 32, -1, MIR_VALUE_INT);
             X86Operand scratch64 = reg_operand((X86Reg)gp_scratch, 64, -1, MIR_VALUE_INT);
             X86Operand scratch8 = reg_operand((X86Reg)gp_scratch, 8, -1, MIR_VALUE_INT);
-            X86Mnemonic setcc = input->op == MIR_ALLOC_AND ? X86_SETNE : X86_SETNE;
-            (void)setcc;
-            status = emit_binary_reg(out_block, input, X86_XOR, scratch32, scratch32);
-            if (status == X86_SELECT_OK){
+            {
+                X86Operand first = destination.reg == source2.reg ? source2 : source1;
+                X86Operand second = destination.reg == source2.reg ? source1 : source2;
+                X86Operand dest8 = reg_operand(destination.reg, 8, destination.virtual_register, MIR_VALUE_INT);
                 X86Instruction instruction = make_instruction(X86_TEST, input);
-                instruction.operands[0] = source1;
-                instruction.operands[1] = source1;
+                instruction.operands[0] = first;
+                instruction.operands[1] = first;
                 instruction.operand_count = 2;
                 instruction.width_bits = 64;
                 status = emit(out_block, &instruction);
-            }
-            if (status == X86_SELECT_OK)
-                status = emit_unary(out_block, input, X86_SETNE, scratch8);
-            if (status == X86_SELECT_OK)
-                status = emit_mov(out_block, input, X86_MOV, destination, scratch64);
-            if (status == X86_SELECT_OK)
-                status = emit_binary_reg(out_block, input, X86_XOR, scratch32, scratch32);
-            if (status == X86_SELECT_OK){
-                X86Instruction instruction = make_instruction(X86_TEST, input);
-                instruction.operands[0] = source2;
-                instruction.operands[1] = source2;
-                instruction.operand_count = 2;
-                instruction.width_bits = 64;
-                status = emit(out_block, &instruction);
+                if (status == X86_SELECT_OK){
+                    X86Instruction mov0 = make_instruction(X86_MOV, input);
+                    mov0.operands[0] = destination;
+                    mov0.operands[1] = imm_operand(0);
+                    mov0.operand_count = 2;
+                    mov0.width_bits = 64;
+                    status = emit(out_block, &mov0);
+                }
+                if (status == X86_SELECT_OK)
+                    status = emit_unary(out_block, input, X86_SETNE, dest8);
+                if (status == X86_SELECT_OK)
+                    status = emit_binary_reg(out_block, input, X86_XOR, scratch32, scratch32);
+                if (status == X86_SELECT_OK){
+                    X86Instruction test2 = make_instruction(X86_TEST, input);
+                    test2.operands[0] = second;
+                    test2.operands[1] = second;
+                    test2.operand_count = 2;
+                    test2.width_bits = 64;
+                    status = emit(out_block, &test2);
+                }
             }
             if (status == X86_SELECT_OK)
                 status = emit_unary(out_block, input, X86_SETNE, scratch8);
@@ -888,21 +931,15 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
                 status = emit_binary_reg(out_block, input, input->op == MIR_ALLOC_AND ? X86_AND : X86_OR, destination, scratch64);
             return status;
         }
-        status = emit_mov(out_block, input, X86_MOV, destination, source1);
-        if (status == X86_SELECT_OK)
-            status = emit_binary_reg(out_block, input, input->op == MIR_ALLOC_ADD ? X86_ADD : input->op == MIR_ALLOC_SUB ? X86_SUB : X86_IMUL, destination, source2);
-        return status;
+        return emit_two_address(function, pool, scratch, instr_index, out_block, input, input->op == MIR_ALLOC_ADD ? X86_ADD : input->op == MIR_ALLOC_SUB ? X86_SUB : X86_IMUL, destination, source1, source2);
     case MIR_ALLOC_DIV: {
         if (destination.value_kind == MIR_VALUE_FLOAT){
-            status = emit_mov(out_block, input, X86_MOVSD, destination, source1);
-            if (status == X86_SELECT_OK)
-                status = emit_binary_reg(out_block, input, X86_DIVSD, destination, source2);
-            return status;
+            return emit_two_address(function, pool, scratch, instr_index, out_block, input, X86_DIVSD, destination, source1, source2);
         }
         int source1_vreg = input->source1.virtual_register;
         int dest_vreg = input->destination.virtual_register;
-        if (phys_used_by_other_vreg(function, X86_RAX, source1_vreg, dest_vreg) ||
-            phys_used_by_other_vreg(function, X86_RDX, source1_vreg, dest_vreg))
+        if (phys_used_by_other_vreg(function, X86_RAX, source1_vreg, input->source2.virtual_register, dest_vreg) ||
+            phys_used_by_other_vreg(function, X86_RDX, source1_vreg, input->source2.virtual_register, dest_vreg))
             return X86_SELECT_IMPLICIT_REGISTER_CONFLICT;
         X86Operand divisor = source2;
         if (source2.reg == X86_RAX || source2.reg == X86_RDX){
@@ -959,6 +996,30 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
     }
     case MIR_ALLOC_CMP: {
         int floating = source1.value_kind == MIR_VALUE_FLOAT;
+        if (!floating && (destination.reg == source1.reg || destination.reg == source2.reg)){
+            int gp_scratch = choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_INT, (int[]){(int)destination.reg, (int)source1.reg, (int)source2.reg}, 3);
+            if (gp_scratch < 0)
+                return X86_SELECT_NO_TEMP_REGISTER;
+            X86Operand scratch32 = reg_operand((X86Reg)gp_scratch, 32, destination.virtual_register, MIR_VALUE_INT);
+            X86Operand scratch8 = reg_operand((X86Reg)gp_scratch, 8, destination.virtual_register, MIR_VALUE_INT);
+            X86Operand scratch64 = reg_operand((X86Reg)gp_scratch, 64, destination.virtual_register, MIR_VALUE_INT);
+            status = emit_binary_reg(out_block, input, X86_XOR, scratch32, scratch32);
+            if (status == X86_SELECT_OK)
+                status = emit_binary_reg(out_block, input, X86_CMP, source1, source2);
+            if (status == X86_SELECT_OK)
+                status = emit_unary(out_block, input, setcc_for_cmp(input->binary_op, 0), scratch8);
+            if (status == X86_SELECT_OK){
+                X86Instruction instruction = make_instruction(X86_MOVZX, input);
+                instruction.operands[0] = scratch64;
+                instruction.operands[1] = scratch32;
+                instruction.operand_count = 2;
+                instruction.width_bits = 64;
+                status = emit(out_block, &instruction);
+            }
+            if (status == X86_SELECT_OK)
+                status = emit_mov(out_block, input, X86_MOV, destination, scratch64);
+            return status;
+        }
         X86Operand dest32 = reg_operand(destination.reg, 32, destination.virtual_register, MIR_VALUE_INT);
         X86Operand dest8 = reg_operand(destination.reg, 8, destination.virtual_register, MIR_VALUE_INT);
         status = emit_binary_reg(out_block, input, X86_XOR, dest32, dest32);
@@ -1135,8 +1196,9 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
         out_block->immediate_dominator = function->blocks[b].immediate_dominator;
         out_block->has_return = function->blocks[b].has_return;
         out_block->reachable = function->blocks[b].reachable;
-        for (size_t i = 0; i < function->blocks[b].instruction_count && status == X86_SELECT_OK; i++)
+        for (size_t i = 0; i < function->blocks[b].instruction_count && status == X86_SELECT_OK; i++){
             status = select_instruction(function, pool, &scratch, function->blocks[b].start_index + i, out_block, &function->blocks[b].instructions[i]);
+        }
     }
     scratch_dispose(&scratch);
     if (status != X86_SELECT_OK)

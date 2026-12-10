@@ -11,6 +11,7 @@ const char *x86_mnemonic_name(X86Mnemonic op){
     case X86_MOVSD: return "movsd";
     case X86_MOVD: return "movd";
     case X86_MOVZX: return "movzx";
+    case X86_XCHG: return "xchg";
     case X86_PUSH: return "push";
     case X86_POP: return "pop";
     case X86_ADD: return "add";
@@ -199,7 +200,7 @@ static X86MachineStatus validate_operand(const X86MachineModule *module, const X
                 if (pool->registers[i].id == (int)operand->reg)
                     found = 1;
             }
-            if (!found)
+            if (!found && operand->reg != X86_RAX && operand->reg != X86_XMM0)
                 return X86_MACHINE_INVALID_REGISTER;
         }
         if (is_destination && operand->virtual_register >= 0 && info->reserved)
