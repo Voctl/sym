@@ -679,20 +679,46 @@ static X86SelectStatus emit_two_address(const MirAllocatedFunction *function, co
     if (destination.reg == source2.reg && source1.reg != destination.reg && source1.virtual_register != source2.virtual_register){
         int gp_scratch = choose_live_scratch(function, pool, scratch, instr_index, destination.value_kind, (int[]){destination.reg, source1.reg, source2.reg}, 3);
         if (gp_scratch < 0){
-            /* XCHG swaps destination with source1, after which the
-             * source1 register holds the old destination value, which
-             * is exactly source2 here. That is only safe when source1
-             * is dead after this instruction. */
-            if (scratch->live_after_all && instr_index < scratch->live_total &&
-                !live_set_contains(&scratch->live_after_all[instr_index], source1.virtual_register)){
-                X86SelectStatus exchange_status = emit_binary_reg(block, input, X86_XCHG, destination, source1);
-                if (exchange_status == X86_SELECT_OK){
-                    X86Operand swapped = reg_operand(source1.reg, source1.width_bits, source2.virtual_register, source2.value_kind);
-                    return emit_binary_reg(block, input, op, destination, swapped);
-                }
-                return exchange_status;
+            /* No scratch: park source2 below rsp, load destination
+             * from source1, then operate against the stack slot. */
+            X86Operand stack_slot;
+            memset(&stack_slot, 0, sizeof(stack_slot));
+            stack_slot.kind = X86_OPERAND_MEMORY;
+            stack_slot.reg = (X86Reg)-1;
+            stack_slot.base = X86_RSP;
+            stack_slot.index = (X86Reg)-1;
+            stack_slot.scale = 1;
+            stack_slot.width_bits = destination.width_bits;
+            stack_slot.virtual_register = source2.virtual_register;
+            stack_slot.value_kind = destination.value_kind;
+            X86Instruction sub = make_instruction(X86_SUB, input);
+            sub.operands[0] = reg_operand(X86_RSP, 64, -1, MIR_VALUE_INT);
+            sub.operands[1].kind = X86_OPERAND_IMMEDIATE;
+            sub.operands[1].reg = (X86Reg)-1;
+            sub.operands[1].base = (X86Reg)-1;
+            sub.operands[1].index = (X86Reg)-1;
+            sub.operands[1].width_bits = 64;
+            sub.operands[1].immediate = 8;
+            sub.operands[1].virtual_register = -1;
+            sub.operands[1].value_kind = MIR_VALUE_INT;
+            sub.operand_count = 2;
+            sub.width_bits = 64;
+            X86SelectStatus status = emit(block, &sub);
+            if (status == X86_SELECT_OK)
+                status = emit_mov(block, input, destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, stack_slot, source2);
+            if (status == X86_SELECT_OK)
+                status = emit_mov(block, input, destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, destination, source1);
+            if (status == X86_SELECT_OK)
+                status = emit_binary_reg(block, input, op, destination, stack_slot);
+            if (status == X86_SELECT_OK){
+                X86Instruction add = make_instruction(X86_ADD, input);
+                add.operands[0] = reg_operand(X86_RSP, 64, -1, MIR_VALUE_INT);
+                add.operands[1] = sub.operands[1];
+                add.operand_count = 2;
+                add.width_bits = 64;
+                status = emit(block, &add);
             }
-            return X86_SELECT_NO_TEMP_REGISTER;
+            return status;
         }
         X86Operand scratch_op = reg_operand((X86Reg)gp_scratch, destination.width_bits, source2.virtual_register, destination.value_kind);
         X86SelectStatus status = emit_mov(block, input, destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, scratch_op, source2);
