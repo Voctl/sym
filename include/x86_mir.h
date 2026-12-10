@@ -110,7 +110,7 @@ typedef struct {
     X86Operand operands[3];
     size_t operand_count;
     int width_bits;
-    X86Reg implicit_registers[4];
+    X86Reg implicit_registers[32];
     size_t implicit_count;
     char *symbol;
     int function_id;
