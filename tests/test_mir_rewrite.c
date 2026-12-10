@@ -274,9 +274,144 @@ static void test_one_spilled_operand(void){
     mir_allocation_free(allocation);
     mir_module_free(module);
 }
+static MirAllocation *manual_allocation(const MirVRegAssignment *assignments, size_t count){
+    MirAllocation *allocation = calloc(1, sizeof(*allocation));
+    assert(allocation != NULL);
+    allocation->functions = calloc(1, sizeof(*allocation->functions));
+    assert(allocation->functions != NULL);
+    allocation->function_count = 1;
+    allocation->functions[0].function_id = 0;
+    allocation->functions[0].assignments = malloc(count * sizeof(*assignments));
+    assert(allocation->functions[0].assignments != NULL);
+    memcpy(allocation->functions[0].assignments, assignments, count * sizeof(*assignments));
+    allocation->functions[0].assignment_count = count;
+    return allocation;
+}
+static MirModule *make_chain(void){
+    MirModule *module = hand_module(1);
+    MirFunction *function = hand_function(module, 0, "main", MIR_VALUE_INT);
+    MirBasicBlock *block = hand_block(function, 6);
+    hand_instr(block, 0, MIR_CONST_INT, 0, -1, -1);
+    block->instructions[0].int_value = 3;
+    hand_instr(block, 1, MIR_CONST_INT, 1, -1, -1);
+    block->instructions[1].int_value = 4;
+    hand_instr(block, 2, MIR_ADD, 2, 0, 1);
+    block->instructions[2].kind = MIR_VALUE_INT;
+    hand_instr(block, 3, MIR_ADD, 3, 2, 0);
+    block->instructions[3].kind = MIR_VALUE_INT;
+    hand_instr(block, 4, MIR_ADD, 4, 3, 1);
+    block->instructions[4].kind = MIR_VALUE_INT;
+    hand_instr(block, 5, MIR_RETURN, -1, 4, -1);
+    hand_finalize(function);
+    return module;
+}
+static const MirAllocatedOperand *find_alloc_dest(MirAllocatedModule *module, int vreg, size_t *block_index, size_t *instr_index){
+    for (size_t f = 0; f < module->function_count; f++){
+        for (size_t b = 0; b < module->functions[f].block_count; b++){
+            for (size_t i = 0; i < module->functions[f].blocks[b].instruction_count; i++){
+                const MirAllocatedInstruction *instruction = &module->functions[f].blocks[b].instructions[i];
+                if (instruction->destination.virtual_register == vreg && instruction->op != MIR_ALLOC_RELOAD && instruction->op != MIR_ALLOC_SPILL_STORE){
+                    *block_index = b;
+                    *instr_index = i;
+                    return &instruction->destination;
+                }
+            }
+        }
+    }
+    return NULL;
+}
+static void test_multiple_spilled_operands(void){
+    MirModule *module = make_chain();
+    MirVRegAssignment assignments[] = {
+        {0, MIR_VALUE_INT, MIR_LOCATION_SPILL, -1, 0},
+        {1, MIR_VALUE_INT, MIR_LOCATION_SPILL, -1, 1},
+        {2, MIR_VALUE_INT, MIR_LOCATION_REGISTER, 10, -1},
+        {3, MIR_VALUE_INT, MIR_LOCATION_SPILL, -1, 2},
+        {4, MIR_VALUE_INT, MIR_LOCATION_SPILL, -1, 0}
+    };
+    MirAllocation *allocation = manual_allocation(assignments, 5);
+    MirPhysicalRegister pool_regs[] = {{10, MIR_VALUE_INT}, {11, MIR_VALUE_INT}};
+    MirRegisterPool pool = {pool_regs, 2};
+    assert(mir_allocation_validate(module, &pool, allocation) == MIR_ALLOC_OK);
+    MirAllocatedModule *allocated = rewrite_ok(module, &pool, allocation);
+    size_t block_index = 0;
+    size_t instr_index = 0;
+    const MirAllocatedOperand *dest4 = find_alloc_dest(allocated, 4, &block_index, &instr_index);
+    assert(dest4 != NULL);
+    const MirAllocatedBlock *block = &allocated->functions[0].blocks[block_index];
+    const MirAllocatedInstruction *add4 = &block->instructions[instr_index];
+    assert(block->instructions[instr_index - 1].op == MIR_ALLOC_RELOAD);
+    assert(block->instructions[instr_index - 2].op == MIR_ALLOC_RELOAD);
+    assert(block->instructions[instr_index - 2].source1.spill_slot == 2);
+    assert(block->instructions[instr_index - 1].source1.spill_slot == 1);
+    assert(add4->source1.physical_register != add4->source2.physical_register);
+    assert(add4->destination.physical_register == add4->source1.physical_register);
+    assert(block->instructions[instr_index + 1].op == MIR_ALLOC_SPILL_STORE);
+    assert(block->instructions[instr_index + 1].destination.spill_slot == 0);
+    size_t slot0_stores = 0;
+    for (size_t i = 0; i < block->instruction_count; i++){
+        if (block->instructions[i].op == MIR_ALLOC_SPILL_STORE && block->instructions[i].destination.spill_slot == 0)
+            slot0_stores++;
+    }
+    assert(slot0_stores == 2);
+    mir_allocated_free(allocated);
+    mir_allocation_free(allocation);
+    mir_module_free(module);
+}
+static void test_repeated_use_same_spilled_register(void){
+    MirModule *module = hand_module(1);
+    MirFunction *function = hand_function(module, 0, "main", MIR_VALUE_INT);
+    MirBasicBlock *block = hand_block(function, 3);
+    hand_instr(block, 0, MIR_CONST_INT, 0, -1, -1);
+    block->instructions[0].int_value = 21;
+    hand_instr(block, 1, MIR_ADD, 1, 0, 0);
+    block->instructions[1].kind = MIR_VALUE_INT;
+    hand_instr(block, 2, MIR_RETURN, -1, 1, -1);
+    hand_finalize(function);
+    MirVRegAssignment assignments[] = {
+        {0, MIR_VALUE_INT, MIR_LOCATION_SPILL, -1, 0},
+        {1, MIR_VALUE_INT, MIR_LOCATION_REGISTER, 10, -1}
+    };
+    MirAllocation *allocation = manual_allocation(assignments, 2);
+    MirPhysicalRegister pool_regs[] = {{10, MIR_VALUE_INT}, {11, MIR_VALUE_INT}};
+    MirRegisterPool pool = {pool_regs, 2};
+    assert(mir_allocation_validate(module, &pool, allocation) == MIR_ALLOC_OK);
+    MirAllocatedModule *allocated = rewrite_ok(module, &pool, allocation);
+    assert(count_alloc_op(allocated, MIR_ALLOC_RELOAD) == 1);
+    const MirAllocatedInstruction *add = find_alloc_op(allocated, MIR_ALLOC_ADD);
+    assert(add != NULL);
+    assert(add->source1.physical_register == add->source2.physical_register);
+    assert(add->source1.physical_register == 10);
+    assert(add->destination.physical_register == 10);
+    mir_allocated_free(allocated);
+    mir_allocation_free(allocation);
+    mir_module_free(module);
+}
+static void test_no_temp_register(void){
+    MirModule *module = make_chain();
+    MirVRegAssignment assignments[] = {
+        {0, MIR_VALUE_INT, MIR_LOCATION_SPILL, -1, 0},
+        {1, MIR_VALUE_INT, MIR_LOCATION_SPILL, -1, 1},
+        {2, MIR_VALUE_INT, MIR_LOCATION_REGISTER, 10, -1},
+        {3, MIR_VALUE_INT, MIR_LOCATION_SPILL, -1, 2},
+        {4, MIR_VALUE_INT, MIR_LOCATION_SPILL, -1, 0}
+    };
+    MirAllocation *allocation = manual_allocation(assignments, 5);
+    MirPhysicalRegister pool_regs[] = {{10, MIR_VALUE_INT}};
+    MirRegisterPool pool = {pool_regs, 1};
+    assert(mir_allocation_validate(module, &pool, allocation) == MIR_ALLOC_OK);
+    MirAllocatedModule *allocated = (MirAllocatedModule *)1;
+    assert(mir_rewrite_allocate(module, &pool, allocation, &allocated) == MIR_REWRITE_NO_TEMP_REGISTER);
+    assert(allocated == NULL);
+    mir_allocation_free(allocation);
+    mir_module_free(module);
+}
 int main(void){
     test_no_spill_rewrite();
     test_one_spilled_operand();
+    test_multiple_spilled_operands();
+    test_repeated_use_same_spilled_register();
+    test_no_temp_register();
     puts("mir rewrite tests passed");
     return 0;
 }
