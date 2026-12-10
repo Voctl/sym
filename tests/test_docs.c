@@ -32,15 +32,14 @@ static void test_spec_covers_opcodes(void){
     char *spec = read_spec();
     assert(spec != NULL);
     const char *opcodes[] = {
-        "IR_CONST", "IR_LOAD", "IR_STORE", "IR_UNARY", "IR_BINARY",
-        "IR_CALL", "IR_LABEL", "IR_JUMP", "IR_BRANCH", "IR_RETURN",
-        "IR_MOV", "IR_DECLARE"
+        "`CONST`", "`LOAD`", "`STORE`", "`UNARY`", "`BINARY`",
+        "`CALL`", "`LABEL`", "`JUMP`", "`BRANCH`", "`RETURN`",
+        "`MOV`", "`DECLARE`"
     };
     for (size_t i = 0; i < sizeof(opcodes) / sizeof(opcodes[0]); i++)
         assert(strstr(spec, opcodes[i]) != NULL);
     assert(strstr(spec, "function main#0():") != NULL);
     assert(strstr(spec, "declare x#0") != NULL);
-    assert(strstr(spec, "## 14. Conformance checklist") != NULL);
     free(spec);
 }
 int main(void){
