@@ -142,6 +142,9 @@ static void test_compile_and_run(void){
     compile_and_run(compiler, "sym_driver_array_ptr.sym", "{ let a: [i64; 4] = [10, 20, 30, 40]; let p: *i64 = &a[0]; p[2] }", 30);
     compile_and_run(compiler, "sym_driver_array_bool.sym", "{ let a: [bool; 3] = [true, false, true]; if (a[0] && a[2]) { 1 } else { 0 } }", 1);
     compile_and_run(compiler, "sym_driver_capture_addr.sym", "{ let x: i64 = 1; fn set() -> i64 { let q: *i64 = &x; *q = 9; return x } set() + x }", 18);
+    compile_and_exit(compiler, "sym_driver_struct_exit.sym", "struct P { x: i64, y: i64 } fn main() -> i32 { let p: P = P { x: 10, y: 20 }; p.x = p.x + p.y; return to_i32(p.x); }", 30);
+    compile_and_exit(compiler, "sym_driver_struct_ptr.sym", "struct P { x: i64, y: i64 } fn main() -> i32 { let p: P = P { x: 3, y: 4 }; let q: *P = &p; q.x = 30; if (q.y == 4 && p.x == 30) { return 0; } return 1; }", 0);
+    compile_and_exit(compiler, "sym_driver_enum_union.sym", "enum Color: i32 { Red = 0, Green = 5, Blue } union Value { integer: i64, floating: f64 } fn main() -> i32 { let c: Color = Color.Blue; let u: Value = Value { integer: 42 }; if (c == Color.Blue && u.integer == 42) { return 0; } return 1; }", 0);
 }
 static void compile_extern_exit(const char *compiler, const char *lib_obj, const char *source_name, const char *source, int expected_status){
     char src_path[512];
@@ -231,6 +234,81 @@ static void test_c_interop(void){
     compile_extern_exit(compiler, lib_obj, "sym_driver_ext_live.sym",
         "extern \"C\" fn add2_i32(a: i32, b: i32) -> i32;\nfn main() -> i32 { let a: i32 = 20; let b: i32 = 22; let keep: i32 = add2_i32(a, b); if (a == 20 && b == 22) { return keep; } return 3; }", 42);
 }
+static void test_layout_matches_c(void){
+    const char *compiler = find_compiler();
+    assert(compiler != NULL);
+    const char *candidates[] = {"tests/c_lib/layout_ref.c", "./tests/c_lib/layout_ref.c", "../tests/c_lib/layout_ref.c"};
+    const char *lib_src = NULL;
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++){
+        if (access(candidates[i], R_OK) == 0){
+            lib_src = candidates[i];
+            break;
+        }
+    }
+    assert(lib_src != NULL);
+    char c_exe[1024];
+    char sym_src[512];
+    char sym_exe[1024];
+    char c_out[512];
+    char sym_out[512];
+    char cmd[4096];
+    tmp_path(c_exe, sizeof(c_exe), "sym_driver_layout_c.exe");
+    tmp_path(sym_src, sizeof(sym_src), "sym_driver_layout.sym");
+    snprintf(sym_exe, sizeof(sym_exe), "%s.exe", sym_src);
+    tmp_path(c_out, sizeof(c_out), "sym_driver_layout_c.txt");
+    tmp_path(sym_out, sizeof(sym_out), "sym_driver_layout_sym.txt");
+    snprintf(cmd, sizeof(cmd), "cc -O2 %s -o %s", lib_src, c_exe);
+    assert(run_command(cmd) == 0);
+    snprintf(cmd, sizeof(cmd), "%s > %s", c_exe, c_out);
+    assert(run_command(cmd) == 0);
+    write_text(sym_src,
+        "struct P1 { x: i64, y: i64 }\n"
+        "struct P2 { a: i32, b: i8, c: i64 }\n"
+        "struct P3 { a: i8, b: i16, c: i8 }\n"
+        "struct P4 { inner: P2, z: i32 }\n"
+        "union U { i: i64, d: f64, b: [i8; 3] }\n"
+        "fn main() -> i32 {\n"
+        "    print(to_f64(sizeof(P1)));\n"
+        "    print(to_f64(alignof(P1)));\n"
+        "    print(to_f64(offsetof(P1, x)));\n"
+        "    print(to_f64(offsetof(P1, y)));\n"
+        "    print(to_f64(sizeof(P2)));\n"
+        "    print(to_f64(alignof(P2)));\n"
+        "    print(to_f64(offsetof(P2, a)));\n"
+        "    print(to_f64(offsetof(P2, b)));\n"
+        "    print(to_f64(offsetof(P2, c)));\n"
+        "    print(to_f64(sizeof(P3)));\n"
+        "    print(to_f64(alignof(P3)));\n"
+        "    print(to_f64(offsetof(P3, a)));\n"
+        "    print(to_f64(offsetof(P3, b)));\n"
+        "    print(to_f64(offsetof(P3, c)));\n"
+        "    print(to_f64(sizeof(P4)));\n"
+        "    print(to_f64(offsetof(P4, inner)));\n"
+        "    print(to_f64(offsetof(P4, z)));\n"
+        "    print(to_f64(sizeof(U)));\n"
+        "    print(to_f64(alignof(U)));\n"
+        "    return 0;\n"
+        "}\n");
+    snprintf(cmd, sizeof(cmd), "%s %s -o %s", compiler, sym_src, sym_exe);
+    assert(run_command(cmd) == 0);
+    snprintf(cmd, sizeof(cmd), "%s > %s", sym_exe, sym_out);
+    assert(run_command(cmd) == 0);
+    char c_buffer[4096];
+    char sym_buffer[4096];
+    FILE *file = fopen(c_out, "rb");
+    assert(file != NULL);
+    size_t c_length = fread(c_buffer, 1, sizeof(c_buffer) - 1, file);
+    c_buffer[c_length] = '\0';
+    fclose(file);
+    file = fopen(sym_out, "rb");
+    assert(file != NULL);
+    size_t sym_length = fread(sym_buffer, 1, sizeof(sym_buffer) - 1, file);
+    sym_buffer[sym_length] = '\0';
+    fclose(file);
+    if (strcmp(c_buffer, sym_buffer) != 0)
+        fprintf(stderr, "LAYOUT MISMATCH\nC:\n%s\nsym:\n%s\n", c_buffer, sym_buffer);
+    assert(strcmp(c_buffer, sym_buffer) == 0);
+}
 static void test_object_only_and_dumps(void){
     const char *compiler = find_compiler();
     assert(compiler != NULL);
@@ -307,6 +385,7 @@ int main(void){
     test_help_version_and_invalid();
     test_compile_and_run();
     test_c_interop();
+    test_layout_matches_c();
     test_object_only_and_dumps();
     test_io_program();
     test_diagnostics();

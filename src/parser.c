@@ -25,6 +25,7 @@ static int match(Parser *parser, TokenKind kind){
 }
 
 void parser_init(Parser *parser, Lexer *lexer){
+    sym_types_reset();
     parser->lexer = lexer;
     parser->error_line = 0;
     parser->error_column = 0;
@@ -69,6 +70,7 @@ static Stmt *located_stmt(Stmt *stmt, Token token){
 }
 
 static Expr *parse_primary(Parser *parser);
+static int parse_type_ref(Parser *parser, SymTypeRef *out);
 static Stmt *parse_block(Parser *parser);
 static Expr *parse_power(Parser *parser);
 static Expr *parse_unary(Parser *parser);
@@ -126,8 +128,103 @@ static Expr *parse_primary(Parser *parser){
     if (match(parser, TOKEN_FALSE))
         return located_expr(expr_bool(0), token);
     if (match(parser, TOKEN_IDENT)){
+        /* Layout inspection forms: sizeof(T), alignof(T), offsetof(T, f). */
+        {
+            int mode = -1;
+            if (token.length == 6 && memcmp(token.start, "sizeof", 6) == 0)
+                mode = 0;
+            else if (token.length == 7 && memcmp(token.start, "alignof", 7) == 0)
+                mode = 1;
+            else if (token.length == 8 && memcmp(token.start, "offsetof", 8) == 0)
+                mode = 2;
+            if (mode >= 0 && check(parser, TOKEN_LPAREN)){
+                advance(parser);
+                SymTypeRef query_type = sym_type_ref_scalar(SYM_TYPE_INVALID);
+                if (!parse_type_ref(parser, &query_type))
+                    return NULL;
+                Token field_token;
+                const char *field_name = NULL;
+                size_t field_length = 0;
+                if (mode == 2){
+                    if (!match(parser, TOKEN_COMMA) || !check(parser, TOKEN_IDENT)){
+                        set_error_expected(parser, "',' and field name");
+                        return NULL;
+                    }
+                    field_token = parser->current;
+                    field_name = field_token.start;
+                    field_length = field_token.length;
+                    advance(parser);
+                }
+                if (!match(parser, TOKEN_RPAREN)){
+                    set_error_expected(parser, "')'");
+                    return NULL;
+                }
+                return located_expr(expr_type_size(query_type, mode, field_name, field_length), token);
+            }
+        }
         if (match(parser, TOKEN_LPAREN))
             return parse_call(parser, token);
+        /* Struct/union initialization: Name { f: e, ... } when Name
+         * is a declared aggregate type. */
+        {
+            int nominal_id = sym_types_find(token.start, token.length);
+            const SymNominal *entry = nominal_id >= 0 ? sym_types_nominal(nominal_id) : NULL;
+            if (entry && entry->defined && !entry->is_enum && check(parser, TOKEN_LBRACE)){
+                advance(parser);
+                char **field_names = NULL;
+                Expr **values = NULL;
+                size_t count = 0;
+                if (!check(parser, TOKEN_RBRACE)){
+                    while (1){
+                        if (!check(parser, TOKEN_IDENT))
+                            goto init_fail;
+                        Token field_token = parser->current;
+                        advance(parser);
+                        if (!match(parser, TOKEN_COLON))
+                            goto init_fail;
+                        Expr *value = parser_parse_expression(parser);
+                        if (!value)
+                            goto init_fail;
+                        char *field_name = malloc(field_token.length + 1);
+                        if (!field_name){
+                            expr_free(value);
+                            goto init_fail;
+                        }
+                        memcpy(field_name, field_token.start, field_token.length);
+                        field_name[field_token.length] = '\0';
+                        char **name_items = realloc(field_names, (count + 1) * sizeof(*field_names));
+                        Expr **value_items = name_items ? realloc(values, (count + 1) * sizeof(*values)) : NULL;
+                        if (!name_items || !value_items){
+                            free(field_name);
+                            expr_free(value);
+                            free(name_items ? name_items : field_names);
+                            goto init_fail;
+                        }
+                        field_names = name_items;
+                        values = value_items;
+                        field_names[count] = field_name;
+                        values[count] = value;
+                        count++;
+                        if (!match(parser, TOKEN_COMMA))
+                            break;
+                        if (check(parser, TOKEN_RBRACE))
+                            break;
+                    }
+                }
+                if (!match(parser, TOKEN_RBRACE))
+                    goto init_fail;
+                return located_expr(expr_struct_init(nominal_id, field_names, values, count), token);
+            init_fail:
+                set_error_expected(parser, "'}'");
+                for (size_t i = 0; i < count; i++){
+                    free(field_names[i]);
+                    expr_free(values[i]);
+                }
+                free(field_names);
+                free(values);
+                return NULL;
+            }
+        }
         return located_expr(expr_symbol(token.start, token.length), token);
     }
     if (match(parser, TOKEN_LBRACKET)){
@@ -176,7 +273,25 @@ static Expr *parse_postfix(Parser *parser){
     Expr *base = parse_primary(parser);
     if (!base)
         return NULL;
-    while (check(parser, TOKEN_LBRACKET)){
+    while (check(parser, TOKEN_LBRACKET) || check(parser, TOKEN_DOT)){
+        if (check(parser, TOKEN_DOT)){
+            Token dot = parser->current;
+            advance(parser);
+            if (!check(parser, TOKEN_IDENT)){
+                set_error_expected(parser, "field name");
+                expr_free(base);
+                return NULL;
+            }
+            Token field_token = parser->current;
+            advance(parser);
+            Expr *fielded = located_expr(expr_field(base, field_token.start, field_token.length), dot);
+            if (!fielded){
+                expr_free(base);
+                return NULL;
+            }
+            base = fielded;
+            continue;
+        }
         Token bracket = parser->current;
         advance(parser);
         Expr *index = parser_parse_expression(parser);
@@ -417,15 +532,44 @@ static int parse_type_ref(Parser *parser, SymTypeRef *out){
             advance(parser);
         }
         SymType pointee = SYM_TYPE_INVALID;
-        if (!parse_scalar_type_name(parser, &pointee))
-            return 0;
-        *out = sym_type_ref_pointer(pointee, pointee_const);
-        return 1;
+        if (check(parser, TOKEN_IDENT)){
+            SymType maybe = sym_type_from_name(parser->current.start, parser->current.length);
+            if (maybe != SYM_TYPE_INVALID){
+                pointee = maybe;
+                advance(parser);
+                *out = sym_type_ref_pointer(pointee, pointee_const);
+                return 1;
+            }
+            Token name_token = parser->current;
+            int nominal_id = sym_types_find_or_create(name_token.start, name_token.length);
+            if (nominal_id < 0)
+                return 0;
+            advance(parser);
+            *out = sym_type_ref_pointer_nominal(nominal_id, pointee_const);
+            return 1;
+        }
+        set_error_expected(parser, "type name");
+        return 0;
     }
     if (match(parser, TOKEN_LBRACKET)){
         SymType element = SYM_TYPE_INVALID;
-        if (!parse_scalar_type_name(parser, &element))
+        int elem_nominal = -1;
+        if (check(parser, TOKEN_IDENT)){
+            SymType maybe = sym_type_from_name(parser->current.start, parser->current.length);
+            if (maybe != SYM_TYPE_INVALID){
+                element = maybe;
+                advance(parser);
+            } else {
+                Token name_token = parser->current;
+                elem_nominal = sym_types_find_or_create(name_token.start, name_token.length);
+                if (elem_nominal < 0)
+                    return 0;
+                advance(parser);
+            }
+        } else {
+            set_error_expected(parser, "type name");
             return 0;
+        }
         if (!match(parser, TOKEN_SEMICOLON)){
             set_error_expected(parser, "';' in array type");
             return 0;
@@ -455,15 +599,29 @@ static int parse_type_ref(Parser *parser, SymTypeRef *out){
             set_error_expected(parser, "']' in array type");
             return 0;
         }
-        *out = sym_type_ref_array(element, length);
+        *out = elem_nominal >= 0 ? sym_type_ref_array_nominal(elem_nominal, length) : sym_type_ref_array(element, length);
         return 1;
     }
     {
-        SymType scalar = SYM_TYPE_INVALID;
-        if (!parse_scalar_type_name(parser, &scalar))
+        SymType scalar = sym_type_from_name(parser->current.start, parser->current.length);
+        if (scalar != SYM_TYPE_INVALID){
+            advance(parser);
+            *out = sym_type_ref_scalar(scalar);
+            return 1;
+        }
+        if (!check(parser, TOKEN_IDENT)){
+            set_error_expected(parser, "type name");
             return 0;
-        *out = sym_type_ref_scalar(scalar);
-        return 1;
+        }
+        {
+            Token name_token = parser->current;
+            int nominal_id = sym_types_find_or_create(name_token.start, name_token.length);
+            if (nominal_id < 0)
+                return 0;
+            advance(parser);
+            *out = sym_type_ref_nominal(nominal_id);
+            return 1;
+        }
     }
 }
 static Stmt *parse_function(Parser *parser){
@@ -645,6 +803,123 @@ fail:
     free_parameters(parameters, count);
     return NULL;
 }
+static Stmt *parse_aggregate_decl(Parser *parser, int is_union, int is_enum){
+    Token name = parser->current;
+    if (!match(parser, TOKEN_IDENT)){
+        set_error_expected(parser, "identifier");
+        return NULL;
+    }
+    SymType underlying = SYM_TYPE_INVALID;
+    if (is_enum && match(parser, TOKEN_COLON)){
+        if (!parse_scalar_type_name(parser, &underlying))
+            return NULL;
+    }
+    if (!match(parser, TOKEN_LBRACE)){
+        set_error_expected(parser, "'{'");
+        return NULL;
+    }
+    SymField *fields = NULL;
+    size_t count = 0;
+    int64_t next_discriminant = 0;
+    while (!check(parser, TOKEN_RBRACE) && !check(parser, TOKEN_EOF)){
+        if (!check(parser, TOKEN_IDENT)){
+            set_error_expected(parser, "field name");
+            goto agg_fail;
+        }
+        Token field_token = parser->current;
+        advance(parser);
+        SymField field;
+        memset(&field, 0, sizeof(field));
+        field.name = malloc(field_token.length + 1);
+        if (!field.name)
+            goto agg_fail;
+        memcpy(field.name, field_token.start, field_token.length);
+        field.name[field_token.length] = '\0';
+        field.type = sym_type_ref_scalar(SYM_TYPE_INVALID);
+        field.discriminant = next_discriminant;
+        if (is_enum){
+            if (match(parser, TOKEN_ASSIGN)){
+                int negative = match(parser, TOKEN_MINUS);
+                if (!check(parser, TOKEN_NUMBER)){
+                    free(field.name);
+                    set_error_expected(parser, "integer discriminant");
+                    goto agg_fail;
+                }
+                Token number = parser->current;
+                uint64_t magnitude = 0;
+                int overflow = 0;
+                for (size_t i = 0; i < number.length; i++){
+                    char ch = number.start[i];
+                    if (ch < '0' || ch > '9'){ overflow = 1; break; }
+                    unsigned digit = (unsigned)(ch - '0');
+                    if (magnitude > (UINT64_MAX - digit) / 10)
+                        overflow = 1;
+                    else
+                        magnitude = magnitude * 10 + digit;
+                }
+                if (overflow){
+                    free(field.name);
+                    set_error_expected(parser, "integer discriminant");
+                    goto agg_fail;
+                }
+                advance(parser);
+                field.discriminant = negative ? -(int64_t)magnitude : (int64_t)magnitude;
+            }
+            next_discriminant = field.discriminant + 1;
+        } else {
+            if (!match(parser, TOKEN_COLON)){
+                free(field.name);
+                set_error_expected(parser, "':'");
+                goto agg_fail;
+            }
+            if (!parse_type_ref(parser, &field.type)){
+                free(field.name);
+                goto agg_fail;
+            }
+        }
+        if (count >= SIZE_MAX / sizeof(*fields)){
+            free(field.name);
+            goto agg_fail;
+        }
+        SymField *items = realloc(fields, (count + 1) * sizeof(*fields));
+        if (!items){
+            free(field.name);
+            goto agg_fail;
+        }
+        fields = items;
+        fields[count++] = field;
+        if (!match(parser, TOKEN_COMMA))
+            break;
+        if (check(parser, TOKEN_RBRACE))
+            break;
+    }
+    if (!match(parser, TOKEN_RBRACE)){
+        set_error_expected(parser, "'}'");
+        goto agg_fail;
+    }
+    {
+        int nominal_id = sym_types_find_or_create(name.start, name.length);
+        if (nominal_id < 0)
+            goto agg_fail;
+        if (!sym_types_define(nominal_id, is_union, is_enum, underlying, fields, count))
+            goto agg_fail;
+        fields = NULL;
+        Stmt *stmt = located_stmt(stmt_aggregate_decl(name.start, name.length, nominal_id, is_union, is_enum, underlying), name);
+        if (!stmt)
+            goto agg_fail_no_fields;
+        match(parser, TOKEN_SEMICOLON);
+        return stmt;
+    }
+agg_fail_no_fields:
+    free(fields);
+    return NULL;
+agg_fail:
+    set_error(parser, "malformed aggregate declaration");
+    for (size_t i = 0; i < count; i++)
+        free(fields[i].name);
+    free(fields);
+    return NULL;
+}
 /* Block statement: { statement* } */
 static Stmt *parse_block(Parser *parser){
     Token token = parser->current;
@@ -795,6 +1070,12 @@ Stmt *parser_parse_statement(Parser *parser){
         advance(parser);
         return parse_if(parser, token);
     }
+    if (match(parser, TOKEN_STRUCT))
+        return parse_aggregate_decl(parser, 0, 0);
+    if (match(parser, TOKEN_UNION))
+        return parse_aggregate_decl(parser, 1, 0);
+    if (match(parser, TOKEN_ENUM))
+        return parse_aggregate_decl(parser, 0, 1);
     if (match(parser, TOKEN_EXTERN))
         return parse_extern(parser);
     if (match(parser, TOKEN_FN))
@@ -875,6 +1156,29 @@ Stmt *parser_parse_statement(Parser *parser){
         expr->as.index.base = NULL;
         expr->as.index.index = NULL;
         expr_free(expr);
+        match(parser, TOKEN_SEMICOLON);
+        return assign;
+    }
+    if (expr->kind == EXPR_FIELD && check(parser, TOKEN_ASSIGN)){
+        advance(parser);
+        Expr *value = parser_parse_expression(parser);
+        if (!value){
+            expr_free(expr);
+            return NULL;
+        }
+        Stmt *assign = stmt_assign_field(expr->as.field.base, expr->as.field.field, strlen(expr->as.field.field), value);
+        if (assign){
+            assign->line = expr->line;
+            assign->column = expr->column;
+            expr->as.field.base = NULL;
+            free(expr->as.field.field);
+            expr->as.field.field = NULL;
+        }
+        expr_free(expr);
+        if (!assign){
+            expr_free(value);
+            return NULL;
+        }
         match(parser, TOKEN_SEMICOLON);
         return assign;
     }

@@ -21,10 +21,24 @@ static Stmt *parse_stmt(const char *source){
     Parser parser;
     lexer_init(&lexer, source);
     parser_init(&parser, &lexer);
-    Stmt *stmt = parser_parse_statement(&parser);
-    assert(stmt != NULL);
-    assert(parser.current.kind == TOKEN_EOF);
-    return stmt;
+    Stmt **items = NULL;
+    size_t count = 0;
+    while (parser.current.kind != TOKEN_EOF){
+        Stmt *next = parser_parse_statement(&parser);
+        assert(next != NULL);
+        items = realloc(items, (count + 1) * sizeof(*items));
+        assert(items != NULL);
+        items[count++] = next;
+    }
+    assert(count > 0);
+    if (count == 1){
+        Stmt *only = items[0];
+        free(items);
+        return only;
+    }
+    Stmt *block = stmt_block(items, count);
+    assert(block != NULL);
+    return block;
 }
 static void check_typecheck(const char *source, TypecheckStatus expected){
     Stmt *stmt = parse_stmt(source);
@@ -143,6 +157,22 @@ static void test_typechecking(void){
     check_typecheck("{ fn f(a: [i64; 2]) -> i64 { return a[0] } f([1, 2]) }", TYPECHECK_UNSUPPORTED_TYPE);
     check_typecheck("{ let x: i64 = 1; let p: *i64 = &x; p + 1 }", TYPECHECK_TYPE_MISMATCH);
     check_typecheck("{ let a: [i64; 3] = [10, 20, 30]; let p: *i64 = &a[0]; p[2] }", TYPECHECK_OK);
+    /* Structs, enums, unions. */
+    check_typecheck("struct P { x: i64, y: i64 } fn main() -> i32 { let p: P = P { x: 1, y: 2 }; return to_i32(p.x); }", TYPECHECK_OK);
+    check_typecheck("struct P { x: i64, x: i64 } fn main() -> i32 { return 0; }", TYPECHECK_INVALID_EXPRESSION);
+    check_typecheck("struct P { x: i64, y: i64 } fn main() -> i32 { let p: P = P { x: 1 }; return 0; }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("struct P { x: i64, y: i64 } fn main() -> i32 { let p: P = P { x: 1, z: 2 }; return 0; }", TYPECHECK_UNDEFINED_VARIABLE);
+    check_typecheck("struct P { x: i64, y: i64 } fn main() -> i32 { let p: P = P { x: 1, x: 2, y: 3 }; return 0; }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("struct P { x: i64 } fn main() -> i32 { let p: P = P { x: 1 }; return to_i32(p.z); }", TYPECHECK_UNDEFINED_VARIABLE);
+    check_typecheck("struct Node { next: *Node, v: i64 } fn main() -> i32 { return 0; }", TYPECHECK_OK);
+    check_typecheck("struct Bad { inner: Bad } fn main() -> i32 { return 0; }", TYPECHECK_UNSUPPORTED_TYPE);
+    check_typecheck("enum Color: i32 { Red = 0, Green = 5, Blue } fn main() -> i32 { let c: Color = Color.Blue; return to_i32(c); }", TYPECHECK_OK);
+    check_typecheck("enum Color: i32 { Red, Red } fn main() -> i32 { return 0; }", TYPECHECK_INVALID_EXPRESSION);
+    check_typecheck("enum Color: f64 { Red } fn main() -> i32 { return 0; }", TYPECHECK_UNSUPPORTED_TYPE);
+    check_typecheck("enum Color: i32 { Red } fn main() -> i32 { let x: i64 = Color.Red; return 0; }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("union Value { integer: i64, floating: f64 } fn main() -> i32 { let u: Value = Value { integer: 1 }; return to_i32(u.integer); }", TYPECHECK_OK);
+    check_typecheck("union Value { integer: i64, floating: f64 } fn main() -> i32 { let u: Value = Value { integer: 1, floating: 2.5 }; return 0; }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("struct P { x: i64 } fn f(p: P) -> i32 { return 0; } fn main() -> i32 { return 0; }", TYPECHECK_UNSUPPORTED_TYPE);
     /* Legacy unannotated programs keep working unchanged. */
     check_typecheck("{ let x = 7 / 2; x }", TYPECHECK_OK);
     check_typecheck("{ fn f(a) { return a + 1 } f(2.5) }", TYPECHECK_OK);
@@ -177,6 +207,17 @@ static void test_typed_execution(void){
     check_three("{ let a: [f64; 2] = [1.5, 2.5]; a[0] + a[1] }", 4);
     check_three("{ let x: i64 = 5; let p: *i64 = &x; fn get() -> i64 { return *p } get() }", 5);
     check_three("{ let x: i64 = 1; fn set() -> i64 { let q: *i64 = &x; *q = 9; return x } set() + x }", 18);
+    check_three("struct P { x: i64, y: i64 } { let p: P = P { x: 10, y: 20 }; p.x + p.y }", 30);
+    check_three("struct Inner { v: i64 } struct Outer { inner: Inner, flag: bool } { let o: Outer = Outer { inner: Inner { v: 40 }, flag: true }; o.inner.v = o.inner.v + 2; if (o.flag && o.inner.v == 42) { 1 } else { 0 } }", 1);
+    check_three("struct P { x: i64, y: i64 } { let p: P = P { x: 3, y: 4 }; let q: *P = &p; q.x = 30; p.x + q.y }", 34);
+    check_three("struct P { x: i64, y: i64 } { let a: P = P { x: 1, y: 2 }; let b: P = a; b.x = 9; a.x + b.x }", 10);
+    check_three("struct S { vals: [i64; 3] } { let s: S = S { vals: [5, 6, 7] }; s.vals[1] = 60; s.vals[0] + s.vals[1] + s.vals[2] }", 72);
+    check_three("enum Color: i32 { Red = 0, Green = 5, Blue } { let c: Color = Color.Blue; if (c == Color.Blue) { to_f64(to_i64(c)) } else { 0 } }", 6);
+    check_three("enum Color: i32 { Red = 0, Green = 5, Blue } { Color.Green }", 5);
+    check_three("union Value { integer: i64, floating: f64 } { let u: Value = Value { integer: 42 }; u.integer }", 42);
+    check_three("struct Node { next: *Node, v: i64 } { let a: Node = Node { next: null, v: 1 }; let b: Node = Node { next: &a, v: 2 }; b.next.v + b.v }", 3);
+    check_three("struct P { a: i32, b: i8, c: i64 } { sizeof(P) + alignof(P) + offsetof(P, c) }", 32);
+    check_three("struct P { x: i64 } { let p: P = P { x: 42 }; let q: *i64 = &p.x; *q }", 42);
 }
 int main(void){
     test_type_names();

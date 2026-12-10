@@ -100,6 +100,12 @@ static bool is_identifier_continue(char c){
 static TokenKind identifier_type(const char *start, size_t length){
     if (length == 6 && memcmp(start, "extern", 6) == 0)
         return TOKEN_EXTERN;
+    if (length == 6 && memcmp(start, "struct", 6) == 0)
+        return TOKEN_STRUCT;
+    if (length == 5 && memcmp(start, "union", 5) == 0)
+        return TOKEN_UNION;
+    if (length == 4 && memcmp(start, "enum", 4) == 0)
+        return TOKEN_ENUM;
     if (length == 2 && memcmp(start, "fn", 2) == 0)
         return TOKEN_FN;
     if (length == 3 && memcmp(start, "let", 3) == 0)
@@ -283,6 +289,7 @@ Token lexer_next_token(Lexer *lexer)
 
         case ':': return make_token(lexer, TOKEN_COLON, start, line, column);
         case ';': return make_token(lexer, TOKEN_SEMICOLON, start, line, column);
+        case '.': return make_token(lexer, TOKEN_DOT, start, line, column);
         case ',': return make_token(lexer, TOKEN_COMMA, start, line, column);
 
         default:

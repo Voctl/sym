@@ -110,6 +110,8 @@ static int is_definition_op(MirOp op){
     case MIR_ITOB:
     case MIR_TRUNC32:
     case MIR_TRUNC:
+    case MIR_ADDR:
+    case MIR_LOAD_MEM:
     case MIR_CALL:
         return 1;
     default:
@@ -140,6 +142,7 @@ static MirInterpreterStatus collect_regs(const MirFunction *function, int **ids_
             case MIR_ITOB:
             case MIR_TRUNC32:
             case MIR_TRUNC:
+            case MIR_LOAD_MEM:
             case MIR_BRANCH:
             case MIR_RETURN:
                 if (status == MIR_INTERPRETER_OK)
@@ -154,6 +157,7 @@ static MirInterpreterStatus collect_regs(const MirFunction *function, int **ids_
             case MIR_CMP:
             case MIR_AND:
             case MIR_OR:
+            case MIR_STORE_MEM:
                 if (status == MIR_INTERPRETER_OK)
                     status = push_id(&ids, &count, &capacity, instruction->source1);
                 if (status == MIR_INTERPRETER_OK)

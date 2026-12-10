@@ -70,6 +70,44 @@ Expr *expr_array_init(Expr **elements, size_t element_count){
     expr->as.array_init.element_count = element_count;
     return expr;
 }
+Expr *expr_field(Expr *base, const char *field, size_t field_length){
+    Expr *expr = calloc(1, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->kind = EXPR_FIELD;
+    expr->as.field.base = base;
+    expr->as.field.field = copy_string(field, field_length);
+    if (!expr->as.field.field){
+        free(expr);
+        return NULL;
+    }
+    return expr;
+}
+Expr *expr_struct_init(int nominal_id, char **field_names, Expr **values, size_t field_count){
+    Expr *expr = calloc(1, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->kind = EXPR_STRUCT_INIT;
+    expr->as.struct_init.nominal_id = nominal_id;
+    expr->as.struct_init.field_names = field_names;
+    expr->as.struct_init.values = values;
+    expr->as.struct_init.field_count = field_count;
+    return expr;
+}
+Expr *expr_type_size(SymTypeRef type, int mode, const char *field_name, size_t field_length){
+    Expr *expr = calloc(1, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->kind = EXPR_SIZEOF;
+    expr->as.type_size.type = type;
+    expr->as.type_size.mode = mode;
+    expr->as.type_size.field_name = field_name ? copy_string(field_name, field_length) : NULL;
+    if (field_name && !expr->as.type_size.field_name){
+        free(expr);
+        return NULL;
+    }
+    return expr;
+}
 Expr *expr_unary(UnaryOp op, Expr *operand){
     Expr *expr = calloc(1, sizeof(*expr));
     if (!expr)
@@ -117,6 +155,21 @@ void expr_free(Expr *expr){
     case EXPR_INDEX:
         expr_free(expr->as.index.base);
         expr_free(expr->as.index.index);
+        break;
+    case EXPR_FIELD:
+        expr_free(expr->as.field.base);
+        free(expr->as.field.field);
+        break;
+    case EXPR_STRUCT_INIT:
+        for (size_t i = 0; i < expr->as.struct_init.field_count; i++){
+            free(expr->as.struct_init.field_names[i]);
+            expr_free(expr->as.struct_init.values[i]);
+        }
+        free(expr->as.struct_init.field_names);
+        free(expr->as.struct_init.values);
+        break;
+    case EXPR_SIZEOF:
+        free(expr->as.type_size.field_name);
         break;
     case EXPR_ARRAY_INIT:
         for (size_t i = 0; i < expr->as.array_init.element_count; i++)
@@ -249,6 +302,36 @@ Stmt *stmt_assign_index(Expr *base, Expr *index, Expr *value){
     stmt->as.assign_index.value = value;
     return stmt;
 }
+Stmt *stmt_assign_field(Expr *base, const char *field, size_t field_length, Expr *value){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->kind = STMT_ASSIGN_FIELD;
+    stmt->as.assign_field.base = base;
+    stmt->as.assign_field.field = copy_string(field, field_length);
+    if (!stmt->as.assign_field.field){
+        free(stmt);
+        return NULL;
+    }
+    stmt->as.assign_field.value = value;
+    return stmt;
+}
+Stmt *stmt_aggregate_decl(const char *name, size_t length, int nominal_id, int is_union, int is_enum, SymType underlying){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->kind = STMT_AGGREGATE;
+    stmt->as.aggregate.name = copy_string(name, length);
+    if (!stmt->as.aggregate.name){
+        free(stmt);
+        return NULL;
+    }
+    stmt->as.aggregate.nominal_id = nominal_id;
+    stmt->as.aggregate.is_union = is_union;
+    stmt->as.aggregate.is_enum = is_enum;
+    stmt->as.aggregate.underlying = underlying;
+    return stmt;
+}
 Stmt *stmt_while(Expr *condition, Stmt *body){
     Stmt *stmt = calloc(1, sizeof(*stmt));
     if (!stmt)
@@ -305,6 +388,14 @@ void stmt_free(Stmt *stmt){
     case STMT_ASSIGN_DEREF:
         expr_free(stmt->as.assign_deref.pointer);
         expr_free(stmt->as.assign_deref.value);
+        break;
+    case STMT_ASSIGN_FIELD:
+        expr_free(stmt->as.assign_field.base);
+        free(stmt->as.assign_field.field);
+        expr_free(stmt->as.assign_field.value);
+        break;
+    case STMT_AGGREGATE:
+        free(stmt->as.aggregate.name);
         break;
     case STMT_ASSIGN_INDEX:
         expr_free(stmt->as.assign_index.base);

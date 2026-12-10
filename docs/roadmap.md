@@ -115,17 +115,26 @@ the C allocator, null on failure) and `std.memory` on top of it,
 which the extern machinery now makes callable from sym either
 way. The first file I/O examples follow from it.
 
-## Then: aggregates and C interoperability proper
+## Done: structs, enums, unions, and native layout
 
-Structs with the C layout rule, enums as tagged `i32`s, unions,
-aggregate passing/returning by the System V eightbyte
-classification, and function pointers. Acceptance: a sym program
-calling libc `puts`/`strlen` through extern declarations, a C
-program calling a sym function from a `-c` object, struct offset
-tests against a C-compiled reference layout, and one example that
-links a real C library function with a struct argument. This is
-the increment at which "C-compatible" stops being a design claim
-and becomes a tested property.
+Nominal struct/union/enum types with stable identity in a single
+registry, computed C-compatible layout (sizes, alignments, field
+offsets — verified byte-for-byte against a C reference program),
+field access through values and pointers, struct initialization
+and by-value copy assignment, nested aggregates, arrays and
+pointers as fields, enums with explicit underlying types and
+discriminants, and unions with shared storage. Structs are not
+passed or returned by value yet, and aggregate C ABI
+classification is the next task. Bool fields are word-sized in
+this increment (a documented deviation from C `_Bool` layout).
+
+## Next: aggregate C ABI classification (Task 30)
+
+System V eightbyte classification for struct/union arguments and
+returns to and from C, function pointers, and a sym program
+calling a libc function that takes a struct by value. Acceptance:
+a C function receiving and returning structs written in sym,
+verified against the same reference layout tests.
 
 ## Then: modules, separate compilation, and the library
 

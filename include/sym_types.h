@@ -5,6 +5,7 @@
 #ifndef SYM_TYPES_H
 #define SYM_TYPES_H
 #include <stddef.h>
+#include <stdint.h>
 /*
  * Built-in types of the statically typed language. The set is fixed
  * by the language design (docs/language-design.md); user-defined
@@ -55,13 +56,17 @@ typedef enum {
     SYM_TYPE_REF_SCALAR,
     SYM_TYPE_REF_POINTER,
     SYM_TYPE_REF_ARRAY,
-    SYM_TYPE_REF_NULL
+    SYM_TYPE_REF_NULL,
+    SYM_TYPE_REF_NOMINAL
 } SymTypeRefKind;
 typedef struct {
     SymTypeRefKind kind;
     SymType scalar;
     int pointee_const;
     size_t array_length;
+    int nominal_id;
+    int pointee_nominal;
+    int elem_nominal;
 } SymTypeRef;
 SymTypeRef sym_type_ref_scalar(SymType type);
 SymTypeRef sym_type_ref_pointer(SymType pointee, int pointee_const);
@@ -71,4 +76,44 @@ int sym_type_ref_equal(SymTypeRef a, SymTypeRef b);
 int sym_type_ref_is_pointer(SymTypeRef type);
 int sym_type_ref_is_array(SymTypeRef type);
 void sym_type_ref_format(SymTypeRef type, char *buffer, size_t capacity);
+SymTypeRef sym_type_ref_nominal(int nominal_id);
+SymTypeRef sym_type_ref_pointer_nominal(int nominal_id, int pointee_const);
+SymTypeRef sym_type_ref_array_nominal(int nominal_id, size_t length);
+/*
+ * Nominal type registry: struct, union, and enum declarations for
+ * one program, keyed by stable integer ids assigned at parse time
+ * (forward references create placeholder entries that the later
+ * declaration fills). Layout (field offsets, size, alignment) is
+ * computed here, once, and shared by every later pass. The
+ * registry is reset by sym_types_reset(), which the parser calls
+ * when a new program begins.
+ */
+typedef struct {
+    char *name;
+    SymTypeRef type;
+    size_t offset;
+    int64_t discriminant;
+} SymField;
+typedef struct {
+    char *name;
+    int is_union;
+    int is_enum;
+    SymType underlying;
+    SymField *fields;
+    size_t field_count;
+    size_t size;
+    size_t alignment;
+    int defined;
+    int duplicate;
+    int layout_state;
+} SymNominal;
+void sym_types_reset(void);
+int sym_types_find(const char *name, size_t length);
+int sym_types_find_or_create(const char *name, size_t length);
+const SymNominal *sym_types_nominal(int id);
+int sym_types_define(int id, int is_union, int is_enum, SymType underlying,
+                     SymField *fields, size_t field_count);
+int sym_types_layout(int id);
+int sym_type_ref_size_align(SymTypeRef type, size_t *size, size_t *alignment);
+const SymField *sym_types_field(int nominal_id, const char *name, size_t length);
 #endif

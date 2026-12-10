@@ -207,6 +207,12 @@ static Stmt *clone_stmt(const Stmt *stmt){
         }
         break;
     }
+    case STMT_AGGREGATE: {
+        copy = stmt_aggregate_decl(stmt->as.aggregate.name, strlen(stmt->as.aggregate.name),
+            stmt->as.aggregate.nominal_id, stmt->as.aggregate.is_union,
+            stmt->as.aggregate.is_enum, stmt->as.aggregate.underlying);
+        break;
+    }
     case STMT_FUNCTION: {
         size_t count = stmt->as.function.parameter_count;
         char **parameters = NULL;
@@ -568,6 +574,7 @@ int environment_set(Environment *env, const char *name, double value){
     env->entries[env->count].elem_kind = 0;
     env->entries[env->count].has_address = 0;
     env->entries[env->count].address = 0;
+    env->entries[env->count].nominal_id = -1;
     entry_ensure_address(env, &env->entries[env->count]);
     entry_write_bytes(env, &env->entries[env->count]);
     env->count++;
@@ -613,6 +620,7 @@ static EnvEntry *create_entry(Environment *env, const char *name){
     }
     EnvEntry *entry = &env->entries[env->count++];
     memset(entry, 0, sizeof(*entry));
+    entry->nominal_id = -1;
     entry->name = copy;
     return entry;
 }
@@ -809,6 +817,51 @@ int environment_is_bool_var(const Environment *env, const char *name){
         for (size_t i = 0; i < scope->count; i++){
             if (strcmp(scope->entries[i].name, name) == 0)
                 return scope->entries[i].is_bool ? 1 : 0;
+        }
+    }
+    return -1;
+}
+int environment_set_object(Environment *env, const char *name, int nominal_id, size_t units){
+    EnvEntry *entry = find_entry_in_scope(env, name);
+    if (!entry)
+        entry = create_entry(env, name);
+    if (!entry)
+        return 0;
+    entry->is_int = 0;
+    entry->is_bool = 0;
+    entry->ptr_kind = 0;
+    entry->is_ptr = 0;
+    entry->nominal_id = nominal_id;
+    if (entry->has_address && entry->array_length == units && entry->elem_kind == 1){
+        if (env->memory && env->memory->bytes)
+            memset(env->memory->bytes + entry->address, 0, units * 8);
+        return 1;
+    }
+    entry->array_length = units;
+    entry->elem_kind = 1;
+    entry->has_address = 0;
+    entry->address = 0;
+    if (!entry_ensure_address(env, entry))
+        return 0;
+    if (env->memory && env->memory->bytes)
+        memset(env->memory->bytes + entry->address, 0, units * 8);
+    return 1;
+}
+int environment_set_ptr_nominal(Environment *env, const char *name, size_t address, int pointee_kind, int pointee_nominal){
+    if (!environment_set_ptr(env, name, address, pointee_kind))
+        return 0;
+    EnvEntry *entry = find_entry_in_scope(env, name);
+    if (entry)
+        entry->nominal_id = pointee_nominal;
+    return 1;
+}
+int environment_entry_nominal(const Environment *env, const char *name){
+    if (!env || !name)
+        return -1;
+    for (const Environment *scope = env; scope; scope = scope->parent){
+        for (size_t i = 0; i < scope->count; i++){
+            if (strcmp(scope->entries[i].name, name) == 0)
+                return scope->entries[i].nominal_id;
         }
     }
     return -1;

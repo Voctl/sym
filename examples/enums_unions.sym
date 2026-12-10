@@ -1,0 +1,18 @@
+enum Color: i32 {
+    Red = 0,
+    Green = 5,
+    Blue,
+}
+
+union Value {
+    integer: i64,
+    floating: f64,
+}
+
+fn main() -> i32 {
+    let c: Color = Color.Blue;
+    let u: Value = Value { integer: 42 };
+    print(to_f64(to_i64(c)));
+    print(to_f64(u.integer));
+    return 0;
+}

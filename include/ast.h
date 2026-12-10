@@ -14,6 +14,9 @@ typedef enum {
     EXPR_UNARY,
     EXPR_BINARY,
     EXPR_INDEX,
+    EXPR_FIELD,
+    EXPR_STRUCT_INIT,
+    EXPR_SIZEOF,
     EXPR_ARRAY_INIT,
     EXPR_CALL
 } ExprKind;
@@ -49,6 +52,9 @@ struct Expr {
         struct { char *lexeme; } number;
         struct { int value; } boolean;
         struct { Expr *base; Expr *index; } index;
+        struct { Expr *base; char *field; } field;
+        struct { int nominal_id; char **field_names; Expr **values; size_t field_count; } struct_init;
+        struct { SymTypeRef type; int mode; char *field_name; } type_size;
         struct { Expr **elements; size_t element_count; } array_init;
         struct { char *name; } symbol;
         struct { UnaryOp op; Expr *operand; } unary;
@@ -65,11 +71,13 @@ typedef enum {
     STMT_LET,
     STMT_FUNCTION,
     STMT_EXTERN,
+    STMT_AGGREGATE,
     STMT_BLOCK,
     STMT_IF,
     STMT_ASSIGN,
     STMT_ASSIGN_DEREF,
     STMT_ASSIGN_INDEX,
+    STMT_ASSIGN_FIELD,
     STMT_WHILE,
     STMT_RETURN
 } StmtKind;
@@ -116,6 +124,18 @@ struct Stmt {
             Expr *value;
         } assign_index;
         struct {
+            Expr *base;
+            char *field;
+            Expr *value;
+        } assign_field;
+        struct {
+            char *name;
+            int nominal_id;
+            int is_union;
+            int is_enum;
+            SymType underlying;
+        } aggregate;
+        struct {
             Expr *condition;
             Stmt *body;
         } while_statement;
@@ -133,6 +153,9 @@ Expr *expr_call(const char *name, size_t length, Expr **arguments, size_t argume
 Expr *expr_null(void);
 Expr *expr_index(Expr *base, Expr *index);
 Expr *expr_array_init(Expr **elements, size_t element_count);
+Expr *expr_field(Expr *base, const char *field, size_t field_length);
+Expr *expr_struct_init(int nominal_id, char **field_names, Expr **values, size_t field_count);
+Expr *expr_type_size(SymTypeRef type, int mode, const char *field_name, size_t field_length);
 void expr_free(Expr *expr);
 Stmt *stmt_expression(Expr *expression);
 Stmt *stmt_let(const char *name, size_t length, Expr *initializer);
@@ -143,6 +166,8 @@ Stmt *stmt_if(Expr *condition, Stmt *then_branch, Stmt *else_branch);
 Stmt *stmt_assign(const char *name, size_t length, Expr *value);
 Stmt *stmt_assign_deref(Expr *pointer, Expr *value);
 Stmt *stmt_assign_index(Expr *base, Expr *index, Expr *value);
+Stmt *stmt_assign_field(Expr *base, const char *field, size_t field_length, Expr *value);
+Stmt *stmt_aggregate_decl(const char *name, size_t length, int nominal_id, int is_union, int is_enum, SymType underlying);
 Stmt *stmt_while(Expr *condition, Stmt *body);
 Stmt *stmt_return(Expr *value);
 void stmt_free(Stmt *stmt);

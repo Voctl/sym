@@ -62,6 +62,26 @@ static SemanticStatus analyze_expr(const Expr *expr, const Environment *scope, S
             return status;
         return analyze_expr(expr->as.index.index, scope, diag, function_name);
     }
+    case EXPR_SIZEOF:
+        return SEMANTIC_OK;
+    case EXPR_FIELD: {
+        if (expr->as.field.base->kind == EXPR_SYMBOL){
+            const char *base_name = expr->as.field.base->as.symbol.name;
+            int nominal_id = base_name ? sym_types_find(base_name, strlen(base_name)) : -1;
+            const SymNominal *entry = nominal_id >= 0 ? sym_types_nominal(nominal_id) : NULL;
+            if (entry && entry->is_enum && !scope_has_variable(scope, base_name))
+                return SEMANTIC_OK;
+        }
+        return analyze_expr(expr->as.field.base, scope, diag, function_name);
+    }
+    case EXPR_STRUCT_INIT: {
+        for (size_t i = 0; i < expr->as.struct_init.field_count; i++){
+            SemanticStatus status = analyze_expr(expr->as.struct_init.values[i], scope, diag, function_name);
+            if (status != SEMANTIC_OK)
+                return status;
+        }
+        return SEMANTIC_OK;
+    }
     case EXPR_ARRAY_INIT: {
         for (size_t i = 0; i < expr->as.array_init.element_count; i++){
             SemanticStatus status = analyze_expr(expr->as.array_init.elements[i], scope, diag, function_name);
@@ -230,6 +250,18 @@ static SemanticStatus analyze_stmt(const Stmt *stmt, Environment *scope, int in_
             return SEMANTIC_INVALID_ASSIGNMENT;
         }
         return SEMANTIC_OK;
+    }
+    case STMT_AGGREGATE:
+        return SEMANTIC_OK;
+    case STMT_ASSIGN_FIELD: {
+        if (!stmt->as.assign_field.base || !stmt->as.assign_field.field || !stmt->as.assign_field.value){
+            diag_set_stmt(diag, SEMANTIC_INVALID_EXPRESSION, stmt, function_name);
+            return SEMANTIC_INVALID_EXPRESSION;
+        }
+        SemanticStatus status = analyze_expr(stmt->as.assign_field.base, scope, diag, function_name);
+        if (status != SEMANTIC_OK)
+            return status;
+        return analyze_expr(stmt->as.assign_field.value, scope, diag, function_name);
     }
     case STMT_ASSIGN_DEREF: {
         if (!stmt->as.assign_deref.pointer || !stmt->as.assign_deref.value){

@@ -20,6 +20,9 @@ typedef enum {
 
     TOKEN_FN,         /* fn */
     TOKEN_EXTERN,     /* extern */
+    TOKEN_STRUCT,     /* struct */
+    TOKEN_UNION,      /* union */
+    TOKEN_ENUM,       /* enum */
     TOKEN_STRING,     /* "..." */
     TOKEN_LET,        /* let */
     TOKEN_RETURN,     /* return */
@@ -50,6 +53,7 @@ typedef enum {
     TOKEN_COLON,      /* : */
     TOKEN_SEMICOLON,  /* ; */
     TOKEN_COMMA,       /* , */
+    TOKEN_DOT,         /* . */
 
     // conditional things
     TOKEN_IF,       /* if */

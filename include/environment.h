@@ -25,6 +25,7 @@ typedef struct {
     int is_ptr;
     size_t array_length;
     int elem_kind;
+    int nominal_id;
 } EnvEntry;
 typedef struct {
     char *name;
@@ -60,6 +61,9 @@ int environment_mem_write(Environment *env, size_t address, const void *source, 
 int environment_mem_read(Environment *env, size_t address, void *dest, size_t size);
 size_t environment_alloc_bytes(Environment *env, size_t size);
 int environment_entry_info(const Environment *env, const char *name, int *kind, int *ptr_kind, size_t *array_length, size_t *address, int *elem_kind);
+int environment_set_object(Environment *env, const char *name, int nominal_id, size_t units);
+int environment_entry_nominal(const Environment *env, const char *name);
+int environment_set_ptr_nominal(Environment *env, const char *name, size_t address, int pointee_kind, int pointee_nominal);
 int environment_set_int(Environment *env, const char *name, int64_t value);
 int environment_assign_int(Environment *env, const char *name, int64_t value);
 int environment_is_int_var(const Environment *env, const char *name);
