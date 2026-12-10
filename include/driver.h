@@ -66,6 +66,7 @@ typedef struct {
     const char *dump_mir_path;
     const char *dump_machine_path;
     const char *dump_code_path;
+    const char *extern_args;
 } SymDriverOptions;
 typedef struct {
     SymStage stage;

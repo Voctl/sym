@@ -86,7 +86,7 @@ static void test_type_names(void){
     assert(sym_type_size(SYM_TYPE_I64) == 8);
     assert(sym_type_size(SYM_TYPE_I16) == 2);
     assert(sym_type_lowering_supported(SYM_TYPE_I64));
-    assert(!sym_type_lowering_supported(SYM_TYPE_I32));
+    assert(sym_type_lowering_supported(SYM_TYPE_I32));
 }
 static void test_typechecking(void){
     check_typecheck("{ let x: i64 = 5; x }", TYPECHECK_OK);
@@ -99,8 +99,8 @@ static void test_typechecking(void){
     check_typecheck("{ fn f() -> i64 { return 1.5 } f() }", TYPECHECK_TYPE_MISMATCH);
     check_typecheck("{ fn f() -> i64 { return 1 } let x: f64 = f(); x }", TYPECHECK_TYPE_MISMATCH);
     check_typecheck("{ let x: i64 = to_i64(1.9); x }", TYPECHECK_OK);
-    check_typecheck("{ let x: i32 = 5; x }", TYPECHECK_UNSUPPORTED_TYPE);
-    check_typecheck("{ fn f(a: u8) -> i64 { return 1 } f(1) }", TYPECHECK_UNSUPPORTED_TYPE);
+    check_typecheck("{ let x: i32 = 5; x }", TYPECHECK_OK);
+    check_typecheck("{ fn f(a: u8) -> i64 { return 1 } f(1) }", TYPECHECK_OK);
     check_typecheck("{ let x = 1.5; let y: i64 = x; y }", TYPECHECK_TYPE_MISMATCH);
     check_typecheck("{ let x: i64 = 1; x = 2.5 }", TYPECHECK_TYPE_MISMATCH);
     check_typecheck("{ let x: i64 = 1; x = 2; x }", TYPECHECK_OK);
@@ -119,7 +119,7 @@ static void test_typechecking(void){
     check_typecheck("{ let x: f64 = 7.5 % 2; x }", TYPECHECK_TYPE_MISMATCH);
     check_typecheck("{ fn main() -> i32 { return 0 } }", TYPECHECK_OK);
     check_typecheck("{ fn main(a: i64) -> i32 { return 0 } }", TYPECHECK_UNSUPPORTED_TYPE);
-    check_typecheck("{ fn f() -> i32 { return 0 } f() }", TYPECHECK_UNSUPPORTED_TYPE);
+    check_typecheck("{ fn f() -> i32 { return 0 } f() }", TYPECHECK_OK);
     /* Pointers and arrays. */
     check_typecheck("{ let x: i64 = 42; let p: *i64 = &x; *p }", TYPECHECK_OK);
     check_typecheck("{ let x: i64 = 42; let p: *const i64 = &x; *p }", TYPECHECK_OK);

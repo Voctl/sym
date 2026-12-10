@@ -1102,6 +1102,19 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         }
         return status;
     }
+    case MIR_ALLOC_TRUNC: {
+        int width = (int)(input->int_value & 0xFF);
+        int is_unsigned = (int)((input->int_value >> 8) & 1);
+        X86Operand src = reg_operand(source1.reg, width, source1.virtual_register, MIR_VALUE_INT);
+        X86Instruction instruction = make_instruction(is_unsigned ? X86_MOVZX : X86_MOVSX, input);
+        if (width == 32 && !is_unsigned)
+            instruction.op = X86_MOVSXD;
+        instruction.operands[0] = destination;
+        instruction.operands[1] = src;
+        instruction.operand_count = 2;
+        instruction.width_bits = 64;
+        return emit(out_block, &instruction);
+    }
     case MIR_ALLOC_TRUNC32: {
         X86Operand src32 = reg_operand(source1.reg, 32, source1.virtual_register, MIR_VALUE_INT);
         X86Instruction instruction = make_instruction(X86_MOVSXD, input);
@@ -1218,8 +1231,8 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         instruction.operands[0] = destination;
         instruction.operand_count = 1;
         instruction.function_id = input->function_id;
-        instruction.is_helper = input->function_id < 0 && input->name && strcmp(input->name, "pow") == 0;
-        if (input->function_id < 0 && input->name){
+        instruction.is_helper = input->function_id == -1 && input->name && strcmp(input->name, "pow") == 0;
+        if (input->function_id == -1 && input->name){
             size_t length = strlen(input->name);
             instruction.symbol = malloc(length + 5);
             if (instruction.symbol){

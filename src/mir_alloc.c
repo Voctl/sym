@@ -63,6 +63,7 @@ static int is_definition_op(MirOp op){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_TRUNC:
     case MIR_ADDR:
     case MIR_LOAD_MEM:
     case MIR_CALL:
@@ -127,10 +128,14 @@ static int expected_dest_kind(const MirModule *module, const MirFunction *functi
     case MIR_ITOF: return source1 == MIR_VALUE_INT || source1 == MIR_VALUE_BOOL ? MIR_VALUE_FLOAT : (source1 < 0 ? -1 : -2);
     case MIR_BTOI: return source1 == MIR_VALUE_BOOL ? MIR_VALUE_INT : (source1 < 0 ? -1 : -2);
     case MIR_ITOB: return source1 == MIR_VALUE_INT || source1 == MIR_VALUE_FLOAT ? MIR_VALUE_BOOL : (source1 < 0 ? -1 : -2);
-    case MIR_TRUNC32: return source1 == MIR_VALUE_INT ? MIR_VALUE_INT : (source1 < 0 ? -1 : -2);
+    case MIR_TRUNC32:
+    case MIR_TRUNC: return source1 == MIR_VALUE_INT ? MIR_VALUE_INT : (source1 < 0 ? -1 : -2);
     case MIR_ADDR: return MIR_VALUE_INT;
     case MIR_LOAD_MEM: return (int)instruction->kind;
     case MIR_CALL:
+        if (instruction->function_id == -2){
+            return (int)instruction->kind;
+        }
         if (instruction->function_id >= 0){
             for (size_t i = 0; i < module->function_count; i++){
                 if (module->functions[i].id == instruction->function_id)

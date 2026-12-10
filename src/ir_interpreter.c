@@ -90,6 +90,7 @@ static int instruction_definition(const IrInstruction *instruction){
     case IR_TRUNC32:
     case IR_ADDR:
     case IR_LOAD_MEM:
+    case IR_TRUNC:
         return instruction->destination;
     default:
         return -1;
@@ -115,6 +116,7 @@ static IrInterpreterStatus collect_temps(const IrFunction *function, int **ids_o
         case IR_CAST:
         case IR_TRUNC32:
         case IR_LOAD_MEM:
+        case IR_TRUNC:
             if (status == IR_INTERPRETER_OK)
                 status = push_temp(&ids, &count, &capacity, instruction->source1);
             break;
@@ -623,8 +625,24 @@ static int try_builtin(const char *name, const double *arguments, size_t argumen
     return 0;
 }
 static const IrFunction *find_function(const IrModule *module, const char *name);
+static int64_t truncate_value(int64_t value, int code){
+    int width = code & 0xFF;
+    int is_unsigned = (code >> 8) & 1;
+    uint64_t bits = (uint64_t)value;
+    uint64_t mask = width >= 64 ? ~0ULL : ((1ULL << width) - 1ULL);
+    uint64_t low = bits & mask;
+    if (is_unsigned)
+        return (int64_t)low;
+    if (width < 64 && (low & (1ULL << (width - 1))))
+        low |= ~mask;
+    return (int64_t)low;
+}
 static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *function, size_t function_index, const double *arguments, const int64_t *iarguments, const unsigned char *arg_is_int, size_t argument_count, unsigned depth, double *result, int64_t *iresult, int *result_is_int);
 static IrInterpreterStatus call_function(ExecCtx *ctx, int function_id, const char *name, const double *arguments, const int64_t *iarguments, const unsigned char *arg_is_int, size_t argument_count, unsigned depth, double *result, int64_t *iresult, int *result_is_int){
+    if (function_id == -2){
+        /* External C calls have no interpreter semantics. */
+        return IR_INTERPRETER_RUNTIME_ERROR;
+    }
     if (function_id < 0){
         IrInterpreterStatus builtin_status = IR_INTERPRETER_OK;
         if (try_builtin(name, arguments, argument_count, result, &builtin_status))
@@ -801,6 +819,13 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
                 temp_set(&frame, instruction->destination, instruction->constant_value);
             pc++;
             break;
+        case IR_TRUNC: {
+            int64_t value = temp_get_int(&frame, instruction->source1);
+            int64_t truncated = truncate_value(value, (int)instruction->int_value);
+            temp_set_int(&frame, instruction->destination, truncated);
+            pc++;
+            break;
+        }
         case IR_TRUNC32: {
             int64_t value = temp_get_int(&frame, instruction->source1);
             uint32_t bits = (uint32_t)value;

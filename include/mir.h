@@ -46,6 +46,7 @@ typedef enum {
     MIR_BTOI,
     MIR_ITOB,
     MIR_TRUNC32,
+    MIR_TRUNC,
     MIR_ADDR,
     MIR_LOAD_MEM,
     MIR_STORE_MEM,

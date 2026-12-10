@@ -50,6 +50,7 @@ static int instruction_definition(const MirInstruction *instruction){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_TRUNC:
     case MIR_ADDR:
     case MIR_LOAD_MEM:
     case MIR_CALL:
@@ -69,6 +70,7 @@ static size_t instruction_use_count(const MirInstruction *instruction){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_TRUNC:
     case MIR_LOAD_MEM:
     case MIR_BRANCH:
     case MIR_RETURN:
@@ -101,6 +103,7 @@ static int instruction_use_at(const MirInstruction *instruction, size_t index){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_TRUNC:
     case MIR_LOAD_MEM:
     case MIR_BRANCH:
     case MIR_RETURN:

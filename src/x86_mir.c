@@ -12,6 +12,7 @@ const char *x86_mnemonic_name(X86Mnemonic op){
     case X86_MOVD: return "movd";
     case X86_MOVZX: return "movzx";
     case X86_MOVSXD: return "movsxd";
+    case X86_MOVSX: return "movsx";
     case X86_LEA: return "lea";
     case X86_XCHG: return "xchg";
     case X86_PUSH: return "push";
@@ -285,6 +286,7 @@ static X86MachineStatus validate_instruction(const X86MachineModule *module, con
     case X86_MOVD:
     case X86_MOVZX:
     case X86_MOVSXD:
+    case X86_MOVSX:
     case X86_LEA:
     case X86_ADD:
     case X86_SUB:

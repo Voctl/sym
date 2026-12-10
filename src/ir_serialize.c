@@ -7,7 +7,7 @@
 #include <string.h>
 #include "ir_serialize.h"
 #include "ir_validate.h"
-#define IR_FORMAT_VERSION 4u
+#define IR_FORMAT_VERSION 5u
 #define IR_FORMAT_NULL_STRING UINT32_MAX
 typedef struct {
     unsigned char *data;
@@ -247,7 +247,7 @@ static char *reader_string(Reader *reader){
 }
 static void reader_instruction(Reader *reader, IrInstruction *instruction){
     unsigned char opcode = 0;
-    if (!reader_bytes(reader, &opcode, 1) || opcode > IR_STORE_MEM){
+    if (!reader_bytes(reader, &opcode, 1) || opcode > IR_TRUNC){
         if (reader->status == IR_SER_OK)
             reader->status = IR_SER_INVALID_DATA;
         return;

@@ -169,6 +169,18 @@ static SemanticStatus analyze_stmt(const Stmt *stmt, Environment *scope, int in_
             return status;
         return declare_name(scope, stmt->as.let.name);
     }
+    case STMT_EXTERN: {
+        if (!stmt->as.function.name || !stmt->as.function.name[0]){
+            diag_set_stmt(diag, SEMANTIC_INVALID_EXPRESSION, stmt, function_name);
+            return SEMANTIC_INVALID_EXPRESSION;
+        }
+        SemanticStatus status = analyze_function_params(stmt);
+        if (status != SEMANTIC_OK){
+            diag_set_stmt(diag, status, stmt, function_name);
+            return status;
+        }
+        return declare_name(scope, stmt->as.function.name);
+    }
     case STMT_FUNCTION: {
         if (!stmt->as.function.name || !stmt->as.function.name[0]){
             diag_set_stmt(diag, SEMANTIC_INVALID_EXPRESSION, stmt, function_name);

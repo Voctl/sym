@@ -168,6 +168,7 @@ static int instruction_definition_opt(const IrInstruction *instruction){
     case IR_TRUNC32:
     case IR_ADDR:
     case IR_LOAD_MEM:
+    case IR_TRUNC:
         return instruction->destination;
     default:
         return -1;
@@ -193,6 +194,7 @@ static IrOptStatus collect_temp_ids(const IrFunction *function, int **ids_out, s
         case IR_CAST:
         case IR_TRUNC32:
         case IR_LOAD_MEM:
+        case IR_TRUNC:
             if (status == IR_OPT_OK)
                 status = push_id(&ids, &count, &capacity, instruction->source1);
             break;
@@ -698,6 +700,7 @@ static int instruction_uses_temp(const IrInstruction *instruction, int id){
     case IR_CAST:
     case IR_TRUNC32:
     case IR_LOAD_MEM:
+    case IR_TRUNC:
         return instruction->source1 == id;
     case IR_STORE_MEM:
         return instruction->source1 == id || instruction->source2 == id;

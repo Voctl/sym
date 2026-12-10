@@ -71,6 +71,7 @@ static int is_definition_op(MirOp op){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_TRUNC:
     case MIR_ADDR:
     case MIR_LOAD_MEM:
     case MIR_CALL:
@@ -90,6 +91,7 @@ static size_t instruction_use_count(const MirInstruction *instruction){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_TRUNC:
     case MIR_LOAD_MEM:
     case MIR_BRANCH:
     case MIR_RETURN:
@@ -122,6 +124,7 @@ static int instruction_use_at(const MirInstruction *instruction, size_t index){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_TRUNC:
     case MIR_LOAD_MEM:
     case MIR_BRANCH:
     case MIR_RETURN:
@@ -155,6 +158,7 @@ static int alloc_op_for(MirOp op){
     case MIR_BTOI: return MIR_ALLOC_BTOI;
     case MIR_ITOB: return MIR_ALLOC_ITOB;
     case MIR_TRUNC32: return MIR_ALLOC_TRUNC32;
+    case MIR_TRUNC: return MIR_ALLOC_TRUNC;
     case MIR_ADDR: return MIR_ALLOC_ADDR;
     case MIR_LOAD_MEM: return MIR_ALLOC_LOAD_MEM;
     case MIR_STORE_MEM: return MIR_ALLOC_STORE_MEM;
@@ -596,6 +600,7 @@ static int instruction_is_defining_alloc(MirOp op){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_TRUNC:
     case MIR_ADDR:
     case MIR_LOAD_MEM:
     case MIR_CALL:
@@ -881,6 +886,7 @@ static int alloc_is_definition(MirAllocOp op){
     case MIR_ALLOC_BTOI:
     case MIR_ALLOC_ITOB:
     case MIR_ALLOC_TRUNC32:
+    case MIR_ALLOC_TRUNC:
     case MIR_ALLOC_ADDR:
     case MIR_ALLOC_LOAD_MEM:
     case MIR_ALLOC_CALL:

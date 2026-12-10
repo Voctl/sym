@@ -170,6 +170,43 @@ static Stmt *clone_stmt(const Stmt *stmt){
             expr_free(initializer);
         break;
     }
+    case STMT_EXTERN: {
+        size_t count = stmt->as.function.parameter_count;
+        char **parameters = NULL;
+        if (count){
+            if (count > SIZE_MAX / sizeof(*parameters))
+                return NULL;
+            parameters = calloc(count, sizeof(*parameters));
+            if (!parameters)
+                return NULL;
+        }
+        size_t done = 0;
+        while (done < count){
+            parameters[done] = copy_string(stmt->as.function.parameters[done]);
+            if (!parameters[done])
+                break;
+            done++;
+        }
+        if (done < count){
+            free_parameters(parameters, done);
+            return NULL;
+        }
+        SymTypeRef *types = NULL;
+        if (count && stmt->as.function.parameter_types){
+            types = malloc(count * sizeof(*types));
+            if (!types){
+                free_parameters(parameters, count);
+                return NULL;
+            }
+            memcpy(types, stmt->as.function.parameter_types, count * sizeof(*types));
+        }
+        copy = stmt_extern_decl(stmt->as.function.name, strlen(stmt->as.function.name), parameters, count, types, stmt->as.function.return_type);
+        if (!copy){
+            free_parameters(parameters, count);
+            free(types);
+        }
+        break;
+    }
     case STMT_FUNCTION: {
         size_t count = stmt->as.function.parameter_count;
         char **parameters = NULL;

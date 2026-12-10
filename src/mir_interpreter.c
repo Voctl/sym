@@ -109,6 +109,7 @@ static int is_definition_op(MirOp op){
     case MIR_BTOI:
     case MIR_ITOB:
     case MIR_TRUNC32:
+    case MIR_TRUNC:
     case MIR_CALL:
         return 1;
     default:
@@ -138,6 +139,7 @@ static MirInterpreterStatus collect_regs(const MirFunction *function, int **ids_
             case MIR_BTOI:
             case MIR_ITOB:
             case MIR_TRUNC32:
+            case MIR_TRUNC:
             case MIR_BRANCH:
             case MIR_RETURN:
                 if (status == MIR_INTERPRETER_OK)
@@ -478,8 +480,12 @@ static int try_builtin(const char *name, const double *arguments, size_t argumen
 }
 static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *function, size_t function_index, const MirValue *arguments, size_t argument_count, unsigned depth, MirValue *result);
 static MirInterpreterStatus call_function(ExecCtx *ctx, int function_id, const char *name, const MirValue *arguments, size_t argument_count, unsigned depth, MirValue *result){
-    if (function_id < -1)
+    if (function_id < -2)
         return MIR_INTERPRETER_INVALID_MIR;
+    if (function_id == -2){
+        /* External C calls have no interpreter semantics. */
+        return MIR_INTERPRETER_RUNTIME_ERROR;
+    }
     if (function_id < 0){
         double *values = NULL;
         if (argument_count){
@@ -800,6 +806,24 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
                     status = MIR_INTERPRETER_RUNTIME_ERROR;
                 else
                     status = reg_set(&frame, instruction->destination, make_float(value.kind == MIR_VALUE_BOOL ? (value.integer ? 1.0 : 0.0) : (double)value.integer));
+            }
+            pc++;
+            break;
+        }
+        case MIR_TRUNC: {
+            MirValue value;
+            status = reg_get(&frame, instruction->source1, &value);
+            if (status == MIR_INTERPRETER_OK){
+                if (value.kind != MIR_VALUE_INT)
+                    status = MIR_INTERPRETER_RUNTIME_ERROR;
+                else {
+                    int width = (int)(instruction->int_value & 0xFF);
+                    int is_unsigned = (int)((instruction->int_value >> 8) & 1);
+                    uint64_t bits = (uint64_t)value.integer & (width >= 64 ? ~0ULL : ((1ULL << width) - 1ULL));
+                    int64_t truncated = is_unsigned ? (int64_t)bits
+                        : (width < 64 && (bits & (1ULL << (width - 1)))) ? (int64_t)(bits | ~((1ULL << width) - 1ULL)) : (int64_t)bits;
+                    status = reg_set(&frame, instruction->destination, make_int(truncated));
+                }
             }
             pc++;
             break;

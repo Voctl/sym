@@ -155,12 +155,14 @@ static char *find_runtime_lib(const SymDriverOptions *options){
     }
     return NULL;
 }
-static SymDriverStatus run_link(const char *object_path, const char *runtime_lib, const char *output_path, const char *shim_path){
-    size_t length = strlen(object_path) + strlen(runtime_lib) + strlen(output_path) + strlen(shim_path) + 64;
+static SymDriverStatus run_link(const char *object_path, const char *runtime_lib, const char *output_path, const char *shim_path, const char *extern_args){
+    if (!extern_args)
+        extern_args = "";
+    size_t length = strlen(object_path) + strlen(runtime_lib) + strlen(output_path) + strlen(shim_path) + strlen(extern_args) + 64;
     char *command = malloc(length);
     if (!command)
         return SYM_DRIVER_OUT_OF_MEMORY;
-    snprintf(command, length, "cc %s %s %s -lm -o %s", shim_path, object_path, runtime_lib, output_path);
+    snprintf(command, length, "cc %s %s %s%s -lm -o %s", shim_path, object_path, runtime_lib, extern_args, output_path);
     int result = system(command);
     free(command);
     return result == 0 ? SYM_DRIVER_OK : SYM_DRIVER_LINK_FAILED;
@@ -710,7 +712,7 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
             set_diag(diagnostic, stage, status, "path contains unsupported characters", 0, 0);
             goto done;
         }
-        status = run_link(object_path, runtime_lib, output_path, shim_path);
+        status = run_link(object_path, runtime_lib, output_path, shim_path, options->extern_args);
         if (status != SYM_DRIVER_OK){
             stage = SYM_STAGE_LINK;
             set_diag(diagnostic, stage, status, "system linker failed", 0, 0);
@@ -835,6 +837,25 @@ int sym_driver_main(int argc, char **argv){
             options.output_path = argv[++i];
         } else if (strncmp(arg, "-o", 2) == 0 && arg[2] != '\0'){
             options.output_path = arg + 2;
+        } else if (strcmp(arg, "--extern-object") == 0 || strcmp(arg, "--extern-lib") == 0){
+            if (i + 1 >= argc){
+                fprintf(stderr, "symc: error: %s requires a path\n", arg);
+                return 2;
+            }
+            const char *path = argv[++i];
+            if (!path_is_shell_safe(path)){
+                fprintf(stderr, "symc: error: path contains unsupported characters\n");
+                return 2;
+            }
+            size_t have = options.extern_args ? strlen(options.extern_args) : 0;
+            char *joined = malloc(have + strlen(path) + 2);
+            if (!joined)
+                return 2;
+            if (have)
+                memcpy(joined, options.extern_args, have);
+            joined[have++] = ' ';
+            strcpy(joined + have, path);
+            options.extern_args = joined;
         } else if (strcmp(arg, "--dump-mir") == 0 || strcmp(arg, "--dump-machine") == 0 || strcmp(arg, "--dump-code") == 0){
             if (i + 1 >= argc){
                 fprintf(stderr, "symc: error: option %s requires an argument\n", arg);

@@ -51,7 +51,7 @@ only for floating-point instructions in the current increment —
 integer instructions are a barrier to folding, which is a
 conservative choice the optimizer's own tests pin down. IR also has
 a binary serialization (`src/ir_serialize.c`, format `SYMI` version
-4 since the pointer/array increment; older versions are rejected cleanly) used
+5 since the C-ABI increment; older versions are rejected cleanly) used
 for testing round-trips, not for distribution.
 
 MIR (`include/mir.h`) is the machine-independent backend IR:
@@ -101,7 +101,15 @@ class, generates the entry moves and call sequences, preserves
 exactly the caller-saved registers live across each call site
 (computed by a physical-register liveness pass over the machine
 IR), and handles the static-link chain for nested functions and
-captures. The emitter (`src/x86_emit.c`) encodes instructions with
+captures. External C calls are a distinct call kind end to end —
+function id `-2` (exact symbol name) versus `-1` (runtime builtin,
+linked as `sym_<name>`) — sharing the System V classification
+with internal calls but never receiving a static link and never
+passing through the builtin name check. Narrow integer types are
+normalized by `IR_TRUNC`/`MIR_TRUNC` instructions (width and
+signedness encoded in the instruction) inserted by IR lowering
+wherever a narrow value is defined; the selector emits the
+corresponding `movsx`/`movzx`/`movsxd` forms. The emitter (`src/x86_emit.c`) encodes instructions with
 canonical forms verified against the GNU assembler during
 development, a RIP-relative constant pool (16-byte aligned,
 including the sign-mask entry used by floating negation), and

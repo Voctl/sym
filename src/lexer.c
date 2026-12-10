@@ -98,6 +98,8 @@ static bool is_identifier_continue(char c){
 }
 
 static TokenKind identifier_type(const char *start, size_t length){
+    if (length == 6 && memcmp(start, "extern", 6) == 0)
+        return TOKEN_EXTERN;
     if (length == 2 && memcmp(start, "fn", 2) == 0)
         return TOKEN_FN;
     if (length == 3 && memcmp(start, "let", 3) == 0)
@@ -206,6 +208,27 @@ Token lexer_next_token(Lexer *lexer)
 
     if (isdigit((unsigned char)c))
         return scan_number(lexer, start, line, column);
+
+    if (c == '"'){
+        advance(lexer);
+        int valid = 1;
+        while (!is_at_end(lexer) && peek(lexer) != '"'){
+            if (peek(lexer) == '\n')
+                valid = 0;
+            if (peek(lexer) == '\\'){
+                advance(lexer);
+                if (!is_at_end(lexer) && peek(lexer) != '"' && peek(lexer) != '\\')
+                    valid = 0;
+            }
+            if (!is_at_end(lexer))
+                advance(lexer);
+        }
+        if (is_at_end(lexer)){
+            return make_token(lexer, TOKEN_INVALID, start, line, column);
+        }
+        advance(lexer);
+        return make_token(lexer, valid ? TOKEN_STRING : TOKEN_INVALID, start, line, column);
+    }
 
     advance(lexer);
 

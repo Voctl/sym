@@ -88,14 +88,32 @@ same; and the `pointers`, `arrays`, and `array_sum` examples.
 Pointer arithmetic as a language operation, heap allocation, and
 arrays passed by value remain future increments.
 
+## Done: C ABI and external functions
+
+`extern "C" fn name(...) -> T;` declarations with fully explicit
+types, typechecked like ordinary calls and linked by exact symbol
+name through the existing ELF relocations. Supported: all integer
+widths (normalized by truncation instructions in IR/MIR and
+sign/zero extension in selection), `_Bool` (byte-truncated on
+return), `f64`, scalar pointers, and `void` returns; `f32` is
+rejected. The System V classification was audited against the
+spec — register order, stack layout, alignment, and preservation
+already matched — and the audit found and fixed a latent
+call-setup layout bug for calls with register-classified integer
+arguments plus stack arguments, which the eight-argument C test
+exercised for the first time. Acceptance: `tests/c_lib/` compiled
+with the system C compiler and linked into eleven sym programs
+covering zero-to-eight arguments, narrow returns, pointer
+mutation, filled arrays, `_Bool`, `f64`, pointer returns, null,
+and values live across calls. Variadics and aggregates remain
+future work, rejected today.
+
 ## Next: heap allocation and the memory interface
 
 Add the allocation interface in the runtime (`alloc`/`free` over
-the C allocator, null on failure) and `std.memory` on top of it.
-The extern declaration syntax (`extern "C" fn ...`) lands with or
-just before this increment, whichever makes the first file I/O
-example writable; the scalar classification it needs already
-exists and is tested through the runtime wrappers.
+the C allocator, null on failure) and `std.memory` on top of it,
+which the extern machinery now makes callable from sym either
+way. The first file I/O examples follow from it.
 
 ## Then: aggregates and C interoperability proper
 

@@ -19,6 +19,8 @@ typedef enum {
     TOKEN_NUMBER,     /* Numeric literal */
 
     TOKEN_FN,         /* fn */
+    TOKEN_EXTERN,     /* extern */
+    TOKEN_STRING,     /* "..." */
     TOKEN_LET,        /* let */
     TOKEN_RETURN,     /* return */
 

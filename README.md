@@ -40,19 +40,22 @@ kept explicitly separate.
 
 Implemented today, on top of everything below: type annotations
 (`let x: i64 = 5;`, `fn add(a: i64, b: i64) -> i64 { ... }`) checked
-by a type checker that runs as a compiler stage, native 64-bit
-integer arithmetic through the full IR/MIR/x86-64 pipeline
-(separate integer registers, IDIV division, wrapping overflow,
-integer `%`), a genuine `bool` type (comparisons produce `bool`,
-typed conditions must be `bool`, short-circuit `&&`/`||`), and a
+by a type checker that runs as a compiler stage, native
+integer arithmetic at every width through the full
+IR/MIR/x86-64 pipeline (separate integer registers, IDIV division,
+wrapping overflow, integer `%`), a genuine `bool` type
+(comparisons produce `bool`, typed conditions must be `bool`,
+short-circuit `&&`/`||`), pointers and fixed-size arrays, a
 native program entry point — `fn main() -> i32 { ... }` at the top
 level compiles to an executable whose process exit status is
-`main`'s return value (see `examples/is_even_main.sym`). Unannotated 1.0 programs compile
+`main`'s return value (see `examples/is_even_main.sym`) — and C
+interoperability through the System V AMD64 ABI: `extern "C" fn
+puts(s: *const i8) -> i32;` (linked with `--extern-object`/`--extern-lib`)
+calls real C functions with no wrappers. Unannotated 1.0 programs compile
 and behave exactly as they always have; the migration document
 lists precisely what changes for annotated code and what is
-sequenced next (`bool` as its own type, the `fn main` entry form,
-pointers and arrays, aggregates and C interoperability, modules
-and separate compilation, and the standard library). Annotations
+sequenced next (aggregates, heap allocation, modules and separate
+compilation, and the standard library). Annotations
 other than `i64` and `f64` are recognized and rejected with a
 diagnostic naming the unsupported type — never silently
 approximated.

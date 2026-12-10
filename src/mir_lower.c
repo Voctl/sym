@@ -113,7 +113,7 @@ static int append_temp_id(int **ids, size_t *count, size_t *capacity, int id){
     return 1;
 }
 static int is_definition_op(IrOp op){
-    return op == IR_CONST || op == IR_LOAD || op == IR_UNARY || op == IR_BINARY || op == IR_CALL || op == IR_MOV || op == IR_CAST || op == IR_ADDR || op == IR_LOAD_MEM;
+    return op == IR_CONST || op == IR_LOAD || op == IR_UNARY || op == IR_BINARY || op == IR_CALL || op == IR_MOV || op == IR_CAST || op == IR_ADDR || op == IR_LOAD_MEM || op == IR_TRUNC32 || op == IR_TRUNC;
 }
 static int variable_kind_of(const IrFunction *function, int variable_id){
     for (size_t i = 0; i < function->capture_count; i++){
@@ -156,6 +156,8 @@ static int collect_temps(const IrFunction *function, TempMap *map){
         case IR_BRANCH:
         case IR_RETURN:
         case IR_CAST:
+        case IR_TRUNC32:
+        case IR_TRUNC:
         case IR_LOAD_MEM:
             if (!append_temp_id(&map->temps, &map->temp_count, &capacity, instruction->source1))
                 return 0;
@@ -415,6 +417,15 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                 }
                 continue;
             }
+            case IR_TRUNC:
+                source1 = use_temp(&map, instruction->source1);
+                destination = def_temp(&map, instruction->destination);
+                out_instruction.op = MIR_TRUNC;
+                out_instruction.kind = MIR_VALUE_INT;
+                out_instruction.int_value = instruction->int_value;
+                out_instruction.destination = destination;
+                out_instruction.source1 = source1;
+                break;
             case IR_TRUNC32:
                 source1 = use_temp(&map, instruction->source1);
                 destination = def_temp(&map, instruction->destination);

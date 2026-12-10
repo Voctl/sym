@@ -19,6 +19,8 @@ typedef struct {
     int ptr_kind;
     size_t array_length;
     int elem_kind;
+    SymType scalar_type;
+    SymType elem_scalar;
 } VarBinding;
 typedef struct Scope {
     VarBinding *bindings;
@@ -52,6 +54,7 @@ typedef struct {
     unsigned char *temp_kinds;
     size_t temp_kinds_capacity;
     int return_kind;
+    SymType return_scalar;
     int typed;
     int next_label;
     int next_variable_id;
@@ -206,6 +209,8 @@ static void declare_variable_kind(Lowerer *ctx, const char *name, int kind, int 
     ctx->scope->bindings[ctx->scope->count].ptr_kind = 0;
     ctx->scope->bindings[ctx->scope->count].array_length = 0;
     ctx->scope->bindings[ctx->scope->count].elem_kind = 0;
+    ctx->scope->bindings[ctx->scope->count].scalar_type = SYM_TYPE_INVALID;
+    ctx->scope->bindings[ctx->scope->count].elem_scalar = SYM_TYPE_INVALID;
     ctx->scope->count++;
     *id_out = id;
     *created_out = 1;
@@ -236,6 +241,8 @@ static void binding_apply_ref(VarBinding *binding, SymTypeRef ref){
     } else {
         binding->kind = type_kind_of(ref);
     }
+    binding->scalar_type = ref.kind == SYM_TYPE_REF_SCALAR ? ref.scalar : SYM_TYPE_INVALID;
+    binding->elem_scalar = ref.kind == SYM_TYPE_REF_ARRAY ? ref.scalar : SYM_TYPE_INVALID;
 }
 static void declare_variable_ref(Lowerer *ctx, const char *name, SymTypeRef ref, int *id_out, int *created_out){
     declare_variable_kind(ctx, name, type_kind_of(ref), id_out, created_out);
@@ -529,7 +536,7 @@ static int type_kind_of(SymTypeRef type){
         return 1;
     if (type.kind != SYM_TYPE_REF_SCALAR)
         return 0;
-    if (type.scalar == SYM_TYPE_I64 || type.scalar == SYM_TYPE_I32)
+    if (sym_type_is_integer(type.scalar))
         return 1;
     if (type.scalar == SYM_TYPE_BOOL)
         return 2;
@@ -740,6 +747,8 @@ static void emit_mov(Lowerer *ctx, int destination, int source){
     set_instr_kind(instruction, temp_kind_of(ctx, destination));
     emit(ctx, instruction);
 }
+static int emit_wrap_to(Lowerer *ctx, int temp, SymType target);
+static int expr_scalar_type(Lowerer *ctx, const Expr *expr, SymType *out);
 static void lower_binary_expr(Lowerer *ctx, const Expr *expr, int *result){
     int left = -1;
     int right = -1;
@@ -797,6 +806,11 @@ static void lower_binary_expr(Lowerer *ctx, const Expr *expr, int *result){
     instruction->binary_op = binary_op;
     set_instr_kind(instruction, result_kind);
     emit(ctx, instruction);
+    if (result_kind == 1){
+        SymType result_scalar = SYM_TYPE_INVALID;
+        if (expr_scalar_type(ctx, expr, &result_scalar))
+            destination = emit_wrap_to(ctx, destination, result_scalar);
+    }
     *result = destination;
 }
 static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
@@ -805,12 +819,18 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
         return;
     }
     int target_function_id = -1;
+    int is_extern_call = 0;
     if (!eval_is_builtin_function(expr->as.call.name)){
+        const FuncBinding *binding = fscope_lookup(ctx, expr->as.call.name);
+        if (binding && binding->decl && binding->decl->kind == STMT_EXTERN)
+            is_extern_call = 1;
         target_function_id = fscope_resolve(ctx, expr->as.call.name);
-        if (target_function_id < 0){
+        if (target_function_id < 0 && !is_extern_call){
             ctx->status = IR_LOWER_INVALID_AST;
             return;
         }
+        if (is_extern_call)
+            target_function_id = -2;
     }
     size_t count = expr->as.call.argument_count;
     int *arguments = NULL;
@@ -829,6 +849,43 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
         lower_expr(ctx, expr->as.call.arguments[i], &arguments[i]);
         if (ctx->status != IR_LOWER_OK){
             free(arguments);
+            return;
+        }
+    }
+    {
+        static const struct { const char *name; int width; int is_unsigned; } trunc_conversions[] = {
+            {"to_i8", 8, 0}, {"to_i16", 16, 0}, {"to_u8", 8, 1}, {"to_u16", 16, 1}, {"to_u32", 32, 1}
+        };
+        for (size_t ci = 0; ci < sizeof(trunc_conversions) / sizeof(trunc_conversions[0]); ci++){
+            if (strcmp(expr->as.call.name, trunc_conversions[ci].name) == 0){
+                int converted = emit_cast_to(ctx, arguments[0], 1);
+                free(arguments);
+                if (ctx->status != IR_LOWER_OK)
+                    return;
+                int destination = new_temp(ctx);
+                if (destination < 0)
+                    return;
+                temp_kind_set(ctx, destination, 1);
+                IrInstruction *instruction = make_instruction(IR_TRUNC);
+                if (!instruction){
+                    ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                    return;
+                }
+                instruction->destination = destination;
+                instruction->source1 = converted;
+                instruction->int_value = trunc_conversions[ci].width | (trunc_conversions[ci].is_unsigned << 8);
+                set_instr_kind(instruction, 1);
+                emit(ctx, instruction);
+                if (ctx->status == IR_LOWER_OK)
+                    *result = destination;
+                return;
+            }
+        }
+        if (strcmp(expr->as.call.name, "to_u64") == 0){
+            int converted = emit_cast_to(ctx, arguments[0], 1);
+            free(arguments);
+            if (ctx->status == IR_LOWER_OK)
+                *result = converted;
             return;
         }
     }
@@ -862,12 +919,16 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
         return;
     }
     {
-        const FuncBinding *binding = target_function_id >= 0 ? fscope_lookup(ctx, expr->as.call.name) : NULL;
+        const FuncBinding *binding = fscope_lookup(ctx, expr->as.call.name);
         for (size_t i = 0; i < count; i++){
             int arg_is_int = 0;
             if (binding && binding->decl && binding->decl->as.function.parameter_types)
                 arg_is_int = type_kind_of(binding->decl->as.function.parameter_types[i]);
             arguments[i] = emit_cast_to(ctx, arguments[i], arg_is_int);
+            if (binding && binding->decl && binding->decl->kind == STMT_EXTERN &&
+                binding->decl->as.function.parameter_types &&
+                binding->decl->as.function.parameter_types[i].kind == SYM_TYPE_REF_SCALAR)
+                arguments[i] = emit_wrap_to(ctx, arguments[i], binding->decl->as.function.parameter_types[i].scalar);
             if (ctx->status != IR_LOWER_OK){
                 free(arguments);
                 return;
@@ -881,7 +942,7 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
     }
     {
         int dest_is_int = 0;
-        if (target_function_id >= 0){
+        {
             const FuncBinding *binding = fscope_lookup(ctx, expr->as.call.name);
             if (binding && binding->decl)
                 dest_is_int = type_kind_of(binding->decl->as.function.return_type);
@@ -906,6 +967,11 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
         return;
     }
     emit(ctx, instruction);
+    {
+        SymType result_scalar = SYM_TYPE_INVALID;
+        if (expr_scalar_type(ctx, expr, &result_scalar))
+            destination = emit_wrap_to(ctx, destination, result_scalar);
+    }
     *result = destination;
 }
 static int emit_int_binary(Lowerer *ctx, BinaryOp op, int left, int right){
@@ -1306,6 +1372,11 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
         instruction->unary_op = expr->as.unary.op;
         set_instr_kind(instruction, temp_kind_of(ctx, destination));
         emit(ctx, instruction);
+        if (expr->as.unary.op == UNARY_NEGATIVE){
+            SymType operand_scalar = SYM_TYPE_INVALID;
+            if (expr_scalar_type(ctx, expr->as.unary.operand, &operand_scalar))
+                destination = emit_wrap_to(ctx, destination, operand_scalar);
+        }
         *result = destination;
         return;
     }
@@ -1418,6 +1489,149 @@ static int lower_array_elements(Lowerer *ctx, const Expr *init, int base_address
     }
     return last;
 }
+static int emit_wrap_to(Lowerer *ctx, int temp, SymType target){
+    if (ctx->status != IR_LOWER_OK || temp < 0)
+        return temp;
+    int width = 0;
+    int is_unsigned = 0;
+    switch (target){
+    case SYM_TYPE_I8: width = 8; break;
+    case SYM_TYPE_U8: width = 8; is_unsigned = 1; break;
+    case SYM_TYPE_I16: width = 16; break;
+    case SYM_TYPE_U16: width = 16; is_unsigned = 1; break;
+    case SYM_TYPE_I32: width = 32; break;
+    case SYM_TYPE_U32: width = 32; is_unsigned = 1; break;
+    case SYM_TYPE_BOOL: {
+        /* Normalize to a clean 0/1: a float-typed temp is already a
+         * legacy numeric result and must not be reinterpreted,
+         * while an integer/bool temp (e.g. a _Bool returned in AL
+         * by C, upper bits unspecified) is truncated to its low
+         * byte and cast back to bool. */
+        if (temp_kind_of(ctx, temp) == 0)
+            return temp;
+        int converted = emit_cast_to(ctx, temp, 1);
+        if (ctx->status != IR_LOWER_OK || converted < 0)
+            return converted;
+        int destination = new_temp(ctx);
+        if (destination < 0)
+            return -1;
+        temp_kind_set(ctx, destination, 1);
+        IrInstruction *instruction = make_instruction(IR_TRUNC);
+        if (!instruction){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return -1;
+        }
+        instruction->destination = destination;
+        instruction->source1 = converted;
+        instruction->int_value = 8 | (1 << 8);
+        set_instr_kind(instruction, 1);
+        emit(ctx, instruction);
+        if (ctx->status != IR_LOWER_OK)
+            return -1;
+        return emit_cast_to(ctx, destination, 2);
+    }
+    default:
+        return temp;
+    }
+    int converted = emit_cast_to(ctx, temp, 1);
+    if (ctx->status != IR_LOWER_OK || converted < 0)
+        return converted;
+    int destination = new_temp(ctx);
+    if (destination < 0)
+        return -1;
+    temp_kind_set(ctx, destination, 1);
+    IrInstruction *instruction = make_instruction(IR_TRUNC);
+    if (!instruction){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return -1;
+    }
+    instruction->destination = destination;
+    instruction->source1 = converted;
+    instruction->int_value = width | (is_unsigned << 8);
+    set_instr_kind(instruction, 1);
+    emit(ctx, instruction);
+    return destination;
+}
+static int expr_scalar_type(Lowerer *ctx, const Expr *expr, SymType *out){
+    if (!expr)
+        return 0;
+    switch (expr->kind){
+    case EXPR_NUMBER:
+        *out = expr->as.number.lexeme && (strchr(expr->as.number.lexeme, '.') || strchr(expr->as.number.lexeme, 'e') || strchr(expr->as.number.lexeme, 'E')) ? SYM_TYPE_F64 : SYM_TYPE_I64;
+        return 1;
+    case EXPR_BOOL:
+        *out = SYM_TYPE_BOOL;
+        return 1;
+    case EXPR_SYMBOL: {
+        const VarBinding *binding = scope_find_binding(ctx, expr->as.symbol.name);
+        if (!binding || binding->array_length)
+            return 0;
+        *out = binding->scalar_type;
+        return binding->scalar_type != SYM_TYPE_INVALID;
+    }
+    case EXPR_UNARY:
+        if (expr->as.unary.op == UNARY_DEREF){
+            const VarBinding *binding = NULL;
+            (void)binding;
+            return expr_pointee_kind(ctx, expr->as.unary.operand, &(int){0}) && (*out = SYM_TYPE_INVALID, 0);
+        }
+        if (expr->as.unary.op == UNARY_NEGATIVE || expr->as.unary.op == UNARY_POSITIVE)
+            return expr_scalar_type(ctx, expr->as.unary.operand, out);
+        *out = SYM_TYPE_BOOL;
+        return 1;
+    case EXPR_BINARY: {
+        if (expr->as.binary.op == BINARY_EQ || expr->as.binary.op == BINARY_NE ||
+            expr->as.binary.op == BINARY_LT || expr->as.binary.op == BINARY_LE ||
+            expr->as.binary.op == BINARY_GT || expr->as.binary.op == BINARY_GE ||
+            expr->as.binary.op == BINARY_AND || expr->as.binary.op == BINARY_OR){
+            *out = SYM_TYPE_BOOL;
+            return 1;
+        }
+        SymType left = SYM_TYPE_INVALID;
+        SymType right = SYM_TYPE_INVALID;
+        int have_left = expr_scalar_type(ctx, expr->as.binary.left, &left);
+        int have_right = expr_scalar_type(ctx, expr->as.binary.right, &right);
+        if (have_left && left != SYM_TYPE_I64 && left != SYM_TYPE_F64 && left != SYM_TYPE_BOOL){
+            *out = left;
+            return 1;
+        }
+        if (have_right && right != SYM_TYPE_I64 && right != SYM_TYPE_F64 && right != SYM_TYPE_BOOL){
+            *out = right;
+            return 1;
+        }
+        if (have_left){
+            *out = left;
+            return 1;
+        }
+        if (have_right){
+            *out = right;
+            return 1;
+        }
+        return 0;
+    }
+    case EXPR_CALL: {
+        if (strcmp(expr->as.call.name, "to_i8") == 0){ *out = SYM_TYPE_I8; return 1; }
+        if (strcmp(expr->as.call.name, "to_i16") == 0){ *out = SYM_TYPE_I16; return 1; }
+        if (strcmp(expr->as.call.name, "to_i32") == 0){ *out = SYM_TYPE_I32; return 1; }
+        if (strcmp(expr->as.call.name, "to_u8") == 0){ *out = SYM_TYPE_U8; return 1; }
+        if (strcmp(expr->as.call.name, "to_u16") == 0){ *out = SYM_TYPE_U16; return 1; }
+        if (strcmp(expr->as.call.name, "to_u32") == 0){ *out = SYM_TYPE_U32; return 1; }
+        if (strcmp(expr->as.call.name, "to_u64") == 0){ *out = SYM_TYPE_U64; return 1; }
+        if (strcmp(expr->as.call.name, "to_i64") == 0){ *out = SYM_TYPE_I64; return 1; }
+        if (strcmp(expr->as.call.name, "to_f64") == 0){ *out = SYM_TYPE_F64; return 1; }
+        const FuncBinding *binding = fscope_lookup(ctx, expr->as.call.name);
+        if (binding && binding->decl && binding->decl->as.function.return_type.kind == SYM_TYPE_REF_SCALAR){
+            *out = binding->decl->as.function.return_type.scalar;
+            return 1;
+        }
+        return 0;
+    }
+    case EXPR_INDEX:
+        return expr_element_kind(ctx, expr->as.index.base, &(int){0}) && (*out = SYM_TYPE_INVALID, 0);
+    default:
+        return 0;
+    }
+}
 static void emit_binding(Lowerer *ctx, IrOp op, const char *name, int variable_id, int source, size_t array_length){
     if (!name || !name[0]){
         ctx->status = IR_LOWER_INVALID_AST;
@@ -1515,6 +1729,9 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             int binding_is_int = 0;
             scope_resolve_kind(ctx, stmt->as.let.name, &binding_is_int);
             value = emit_cast_to(ctx, value, binding_is_int);
+            const VarBinding *binding = scope_find_binding(ctx, stmt->as.let.name);
+            if (binding && binding->scalar_type != SYM_TYPE_INVALID)
+                value = emit_wrap_to(ctx, value, binding->scalar_type);
         }
         if (ctx->status == IR_LOWER_OK)
             emit_binding(ctx, created ? IR_DECLARE : IR_STORE, stmt->as.let.name, variable_id, value, 0);
@@ -1613,6 +1830,13 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         value = emit_cast_to(ctx, value, assign_is_int);
         if (ctx->status != IR_LOWER_OK)
             return;
+        {
+            const VarBinding *binding = scope_find_binding(ctx, stmt->as.assign.name);
+            if (binding && binding->scalar_type != SYM_TYPE_INVALID)
+                value = emit_wrap_to(ctx, value, binding->scalar_type);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+        }
         emit_binding(ctx, IR_STORE, stmt->as.assign.name, variable_id, value, 0);
         if (ctx->status == IR_LOWER_OK)
             emit_mov(ctx, ctx->result_temp, value);
@@ -1644,6 +1868,14 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             emit_const_kind(ctx, ctx->result_temp, temp_kind_of(ctx, ctx->result_temp));
         for (size_t i = 0; ctx->status == IR_LOWER_OK && i < stmt->as.block.statement_count; i++){
             const Stmt *child = stmt->as.block.statements[i];
+            if (child && child->kind == STMT_EXTERN){
+                if (!child->as.function.name || !child->as.function.name[0]){
+                    ctx->status = IR_LOWER_INVALID_AST;
+                    break;
+                }
+                fscope_declare_decl(ctx, child->as.function.name, -2, child);
+                continue;
+            }
             if (!child || child->kind != STMT_FUNCTION)
                 continue;
             if (!child->as.function.name || !child->as.function.name[0]){
@@ -1719,6 +1951,9 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         value = emit_cast_to(ctx, value, ctx->return_kind);
         if (ctx->status != IR_LOWER_OK)
             return;
+        value = emit_wrap_to(ctx, value, ctx->return_scalar);
+        if (ctx->status != IR_LOWER_OK)
+            return;
         IrInstruction *instruction = make_instruction(IR_RETURN);
         if (!instruction){
             ctx->status = IR_LOWER_OUT_OF_MEMORY;
@@ -1788,6 +2023,14 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         emit_label(ctx, label_exit);
         return;
     }
+    case STMT_EXTERN: {
+        if (!stmt->as.function.name || !stmt->as.function.name[0]){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        fscope_declare_decl(ctx, stmt->as.function.name, -2, stmt);
+        return;
+    }
     case STMT_FUNCTION: {
         if (!stmt->as.function.body || !stmt->as.function.name || !stmt->as.function.name[0]){
             ctx->status = IR_LOWER_INVALID_AST;
@@ -1828,6 +2071,8 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         child.function_id = function_id;
         child.result_temp = -1;
         child.return_kind = type_kind_of(stmt->as.function.return_type);
+        child.return_scalar = stmt->as.function.return_type.kind == SYM_TYPE_REF_SCALAR
+            ? stmt->as.function.return_type.scalar : SYM_TYPE_INVALID;
         child.typed = ctx->typed || !sym_type_ref_is_invalid(stmt->as.function.return_type);
         if (!child.typed && stmt->as.function.parameter_types){
             for (size_t pi = 0; pi < stmt->as.function.parameter_count; pi++){

@@ -557,6 +557,94 @@ fail:
     return NULL;
 }
 
+static Stmt *parse_extern(Parser *parser){
+    /* extern already consumed; next must be "C", then fn declaration
+     * with typed parameters, a typed return, and no body. */
+    if (!check(parser, TOKEN_STRING)){
+        set_error_expected(parser, "string literal \"C\"");
+        return NULL;
+    }
+    Token linkage = parser->current;
+    if (!(linkage.length == 3 && memcmp(linkage.start, "\"C\"", 3) == 0)){
+        set_error_expected(parser, "\"C\" linkage");
+        return NULL;
+    }
+    advance(parser);
+    if (!match(parser, TOKEN_FN)){
+        set_error_expected(parser, "'fn'");
+        return NULL;
+    }
+    Token name = parser->current;
+    if (!match(parser, TOKEN_IDENT) || !match(parser, TOKEN_LPAREN)){
+        set_error_expected(parser, "identifier and '('");
+        return NULL;
+    }
+    char **parameters = NULL;
+    SymTypeRef *parameter_types = NULL;
+    size_t count = 0;
+    if (!check(parser, TOKEN_RPAREN)){
+        while (1){
+            if (!check(parser, TOKEN_IDENT))
+                goto fail;
+            Token token = parser->current;
+            char *parameter = malloc(token.length + 1);
+            if (!parameter)
+                goto fail;
+            memcpy(parameter, token.start, token.length);
+            parameter[token.length] = '\0';
+            for (size_t i = 0; i < count; i++){
+                if (strcmp(parameters[i], parameter) == 0){
+                    free(parameter);
+                    goto fail;
+                }
+            }
+            if (count >= SIZE_MAX / sizeof(*parameters)){
+                free(parameter);
+                goto fail;
+            }
+            char **items = realloc(parameters, (count + 1) * sizeof(*parameters));
+            if (!items){
+                free(parameter);
+                goto fail;
+            }
+            parameters = items;
+            parameters[count] = parameter;
+            count++;
+            advance(parser);
+            SymTypeRef parameter_type = sym_type_ref_scalar(SYM_TYPE_INVALID);
+            if (match(parser, TOKEN_COLON)){
+                if (!parse_type_ref(parser, &parameter_type))
+                    goto fail;
+            }
+            SymTypeRef *type_items = realloc(parameter_types, count * sizeof(*parameter_types));
+            if (!type_items)
+                goto fail;
+            parameter_types = type_items;
+            parameter_types[count - 1] = parameter_type;
+            if (!match(parser, TOKEN_COMMA))
+                break;
+        }
+    }
+    if (!match(parser, TOKEN_RPAREN))
+        goto fail;
+    SymTypeRef return_type = sym_type_ref_scalar(SYM_TYPE_INVALID);
+    if (match(parser, TOKEN_ARROW)){
+        if (!parse_type_ref(parser, &return_type))
+            goto fail;
+    }
+    {
+        Stmt *stmt = located_stmt(stmt_extern_decl(name.start, name.length, parameters, count, parameter_types, return_type), name);
+        if (!stmt)
+            goto fail;
+        match(parser, TOKEN_SEMICOLON);
+        return stmt;
+    }
+fail:
+    set_error(parser, "malformed extern declaration");
+    free(parameter_types);
+    free_parameters(parameters, count);
+    return NULL;
+}
 /* Block statement: { statement* } */
 static Stmt *parse_block(Parser *parser){
     Token token = parser->current;
@@ -707,6 +795,8 @@ Stmt *parser_parse_statement(Parser *parser){
         advance(parser);
         return parse_if(parser, token);
     }
+    if (match(parser, TOKEN_EXTERN))
+        return parse_extern(parser);
     if (match(parser, TOKEN_FN))
         return parse_function(parser);
     if (match(parser, TOKEN_LET)){

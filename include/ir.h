@@ -52,7 +52,8 @@ typedef enum {
     IR_TRUNC32,
     IR_ADDR,
     IR_LOAD_MEM,
-    IR_STORE_MEM
+    IR_STORE_MEM,
+    IR_TRUNC
 } IrOp;
 typedef struct {
     IrOp op;

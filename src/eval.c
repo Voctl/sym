@@ -19,6 +19,21 @@ typedef double (*MathFunction)(double);
 static double builtin_identity(double value){
     return value;
 }
+static double trunc_to_width(double value, int width, int is_unsigned){
+    int64_t truncated = (int64_t)value;
+    uint64_t bits = (uint64_t)truncated & ((width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL));
+    if (is_unsigned)
+        return (double)bits;
+    if (width < 64 && (bits & (1ULL << (width - 1))))
+        bits |= ~((width >= 64) ? ~0ULL : ((1ULL << width) - 1ULL));
+    return (double)(int64_t)bits;
+}
+static double builtin_to_i8(double v){ return trunc_to_width(v, 8, 0); }
+static double builtin_to_i16(double v){ return trunc_to_width(v, 16, 0); }
+static double builtin_to_u8(double v){ return trunc_to_width(v, 8, 1); }
+static double builtin_to_u16(double v){ return trunc_to_width(v, 16, 1); }
+static double builtin_to_u32(double v){ return trunc_to_width(v, 32, 1); }
+static double builtin_to_u64(double v){ return (double)(uint64_t)(int64_t)v; }
 static double builtin_trunc32(double value){
     uint32_t bits = (uint32_t)(int64_t)value;
     return bits <= 2147483647u ? (double)bits : (double)((int64_t)bits - 4294967296LL);
@@ -64,7 +79,13 @@ static const BuiltinFunction builtins[] = {
     {"print", builtin_print},
     {"to_i64", trunc},
     {"to_f64", builtin_identity},
-    {"to_i32", builtin_trunc32}
+    {"to_i32", builtin_trunc32},
+    {"to_i8", builtin_to_i8},
+    {"to_i16", builtin_to_i16},
+    {"to_u8", builtin_to_u8},
+    {"to_u16", builtin_to_u16},
+    {"to_u32", builtin_to_u32},
+    {"to_u64", builtin_to_u64}
 };
 
 int eval_is_builtin_function(const char *name){

@@ -143,6 +143,94 @@ static void test_compile_and_run(void){
     compile_and_run(compiler, "sym_driver_array_bool.sym", "{ let a: [bool; 3] = [true, false, true]; if (a[0] && a[2]) { 1 } else { 0 } }", 1);
     compile_and_run(compiler, "sym_driver_capture_addr.sym", "{ let x: i64 = 1; fn set() -> i64 { let q: *i64 = &x; *q = 9; return x } set() + x }", 18);
 }
+static void compile_extern_exit(const char *compiler, const char *lib_obj, const char *source_name, const char *source, int expected_status){
+    char src_path[512];
+    char exe_path[1024];
+    char cmd[4096];
+    tmp_path(src_path, sizeof(src_path), source_name);
+    snprintf(exe_path, sizeof(exe_path), "%s.exe", src_path);
+    write_text(src_path, source);
+    snprintf(cmd, sizeof(cmd), "%s %s --extern-object %s -o %s", compiler, src_path, lib_obj, exe_path);
+    assert(run_command(cmd) == 0);
+    int status = system(exe_path);
+    assert(status != -1);
+    assert(WIFEXITED(status));
+    assert(WEXITSTATUS(status) == expected_status);
+}
+static void compile_extern_run(const char *compiler, const char *lib_obj, const char *source_name, const char *source, double expected){
+    char src_path[512];
+    char exe_path[1024];
+    char out_path[512];
+    char cmd[4096];
+    tmp_path(src_path, sizeof(src_path), source_name);
+    snprintf(exe_path, sizeof(exe_path), "%s.exe", src_path);
+    tmp_path(out_path, sizeof(out_path), "sym_driver_ext_out.txt");
+    write_text(src_path, source);
+    snprintf(cmd, sizeof(cmd), "%s %s --extern-object %s -o %s", compiler, src_path, lib_obj, exe_path);
+    assert(run_command(cmd) == 0);
+    snprintf(cmd, sizeof(cmd), "%s > %s", exe_path, out_path);
+    assert(run_command(cmd) == 0);
+    assert(read_double_output(out_path) == expected);
+}
+static void test_c_interop(void){
+    const char *compiler = find_compiler();
+    assert(compiler != NULL);
+    const char *candidates[] = {"tests/c_lib/sym_test_lib.c", "./tests/c_lib/sym_test_lib.c", "../tests/c_lib/sym_test_lib.c"};
+    const char *lib_src = NULL;
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++){
+        if (access(candidates[i], R_OK) == 0){
+            lib_src = candidates[i];
+            break;
+        }
+    }
+    assert(lib_src != NULL);
+    char lib_obj[1024];
+    char cmd[4096];
+    tmp_path(lib_obj, sizeof(lib_obj), "sym_driver_clib.o");
+    snprintf(cmd, sizeof(cmd), "cc -O2 -c %s -o %s", lib_src, lib_obj);
+    assert(run_command(cmd) == 0);
+    /* Integer arguments, returns, and exit status. */
+    compile_extern_exit(compiler, lib_obj, "sym_driver_ext_add.sym",
+        "extern \"C\" fn add2_i32(a: i32, b: i32) -> i32;\nfn main() -> i32 { return add2_i32(40, 2); }", 42);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_ext_neg.sym",
+        "extern \"C\" fn neg_i32(a: i32) -> i32;\nfn main() -> i32 { return neg_i32(-42); }", 42);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_ext_zero.sym",
+        "extern \"C\" fn answer0() -> i32;\nfn main() -> i32 { return answer0(); }", 42);
+    /* Six register arguments; eight arguments (two on the stack). */
+    compile_extern_exit(compiler, lib_obj, "sym_driver_ext_sum6.sym",
+        "extern \"C\" fn sum6_i32(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32;\nfn main() -> i32 { return sum6_i32(1, 2, 3, 4, 5, 6); }", 21);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_ext_sum8.sym",
+        "extern \"C\" fn sum8_i32(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32) -> i32;\nfn main() -> i32 { return sum8_i32(1, 2, 3, 4, 5, 6, 7, 8); }", 36);
+    /* Narrow return type sign-extension: (short)-2 exits as 254. */
+    compile_extern_exit(compiler, lib_obj, "sym_driver_ext_i16.sym",
+        "extern \"C\" fn add_i16(a: i16, b: i16) -> i16;\nfn main() -> i32 { return to_i32(add_i16(-5, 3)); }", 254);
+    /* Pointer argument mutated by C, read back in sym. */
+    compile_extern_exit(compiler, lib_obj, "sym_driver_ext_inc.sym",
+        "extern \"C\" fn inc_i64(p: *i64) -> i32;\nfn main() -> i32 { let x: i64 = 41; inc_i64(&x); return to_i32(x); }", 42);
+    /* C reads an array through a pointer; counted results. */
+    compile_extern_run(compiler, lib_obj, "sym_driver_ext_count.sym",
+        "{ extern \"C\" fn count_gt(a: *const i64, n: i32, t: i64) -> i64; let a: [i64; 4] = [1, 2, 3, 4]; to_f64(count_gt(&a[0], 4, 2)) }", 2);
+    /* C fills a sym array through a mutable pointer. */
+    compile_extern_run(compiler, lib_obj, "sym_driver_ext_fill.sym",
+        "{ extern \"C\" fn fill_i64s(a: *i64, n: i32, base: i64) -> void; let a: [i64; 3] = [0, 0, 0]; fill_i64s(&a[0], 3, 10); to_f64(a[0] + a[1] + a[2]) }", 33);
+    /* _Bool return normalized on the sym side. */
+    compile_extern_exit(compiler, lib_obj, "sym_driver_ext_bool.sym",
+        "extern \"C\" fn is_pos(x: i64) -> bool;\nfn main() -> i32 { if (is_pos(5)) { return 0; } return 1; }", 0);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_ext_bool2.sym",
+        "extern \"C\" fn is_pos(x: i64) -> bool;\nfn main() -> i32 { if (is_pos(-5)) { return 0; } return 1; }", 1);
+    /* f64 argument/return through XMM registers. */
+    compile_extern_run(compiler, lib_obj, "sym_driver_ext_f64.sym",
+        "{ extern \"C\" fn add_f64(a: f64, b: f64) -> f64; add_f64(1.5, 2.25) }", 3.75);
+    /* Pointer returned from C and dereferenced in sym. */
+    compile_extern_run(compiler, lib_obj, "sym_driver_ext_idptr.sym",
+        "{ extern \"C\" fn identity_ptr(p: *i64) -> *i64; let x: i64 = 42; *identity_ptr(&x) }", 42);
+    /* Null pointer passed to C (identity returns it; compare in sym). */
+    compile_extern_exit(compiler, lib_obj, "sym_driver_ext_null.sym",
+        "extern \"C\" fn identity_ptr(p: *i64) -> *i64;\nfn main() -> i32 { let p: *i64 = identity_ptr(null); if (p == null) { return 0; } return 1; }", 0);
+    /* Values live across an external call. */
+    compile_extern_exit(compiler, lib_obj, "sym_driver_ext_live.sym",
+        "extern \"C\" fn add2_i32(a: i32, b: i32) -> i32;\nfn main() -> i32 { let a: i32 = 20; let b: i32 = 22; let keep: i32 = add2_i32(a, b); if (a == 20 && b == 22) { return keep; } return 3; }", 42);
+}
 static void test_object_only_and_dumps(void){
     const char *compiler = find_compiler();
     assert(compiler != NULL);
@@ -218,6 +306,7 @@ static void test_diagnostics(void){
 int main(void){
     test_help_version_and_invalid();
     test_compile_and_run();
+    test_c_interop();
     test_object_only_and_dumps();
     test_io_program();
     test_diagnostics();

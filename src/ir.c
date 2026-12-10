@@ -90,6 +90,9 @@ static void print_instruction(FILE *stream, const IrInstruction *instruction){
     case IR_STORE_MEM:
         fprintf(stream, "    store_mem %%%d, %%%d\n", instruction->source1, instruction->source2);
         break;
+    case IR_TRUNC:
+        fprintf(stream, "    %%%d = trunc %%%d (%lld)\n", instruction->destination, instruction->source1, (long long)instruction->int_value);
+        break;
     case IR_TRUNC32:
         fprintf(stream, "    %%%d = trunc32 %%%d\n", instruction->destination, instruction->source1);
         break;

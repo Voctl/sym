@@ -181,6 +181,23 @@ Stmt *stmt_function(const char *name, size_t length, char **parameters, size_t p
     stmt->as.function.body = body;
     return stmt;
 }
+Stmt *stmt_extern_decl(const char *name, size_t length, char **parameters, size_t parameter_count, SymTypeRef *parameter_types, SymTypeRef return_type){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->as.function.name = copy_string(name, length);
+    if (!stmt->as.function.name){
+        free(stmt);
+        return NULL;
+    }
+    stmt->kind = STMT_EXTERN;
+    stmt->as.function.parameters = parameters;
+    stmt->as.function.parameter_count = parameter_count;
+    stmt->as.function.parameter_types = parameter_types;
+    stmt->as.function.return_type = return_type;
+    stmt->as.function.body = NULL;
+    return stmt;
+}
 Stmt *stmt_block(Stmt **statements, size_t statement_count){
     Stmt *stmt = calloc(1, sizeof(*stmt));
     if (!stmt)
@@ -259,6 +276,13 @@ void stmt_free(Stmt *stmt){
     case STMT_LET:
         free(stmt->as.let.name);
         expr_free(stmt->as.let.initializer);
+        break;
+    case STMT_EXTERN:
+        free(stmt->as.function.name);
+        for (size_t i = 0; i < stmt->as.function.parameter_count; i++)
+            free(stmt->as.function.parameters[i]);
+        free(stmt->as.function.parameters);
+        free(stmt->as.function.parameter_types);
         break;
     case STMT_FUNCTION:
         free(stmt->as.function.name);
