@@ -151,11 +151,77 @@ static void test_unary_logical_and_conversions(void){
     assert(saw_builtin && saw_pow_args);
     mir_module_free(mir);
 }
+static void test_recursion_and_calls(void){
+    MirModule *mir = lower_mir("{ fn fact(n) { if (n <= 1) { return 1 } return n * fact(n - 1) } fact(5) }");
+    const MirFunction *fact = find_function(mir, "fact");
+    const MirFunction *main_fn = find_function(mir, "main");
+    assert(fact != NULL && main_fn != NULL);
+    assert(fact->id != main_fn->id);
+    assert(fact->parameter_count == 1);
+    assert(fact->parameters[0].vreg == 0);
+    assert(fact->parameters[0].kind == MIR_VALUE_FLOAT);
+    assert(strcmp(fact->parameters[0].name, "n") == 0);
+    assert(fact->return_kind == MIR_VALUE_FLOAT);
+    int saw_self_call = 0;
+    int saw_main_call = 0;
+    for (size_t f = 0; f < mir->function_count; f++){
+        for (size_t b = 0; b < mir->functions[f].block_count; b++){
+            for (size_t i = 0; i < mir->functions[f].blocks[b].instruction_count; i++){
+                const MirInstruction *instruction = &mir->functions[f].blocks[b].instructions[i];
+                if (instruction->op == MIR_CALL && instruction->function_id == fact->id){
+                    assert(instruction->argument_count == 1);
+                    if (mir->functions[f].id == fact->id)
+                        saw_self_call = 1;
+                    if (mir->functions[f].id == main_fn->id)
+                        saw_main_call = 1;
+                }
+            }
+        }
+    }
+    assert(saw_self_call && saw_main_call);
+    int saw_param_store = 0;
+    {
+        const MirBasicBlock *entry = &fact->blocks[0];
+        for (size_t i = 0; i < entry->instruction_count; i++){
+            const MirInstruction *instruction = &entry->instructions[i];
+            if (instruction->op == MIR_STORE && instruction->slot_id == fact->parameters[0].variable_id && instruction->source1 == fact->parameters[0].vreg)
+                saw_param_store = 1;
+        }
+    }
+    assert(saw_param_store);
+    mir_module_free(mir);
+}
+static void test_nested_captures(void){
+    IrModule *module = NULL;
+    MirModule *mir = lower_mir_ok("{ let c = 0; fn inc() { c = c + 1; return c } inc() + inc() }", &module);
+    const MirFunction *main_fn = find_function(mir, "main");
+    const MirFunction *inc = find_function(mir, "inc");
+    assert(main_fn != NULL && inc != NULL);
+    assert(inc->lexical_parent_id == main_fn->id);
+    assert(inc->capture_count == 1);
+    assert(inc->captures[0].function_id == main_fn->id);
+    int saw_owner_slot = 0;
+    for (size_t i = 0; i < main_fn->slot_count; i++){
+        if (main_fn->slots[i].variable_id == inc->captures[0].variable_id)
+            saw_owner_slot = 1;
+    }
+    assert(saw_owner_slot);
+    int saw_capture_slot = 0;
+    for (size_t i = 0; i < inc->slot_count; i++){
+        if (inc->slots[i].slot_id == inc->captures[0].slot_id)
+            saw_capture_slot = 1;
+    }
+    assert(saw_capture_slot);
+    mir_module_free(mir);
+    ir_module_free(module);
+}
 int main(void){
     test_arithmetic_and_variables();
     test_shadowing_slots();
     test_branches_and_loops();
     test_unary_logical_and_conversions();
+    test_recursion_and_calls();
+    test_nested_captures();
     puts("mir tests passed");
     return 0;
 }
