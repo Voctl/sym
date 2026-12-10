@@ -63,6 +63,8 @@ typedef struct {
     int id;
     size_t start_index;
     size_t end_index;
+    MirInstruction *instructions;
+    size_t instruction_count;
     int *successor_ids;
     size_t successor_count;
     int *predecessor_ids;
