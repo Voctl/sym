@@ -13,7 +13,7 @@ static const X86RegisterInfo registers[X86_REGISTER_COUNT] = {
     {X86_RBX, "rbx", X86_CLASS_GP, 64, 3, 0, 1, 0, -1},
     {X86_RSP, "rsp", X86_CLASS_GP, 64, 4, 0, 0, 1, -1},
     {X86_RBP, "rbp", X86_CLASS_GP, 64, 5, 0, 1, 1, -1},
-    {X86_RSI, "rsi", X86_CLASS_GP, 64, 6, 1, 0, 1, -1},
+    {X86_RSI, "rsi", X86_CLASS_GP, 64, 6, 1, 0, 0, 1},
     {X86_RDI, "rdi", X86_CLASS_GP, 64, 7, 1, 0, 0, 0},
     {X86_R8, "r8", X86_CLASS_GP, 64, 8, 1, 0, 0, 4},
     {X86_R9, "r9", X86_CLASS_GP, 64, 9, 1, 0, 0, 5},
