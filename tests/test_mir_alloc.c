@@ -346,6 +346,139 @@ static void test_unreachable_shares_after_expiry(void){
     mir_allocation_free(allocation);
     mir_module_free(module);
 }
+static MirModule *lower_mir(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    MirModule *mir = NULL;
+    assert(mir_lower(module, &mir) == MIR_LOWER_OK);
+    ir_module_free(module);
+    return mir;
+}
+static size_t mir_function_index(const MirModule *module, const char *name){
+    for (size_t i = 0; i < module->function_count; i++){
+        if (strcmp(module->functions[i].name, name) == 0)
+            return i;
+    }
+    assert(0);
+    return 0;
+}
+static void test_lowered_parameters_calls_captures(void){
+    MirModule *mir = lower_mir("{ fn add(a, b) { return a + b } add(1, 2) }");
+    size_t add_index = mir_function_index(mir, "add");
+    MirPhysicalRegister pool_regs[] = {{20, MIR_VALUE_FLOAT}};
+    MirRegisterPool pool = {pool_regs, 1};
+    MirAllocation *allocation = allocate_ok(mir, &pool);
+    const MirFunctionAllocation *add = &allocation->functions[add_index];
+    int pa = mir->functions[add_index].parameters[0].vreg;
+    int pb = mir->functions[add_index].parameters[1].vreg;
+    assert_register(assignment_of(add, pa), 20);
+    assert_spill(assignment_of(add, pb), 0);
+    mir_allocation_free(allocation);
+    mir_module_free(mir);
+    mir = lower_mir("{ let c = 0; fn inc(x) { c = c + x; return c } inc(41) }");
+    MirPhysicalRegister float_regs[] = {{30, MIR_VALUE_FLOAT}, {31, MIR_VALUE_FLOAT}};
+    MirRegisterPool float_pool = {float_regs, 2};
+    allocation = allocate_ok(mir, &float_pool);
+    assert(allocation->function_count == mir->function_count);
+    MirLiveness *live = NULL;
+    assert(mir_liveness_analyze(mir, &live) == MIR_LIVENESS_OK);
+    for (size_t i = 0; i < mir->function_count; i++)
+        assert(allocation->functions[i].assignment_count == live->functions[i].register_count);
+    mir_liveness_free(live);
+    mir_allocation_free(allocation);
+    mir_module_free(mir);
+}
+static void test_large_and_deterministic(void){
+    char source[65536];
+    strcpy(source, "{ let x0 = 0; ");
+    for (int i = 1; i < 400; i++){
+        char part[64];
+        snprintf(part, sizeof(part), "let x%d = x%d + 1; ", i, i - 1);
+        strcat(source, part);
+    }
+    strcat(source, "x399 }");
+    MirModule *mir = lower_mir(source);
+    MirPhysicalRegister pool_regs[] = {{1, MIR_VALUE_FLOAT}, {2, MIR_VALUE_FLOAT}, {3, MIR_VALUE_FLOAT}, {4, MIR_VALUE_FLOAT}};
+    MirRegisterPool pool = {pool_regs, 4};
+    MirAllocation *first = allocate_ok(mir, &pool);
+    MirAllocation *second = allocate_ok(mir, &pool);
+    assert(first->functions[0].assignment_count == second->functions[0].assignment_count);
+    for (size_t i = 0; i < first->functions[0].assignment_count; i++){
+        const MirVRegAssignment *a = &first->functions[0].assignments[i];
+        const MirVRegAssignment *b = &second->functions[0].assignments[i];
+        assert(a->vreg == b->vreg && a->kind == b->kind && a->location == b->location);
+        assert(a->physical_register == b->physical_register && a->spill_slot == b->spill_slot);
+    }
+    mir_allocation_free(first);
+    mir_allocation_free(second);
+    mir_module_free(mir);
+}
+static MirVRegAssignment *mutable_assignment(MirFunctionAllocation *function, int vreg){
+    for (size_t i = 0; i < function->assignment_count; i++){
+        if (function->assignments[i].vreg == vreg)
+            return &function->assignments[i];
+    }
+    return NULL;
+}
+static void test_allocation_validator_rejects(void){
+    MirModule *module = make_straightline();
+    MirPhysicalRegister pool_regs[] = {{5, MIR_VALUE_INT}, {6, MIR_VALUE_INT}, {9, MIR_VALUE_FLOAT}};
+    MirRegisterPool pool = {pool_regs, 3};
+    MirAllocation *allocation = allocate_ok(module, &pool);
+    MirFunctionAllocation *function = &allocation->functions[0];
+    mutable_assignment(function, 1)->physical_register = 5;
+    assert(mir_allocation_validate(module, &pool, allocation) == MIR_ALLOC_INVALID_ALLOCATION);
+    mir_allocation_free(allocation);
+    allocation = allocate_ok(module, &pool);
+    function = &allocation->functions[0];
+    mutable_assignment(function, 1)->physical_register = 9;
+    assert(mir_allocation_validate(module, &pool, allocation) == MIR_ALLOC_INVALID_ALLOCATION);
+    mir_allocation_free(allocation);
+    allocation = allocate_ok(module, &pool);
+    function = &allocation->functions[0];
+    function->assignments[0].vreg = 999;
+    assert(mir_allocation_validate(module, &pool, allocation) == MIR_ALLOC_INVALID_ALLOCATION);
+    mir_allocation_free(allocation);
+    allocation = allocate_ok(module, &pool);
+    function = &allocation->functions[0];
+    function->assignments[1].vreg = function->assignments[0].vreg;
+    assert(mir_allocation_validate(module, &pool, allocation) == MIR_ALLOC_INVALID_ALLOCATION);
+    mir_allocation_free(allocation);
+    MirRegisterPool empty = {NULL, 0};
+    allocation = allocate_ok(module, &empty);
+    function = &allocation->functions[0];
+    mutable_assignment(function, 3)->spill_slot = mutable_assignment(function, 2)->spill_slot;
+    assert(mir_allocation_validate(module, &empty, allocation) == MIR_ALLOC_INVALID_ALLOCATION);
+    mir_allocation_free(allocation);
+    mir_module_free(module);
+}
+static void test_invalid_pools_and_inputs(void){
+    MirAllocation *out = (MirAllocation *)1;
+    MirModule *module = make_straightline();
+    MirPhysicalRegister dup_regs[] = {{5, MIR_VALUE_INT}, {5, MIR_VALUE_INT}};
+    MirRegisterPool dup_pool = {dup_regs, 2};
+    assert(mir_allocate(module, &dup_pool, &out) == MIR_ALLOC_INVALID_POOL);
+    assert(out == NULL);
+    assert(mir_allocate(module, NULL, &out) == MIR_ALLOC_INVALID_POOL);
+    assert(mir_allocate(NULL, &dup_pool, &out) == MIR_ALLOC_INVALID_MODULE);
+    MirRegisterPool bad_kind = {dup_regs, 1};
+    dup_regs[0].kind = (MirValueKind)999;
+    assert(mir_allocate(module, &bad_kind, &out) == MIR_ALLOC_INVALID_POOL);
+    assert(mir_allocation_validate(module, &bad_kind, NULL) == MIR_ALLOC_INVALID_POOL);
+    assert(mir_allocation_validate(NULL, &bad_kind, NULL) == MIR_ALLOC_INVALID_MODULE);
+    assert(strcmp(mir_alloc_status_string(MIR_ALLOC_INVALID_POOL), "invalid pool") == 0);
+    assert(mir_alloc_status_string((MirAllocStatus)999) != NULL);
+    mir_allocation_free(NULL);
+    mir_module_free(module);
+}
 int main(void){
     test_straightline_spill_choice();
     test_nonoverlapping_share();
@@ -354,6 +487,10 @@ int main(void){
     test_branch_hull_conservative();
     test_loop_spill_victim();
     test_unreachable_shares_after_expiry();
+    test_lowered_parameters_calls_captures();
+    test_large_and_deterministic();
+    test_allocation_validator_rejects();
+    test_invalid_pools_and_inputs();
     puts("mir allocation tests passed");
     return 0;
 }
