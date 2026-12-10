@@ -1,0 +1,92 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "parser.h"
+#include "tokenizer.h"
+#include "ast.h"
+#include "ir.h"
+#include "ir_lower.h"
+#include "ir_interpreter.h"
+#include "ir_serialize.h"
+static Stmt *parse_stmt(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    return stmt;
+}
+static IrModule *lower_ok(const char *source){
+    Stmt *stmt = parse_stmt(source);
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    return module;
+}
+static unsigned char *serialize_ok(const IrModule *module, size_t *size_out){
+    unsigned char *data = NULL;
+    size_t size = 0;
+    assert(ir_serialize(module, &data, &size) == IR_SER_OK);
+    if (size_out)
+        *size_out = size;
+    return data;
+}
+static IrModule *roundtrip(const IrModule *module){
+    unsigned char *data = NULL;
+    size_t size = 0;
+    assert(ir_serialize(module, &data, &size) == IR_SER_OK);
+    IrModule *copy = NULL;
+    assert(ir_deserialize(data, size, &copy) == IR_SER_OK);
+    assert(copy != NULL);
+    ir_serialize_free(data);
+    return copy;
+}
+static void assert_bytes_equal_roundtrip(const IrModule *module){
+    unsigned char *first = NULL;
+    size_t first_size = 0;
+    assert(ir_serialize(module, &first, &first_size) == IR_SER_OK);
+    unsigned char *second = NULL;
+    size_t second_size = 0;
+    assert(ir_serialize(module, &second, &second_size) == IR_SER_OK);
+    assert(first_size == second_size && memcmp(first, second, first_size) == 0);
+    IrModule *copy = NULL;
+    assert(ir_deserialize(first, first_size, &copy) == IR_SER_OK);
+    unsigned char *third = NULL;
+    size_t third_size = 0;
+    assert(ir_serialize(copy, &third, &third_size) == IR_SER_OK);
+    assert(third_size == first_size && memcmp(first, third, first_size) == 0);
+    ir_module_free(copy);
+    ir_serialize_free(first);
+    ir_serialize_free(second);
+    ir_serialize_free(third);
+}
+static void test_empty_module(void){
+    IrModule *module = ir_module_new();
+    assert(module != NULL);
+    assert_bytes_equal_roundtrip(module);
+    IrModule *copy = roundtrip(module);
+    assert(copy->function_count == 0);
+    ir_module_free(copy);
+    ir_module_free(module);
+}
+static void test_simple_roundtrip_execution(void){
+    IrModule *module = lower_ok("{ let x = 10; let y = 20; let z = x + y * 2; z }");
+    assert_bytes_equal_roundtrip(module);
+    IrModule *copy = roundtrip(module);
+    double before = 0.0;
+    double after = 0.0;
+    assert(ir_interpret(module, &before) == IR_INTERPRETER_OK);
+    assert(ir_interpret(copy, &after) == IR_INTERPRETER_OK);
+    assert(before == 50.0 && after == 50.0);
+    ir_module_free(module);
+    ir_module_free(copy);
+}
+int main(void){
+    test_empty_module();
+    test_simple_roundtrip_execution();
+    puts("ir serialization tests passed");
+    return 0;
+}
