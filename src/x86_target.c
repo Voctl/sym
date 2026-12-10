@@ -25,7 +25,7 @@ static const X86RegisterInfo registers[X86_REGISTER_COUNT] = {
     {X86_R15, "r15", X86_CLASS_GP, 64, 15, 0, 1, 0, -1},
     {X86_XMM0, "xmm0", X86_CLASS_XMM, 128, 0, 1, 0, 0, 0},
     {X86_XMM1, "xmm1", X86_CLASS_XMM, 128, 1, 1, 0, 0, 1},
-    {X86_XMM2, "xmm2", X86_CLASS_XMM, 128, 1, 0, 0, 2},
+    {X86_XMM2, "xmm2", X86_CLASS_XMM, 128, 2, 1, 0, 0, 2},
     {X86_XMM3, "xmm3", X86_CLASS_XMM, 128, 3, 1, 0, 0, 3},
     {X86_XMM4, "xmm4", X86_CLASS_XMM, 128, 4, 1, 0, 0, 4},
     {X86_XMM5, "xmm5", X86_CLASS_XMM, 128, 5, 1, 0, 0, 5},
