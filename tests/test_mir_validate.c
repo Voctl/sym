@@ -144,11 +144,49 @@ static void test_function_and_call_metadata(void){
     assert(mir_validate(mir) == MIR_VALID_INVALID_CALL);
     mir_module_free(mir);
 }
+static void test_more_metadata_rejections(void){
+    MirModule *mir = lower_mir("{ let x = 1; x + 1 }");
+    MirInstruction *instruction = find_instruction(mir, MIR_CONST_FLOAT);
+    assert(instruction != NULL);
+    instruction->op = (MirOp)999;
+    assert(mir_validate(mir) == MIR_VALID_INVALID_INSTRUCTION);
+    mir_module_free(mir);
+    mir = lower_mir("{ let x = 1; x = x + 1; x }");
+    instruction = find_instruction(mir, MIR_STORE);
+    assert(instruction != NULL);
+    instruction->slot_id = 9999;
+    assert(mir_validate(mir) == MIR_VALID_UNDEFINED_SLOT);
+    mir_module_free(mir);
+    mir = lower_mir("{ fn f(x) { return x } f(1) }");
+    MirFunction *f_fn = find_function_mut(mir, "f");
+    f_fn->parameters[0].variable_id = 9999;
+    assert(mir_validate(mir) == MIR_VALID_INVALID_FUNCTION);
+    mir_module_free(mir);
+    mir = lower_mir("{ let c = 0; fn inc() { c = c + 1; return c } inc() }");
+    MirFunction *inc = find_function_mut(mir, "inc");
+    assert(inc->capture_count == 1);
+    inc->captures[0].function_id = 9999;
+    assert(mir_validate(mir) == MIR_VALID_INVALID_FUNCTION);
+    mir_module_free(mir);
+    mir = lower_mir("{ let x = 1; let y = 2; x + y }");
+    MirFunction *main_fn = find_function_mut(mir, "main");
+    assert(main_fn->slot_count >= 2);
+    main_fn->slots[1].variable_id = main_fn->slots[0].variable_id;
+    assert(mir_validate(mir) == MIR_VALID_INVALID_FUNCTION);
+    mir_module_free(mir);
+    mir = lower_mir("{ let x = 1; if (x > 0) { x = 2 } x }");
+    instruction = find_instruction(mir, MIR_BRANCH);
+    assert(instruction != NULL);
+    instruction->label_id = 9999;
+    assert(mir_validate(mir) == MIR_VALID_UNDEFINED_LABEL);
+    mir_module_free(mir);
+}
 int main(void){
     test_valid_and_null();
     test_undefined_register_slot_and_kind();
     test_block_structure();
     test_function_and_call_metadata();
+    test_more_metadata_rejections();
     puts("mir validation tests passed");
     return 0;
 }
