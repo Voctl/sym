@@ -142,7 +142,7 @@ typedef struct {
     int64_t addend;
     int sym_index;
 } ElfReloc;
-X86ElfStatus x86_elf_write(const X86EmittedModule *emitted, const X86MachineModule *machine, uint8_t **out_data, size_t *out_size){
+X86ElfStatus x86_elf_write_as(const X86EmittedModule *emitted, const X86MachineModule *machine, const char *entry_name, uint8_t **out_data, size_t *out_size){
     if (out_data)
         *out_data = NULL;
     if (out_size)
@@ -248,7 +248,7 @@ X86ElfStatus x86_elf_write(const X86EmittedModule *emitted, const X86MachineModu
         }
         ElfSymbol sym;
         memset(&sym, 0, sizeof(sym));
-        sym.name = function->name;
+        sym.name = entry_name ? entry_name : function->name;
         sym.info = (unsigned char)((STB_GLOBAL << 4) | STT_FUNC);
         sym.shndx = 1;
         sym.value = emitted_fn->offset;
@@ -627,4 +627,8 @@ const char *x86_elf_status_string(X86ElfStatus status){
     case X86_ELF_OUT_OF_MEMORY: return "out of memory";
     }
     return "invalid module";
+}
+
+X86ElfStatus x86_elf_write(const X86EmittedModule *emitted, const X86MachineModule *machine, uint8_t **out_data, size_t *out_size){
+    return x86_elf_write_as(emitted, machine, NULL, out_data, out_size);
 }
