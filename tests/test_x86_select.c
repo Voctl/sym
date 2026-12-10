@@ -156,6 +156,11 @@ typedef struct MFrame {
     MValue *spills;
     unsigned char *spill_defined;
     size_t spill_count;
+    int64_t rsp_offset;
+    int64_t mem_keys[64];
+    MValue mem_values[64];
+    unsigned char mem_defined[64];
+    size_t mem_count;
 } MFrame;
 typedef struct {
     const X86MachineModule *module;
@@ -263,6 +268,16 @@ static int m_operand_get(MCtx *ctx, MFrame *frame, const X86Operand *operand, MV
         *out = operand->value_kind == MIR_VALUE_FLOAT ? m_float(operand->float_value) : m_int(operand->immediate);
         return 1;
     case X86_OPERAND_MEMORY:
+        if (operand->base == X86_RSP && operand->slot_kind == X86_SLOT_NONE){
+            int64_t key = frame->rsp_offset + operand->displacement;
+            for (size_t i = 0; i < frame->mem_count; i++){
+                if (frame->mem_keys[i] == key && frame->mem_defined[i]){
+                    *out = frame->mem_values[i];
+                    return 1;
+                }
+            }
+            return 0;
+        }
         if (operand->slot_kind == X86_SLOT_SPILL)
             return m_mem_get(frame, operand, out);
         if (operand->symbol)
@@ -299,6 +314,23 @@ static int m_operand_set(MCtx *ctx, MFrame *frame, const X86Operand *operand, MV
             return 0;
         frame->spills[operand->slot_id] = value;
         frame->spill_defined[operand->slot_id] = 1;
+        return 1;
+    }
+    if (operand->kind == X86_OPERAND_MEMORY && operand->base == X86_RSP && operand->slot_kind == X86_SLOT_NONE){
+        int64_t key = frame->rsp_offset + operand->displacement;
+        for (size_t i = 0; i < frame->mem_count; i++){
+            if (frame->mem_keys[i] == key){
+                frame->mem_values[i] = value;
+                frame->mem_defined[i] = 1;
+                return 1;
+            }
+        }
+        if (frame->mem_count >= 64)
+            return 0;
+        frame->mem_keys[frame->mem_count] = key;
+        frame->mem_values[frame->mem_count] = value;
+        frame->mem_defined[frame->mem_count] = 1;
+        frame->mem_count++;
         return 1;
     }
     if (operand->kind == X86_OPERAND_MEMORY){
@@ -447,6 +479,19 @@ static int m_execute(MCtx *ctx, const X86MachineFunction *function, const MValue
             break;
         case X86_ADD:
         case X86_SUB:
+            if (instruction->operands[0].kind == X86_OPERAND_REGISTER && instruction->operands[0].reg == X86_RSP &&
+                instruction->operands[1].kind == X86_OPERAND_IMMEDIATE){
+                frame.rsp_offset += instruction->op == X86_SUB ? -instruction->operands[1].immediate : instruction->operands[1].immediate;
+                pc++;
+                break;
+            }
+            ok = m_operand_get(ctx, &frame, &instruction->operands[0], &left) && m_operand_get(ctx, &frame, &instruction->operands[1], &right);
+            if (ok){
+                int64_t out = instruction->op == X86_ADD ? left.integer + right.integer : left.integer - right.integer;
+                ok = m_operand_set(ctx, &frame, &instruction->operands[0], m_int(out));
+            }
+            pc++;
+            break;
         case X86_IMUL:
         case X86_AND:
         case X86_OR:
