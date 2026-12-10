@@ -62,8 +62,12 @@ To install the compiler and runtime library into a prefix
 (`/usr/local` by default), use the top-level Makefile:
 
 ```sh
-make install            # or make install PREFIX=$HOME/.local
+make install            # may need sudo for the default /usr/local prefix
+make install PREFIX=$HOME/.local   # user-owned alternative, no sudo needed
 ```
+
+With a `$HOME/.local` install, make sure `~/.local/bin` is in your
+`PATH` (most desktop Linux setups already include it).
 
 This copies `sym` and `symc` to `$PREFIX/bin` and
 `libsymruntime.a` to `$PREFIX/lib`; the driver finds the runtime
