@@ -253,9 +253,17 @@ native code has no error channel yet and propagates IEEE values, so
 1/0 prints inf natively and the domain cases produce NaN through
 libm. Tests assert that divergence is exactly the documented one
 rather than treating the two behaviors as equivalent. Captures in
-native code also carry a known limitation inherited from the frame
-model: a captured variable is accessed through the callee's own
-frame slot, which happens to agree with the interpreter for the
-counter pattern the corpus uses but is not a general closure
-implementation, and programs that mutate a capture from the owner
-between calls can diverge.
+native code used to be accessed through the callee's own frame slot,
+which only agreed with the interpreters when stack layouts happened
+to coincide; they are now resolved through a static link. Every
+function stores the frame pointer it received in its static link
+slot below the saved registers, callers pass the defining
+activation's frame pointer in r10 when calling a nested function,
+and a capture access walks the lexical chain from the current frame
+to the owning activation before touching the variable. The walk is
+generated from the functions' lexical parent ids and the frame
+layout, is wrapped in an rax save and restore so it cannot clobber a
+live allocated value, and gains no heap object and no lifetime
+extension: a capture whose defining frame has returned is simply
+unreachable in this language, since functions cannot be stored,
+passed, or returned as values.

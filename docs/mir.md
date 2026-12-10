@@ -105,9 +105,16 @@ slot in the capturing function and the owning function and variable it
 aliases, flattened by the IR lowerer long before MIR sees it. No heap
 object is created, no frame lifetime is extended, and a nested function
 called after its defining call has returned is still an error in
-waiting, not a supported case that happens to work. When a real backend
-arrives it will have to decide how to represent these shared slots,
-but until then MIR simply refuses to pretend the question is settled.
+waiting, not a supported case that happens to work. The native backend
+resolves the same descriptors with a static link instead of a frame
+walk: every activation stores the frame pointer of its lexical parent
+in a dedicated slot below its saved registers, callers pass that
+pointer in r10 when they call a nested function, and a capture access
+follows the chain of static links, computed from the lexical parent
+ids, until it reaches the owning activation and then reads or writes
+the variable at its frame offset. The lifetime rule is unchanged,
+because the chain only ever points at activations that are still on
+the call stack.
 
 The MIR validator is stricter than the lowering needs it to be,
 because hand-written or later-generated MIR cannot rely on the lowerer
