@@ -127,6 +127,36 @@ one to survive lowering. The lowerer validates its own output before
 returning it, so a lowering bug surfaces as a lowering failure instead
 of as invalid MIR handed to the next stage.
 
+Liveness analysis sits on top of the validator and treats registers
+the way the eventual allocator will need them treated. For each block
+it records the upward-exposed uses, meaning registers read before
+anything in the block writes them, and the full set of registers the
+block defines. Live-in and live-out then come from the familiar
+backward equations, solved with a worklist that starts from the exit
+blocks and walks predecessors whenever a set grows, which handles
+loops and back-edges by simply iterating to a fixed point. A call
+contributes exactly the registers it mentions: its arguments are uses
+and its destination is a definition, nothing more, because argument
+values already live in registers by the time the call executes.
+Slots do not appear in these sets at all, captured variables included,
+since slot contents live in stack storage rather than registers;
+parameter registers are the one special case, defined at function
+entry before the first instruction, so a parameter that is still
+needed appears in the entry block's live-in set. From the block
+results a backward scan of each block gives live-before and
+live-after sets per instruction, and those in turn are summarized per
+register as a first definition position, a last use position, and a
+list of live segments in the linearized instruction numbering. The
+segments are deliberately kept per block and not merged across block
+boundaries, because control flow can make a register live, then dead
+along one path, then live again along another, and a single interval
+would hide exactly the holes an allocator needs to know about.
+Unreachable blocks keep their syntactic use and def sets, which are
+still useful information about the code as written, but their live
+sets stay empty, matching how the validator already declines to check
+uses there. Every set is emitted sorted, so analyzing the same module
+twice gives byte-for-byte the same answer.
+
 The limitations are worth stating plainly. The MIR interpreter
 executes validated MIR directly, with the same instruction and call
 depth limits as the IR interpreter, but there is still no register
