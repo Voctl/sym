@@ -215,6 +215,87 @@ static void test_nested_captures(void){
     mir_module_free(mir);
     ir_module_free(module);
 }
+static void print_module_to_buffer(const MirModule *mir, char *buffer, size_t capacity){
+    FILE *file = tmpfile();
+    assert(file != NULL);
+    mir_print(file, mir);
+    rewind(file);
+    size_t length = fread(buffer, 1, capacity - 1, file);
+    buffer[length] = '\0';
+    fclose(file);
+    assert(length > 0);
+}
+static void test_determinism_and_input_unchanged(void){
+    Stmt *stmt = parse_stmt("{ fn f(x) { return x + 1 } f(41) }");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    char before[8192];
+    FILE *file = tmpfile();
+    assert(file != NULL);
+    ir_print(file, module);
+    rewind(file);
+    size_t length = fread(before, 1, sizeof(before) - 1, file);
+    before[length] = '\0';
+    fclose(file);
+    MirModule *first = NULL;
+    MirModule *second = NULL;
+    assert(mir_lower(module, &first) == MIR_LOWER_OK);
+    assert(mir_lower(module, &second) == MIR_LOWER_OK);
+    char first_text[16384];
+    char second_text[16384];
+    print_module_to_buffer(first, first_text, sizeof(first_text));
+    print_module_to_buffer(second, second_text, sizeof(second_text));
+    assert(strcmp(first_text, second_text) == 0);
+    char after[8192];
+    file = tmpfile();
+    assert(file != NULL);
+    ir_print(file, module);
+    rewind(file);
+    length = fread(after, 1, sizeof(after) - 1, file);
+    after[length] = '\0';
+    fclose(file);
+    assert(strcmp(before, after) == 0);
+    mir_module_free(first);
+    mir_module_free(second);
+    ir_module_free(module);
+}
+static void test_locations_and_invalid_lowering(void){
+    MirModule *mir = lower_mir("{\nlet x = 1\nx + 1 }");
+    int saw_second_line = 0;
+    for (size_t f = 0; f < mir->function_count; f++){
+        for (size_t b = 0; b < mir->functions[f].block_count; b++){
+            for (size_t i = 0; i < mir->functions[f].blocks[b].instruction_count; i++){
+                if (mir->functions[f].blocks[b].instructions[i].line == 2)
+                    saw_second_line = 1;
+            }
+        }
+    }
+    assert(saw_second_line);
+    mir_module_free(mir);
+    MirModule *out = (MirModule *)1;
+    assert(mir_lower(NULL, &out) == MIR_LOWER_INVALID_MODULE);
+    assert(out == NULL);
+    Stmt *stmt = parse_stmt("if (true) { 1 } else { 2 }");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    int first_label = -1;
+    for (size_t i = 0; i < module->functions[0].instruction_count; i++){
+        if (module->functions[0].instructions[i].op == IR_LABEL){
+            if (first_label < 0)
+                first_label = module->functions[0].instructions[i].label;
+            else
+                module->functions[0].instructions[i].label = first_label;
+        }
+    }
+    out = (MirModule *)1;
+    assert(mir_lower(module, &out) == MIR_LOWER_INVALID_IR);
+    assert(out == NULL);
+    assert(strcmp(mir_lower_status_string(MIR_LOWER_INVALID_IR), "invalid IR") == 0);
+    assert(mir_lower_status_string((MirLowerStatus)999) != NULL);
+    ir_module_free(module);
+}
 int main(void){
     test_arithmetic_and_variables();
     test_shadowing_slots();
@@ -222,6 +303,8 @@ int main(void){
     test_unary_logical_and_conversions();
     test_recursion_and_calls();
     test_nested_captures();
+    test_determinism_and_input_unchanged();
+    test_locations_and_invalid_lowering();
     puts("mir tests passed");
     return 0;
 }
