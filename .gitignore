@@ -5,3 +5,5 @@
 /nob.exe.old
 /build
 /tests/.build/
+/runtime/*.a
+/runtime/*.o

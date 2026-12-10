@@ -265,6 +265,8 @@ static size_t caller_saved_used_for_validation(const X86MachineFunction *functio
 }
 static int is_known_builtin(const char *name, size_t *expected_args){
     static const char *one_arg[] = {"sin", "cos", "tan", "asin", "acos", "atan", "sqrt", "abs", "log", "log10", "log2", "exp", "floor", "ceil", "round"};
+    if (strncmp(name, "sym_", 4) == 0)
+        name += 4;
     if (strcmp(name, "pow") == 0){
         *expected_args = 2;
         return 1;

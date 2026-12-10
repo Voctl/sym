@@ -373,10 +373,10 @@ static int m_call(MCtx *ctx, MFrame *frame, const X86Instruction *instruction, u
     }
     if (instruction->function_id < 0){
         double value = 0.0;
-        if (strcmp(instruction->symbol, "pow") == 0 && count == 2) value = pow(args[0].floating, args[1].floating);
+        if (strcmp(instruction->symbol, "sym_pow") == 0 && count == 2) value = pow(args[0].floating, args[1].floating);
         else if (strcmp(instruction->symbol, "sin") == 0) value = sin(args[0].floating);
         else if (strcmp(instruction->symbol, "cos") == 0) value = cos(args[0].floating);
-        else if (strcmp(instruction->symbol, "sqrt") == 0) value = sqrt(args[0].floating);
+        else if (strcmp(instruction->symbol, "sym_sqrt") == 0) value = sqrt(args[0].floating);
         else if (strcmp(instruction->symbol, "floor") == 0) value = floor(args[0].floating);
         else if (strcmp(instruction->symbol, "abs") == 0) value = fabs(args[0].floating);
         else return 0;
@@ -836,7 +836,7 @@ static void test_hand_ops_selection_and_evaluation(void){
         for (size_t b = 0; b < machine->functions[f].block_count; b++){
             for (size_t i = 0; i < machine->functions[f].blocks[b].instruction_count; i++){
                 const X86Instruction *instruction = &machine->functions[f].blocks[b].instructions[i];
-                if (instruction->op == X86_CALL && instruction->is_helper && instruction->symbol && strcmp(instruction->symbol, "pow") == 0)
+                if (instruction->op == X86_CALL && instruction->is_helper && instruction->symbol && strcmp(instruction->symbol, "sym_pow") == 0)
                     pow_call = 1;
                 if (instruction->op == X86_IDIV){
                     assert(instruction->implicit_count == 2);
