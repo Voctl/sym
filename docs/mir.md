@@ -186,10 +186,47 @@ deterministic graph per function: building it twice from the same
 module gives the same nodes, the same edges in the same order, and
 the same move preferences.
 
+Register allocation is a linear scan over those liveness segments,
+run separately for each register class, where the class of a register
+is simply its value kind and the pool of physical registers is handed
+in by the caller as abstract ids with their kinds attached. MIR
+modules carry no target register names anywhere, and nothing in the
+allocator knows or cares what a physical register will eventually
+mean. Each register's segments are first reduced to a single interval
+spanning from its first segment to the end of its last one. That hull
+is conservative: a register live in two branch arms with a gap
+between them still occupies its register across the gap, which can
+spill registers that a path-sensitive analysis would have kept, but
+it can never assign conflicting registers, and the alternative of
+tracking disjoint segments through the scan is complexity the current
+allocator does not need. Intervals are processed in start order with
+the register id as tie-breaker, an active list holds the intervals
+that overlap the current point, and expired intervals hand their
+registers back to the pool in pool order. When no register of the
+right class is free, the interval with the furthest end among the
+active set and the current interval is spilled; spilling an active
+interval frees its register for the new one, and spilling the current
+interval leaves the active set untouched. Spill slots live in their
+own namespace, separate from MIR's local variable slots, get
+deterministic ids in the order spills happen, and are returned to a
+free list once the spilled interval's hull has passed, always reusing
+the smallest available slot, so two spilled registers whose hulls
+overlap never share a slot. The allocator only computes this
+metadata and never rewrites an instruction; inserting the loads and
+stores that real spilling needs is a later step. Its output can be
+checked independently afterward: the allocation validator recomputes
+kinds, hulls and the interference graph from scratch and rejects any
+assignment where a defined register is missing or duplicated, where
+kinds and pool classes disagree, where hulls or graph edges conflict
+on a shared physical register, or where overlapping spilled hulls
+share a slot.
+
 The limitations are worth stating plainly. The MIR interpreter
 executes validated MIR directly, with the same instruction and call
-depth limits as the IR interpreter, but there is still no register
-allocator and no machine code behind it. All values the lowering produces are
+depth limits as the IR interpreter, and the linear scan allocator
+computes assignments and spill slots, but neither of them emits
+machine code and the allocator does not rewrite instructions to
+perform its spills. All values the lowering produces are
 floating point except the transient integer result of a comparison.
 Slot ids equal variable ids, which is simple but ties the MIR slot
 namespace to the IR's; a future stage that wants denser slots can
