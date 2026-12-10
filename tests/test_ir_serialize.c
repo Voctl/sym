@@ -110,10 +110,23 @@ static void test_every_opcode_roundtrip(void){
     ir_module_free(module);
     ir_module_free(copy);
 }
+static void test_recursive_and_capture_roundtrip(void){
+    IrModule *module = lower_ok("{ fn fact(n) { if (n <= 1) { return 1 } return n * fact(n - 1) } let c = 0; fn inc() { c = c + 1; return c } fact(5) * 10 + inc() + inc() }");
+    assert_bytes_equal_roundtrip(module);
+    IrModule *copy = roundtrip(module);
+    double before = 0.0;
+    double after = 0.0;
+    assert(ir_interpret(module, &before) == IR_INTERPRETER_OK);
+    assert(ir_interpret(copy, &after) == IR_INTERPRETER_OK);
+    assert(before == 1203.0 && after == 1203.0);
+    ir_module_free(module);
+    ir_module_free(copy);
+}
 int main(void){
     test_empty_module();
     test_simple_roundtrip_execution();
     test_every_opcode_roundtrip();
+    test_recursive_and_capture_roundtrip();
     puts("ir serialization tests passed");
     return 0;
 }
