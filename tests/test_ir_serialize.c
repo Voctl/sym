@@ -255,6 +255,32 @@ static void test_fuzz_malformed_buffers(void){
     ir_serialize_free(good);
     ir_module_free(module);
 }
+static void test_large_module_roundtrip(void){
+    char source[8192];
+    strcpy(source, "{ ");
+    for (int i = 0; i < 100; i++){
+        char part[64];
+        snprintf(part, sizeof(part), "fn f%d() { return %d } ", i, i);
+        strcat(source, part);
+    }
+    for (int i = 0; i < 100; i++){
+        char part[32];
+        snprintf(part, sizeof(part), "%sf%d()", i ? " + " : "", i);
+        strcat(source, part);
+    }
+    strcat(source, " }");
+    IrModule *module = lower_ok(source);
+    assert(module->function_count == 101);
+    assert_bytes_equal_roundtrip(module);
+    IrModule *copy = roundtrip(module);
+    double before = 0.0;
+    double after = 0.0;
+    assert(ir_interpret(module, &before) == IR_INTERPRETER_OK);
+    assert(ir_interpret(copy, &after) == IR_INTERPRETER_OK);
+    assert(before == 4950.0 && after == 4950.0);
+    ir_module_free(module);
+    ir_module_free(copy);
+}
 int main(void){
     test_empty_module();
     test_simple_roundtrip_execution();
@@ -266,6 +292,7 @@ int main(void){
     test_invalid_counts_and_opcode();
     test_serialize_invalid_inputs();
     test_fuzz_malformed_buffers();
+    test_large_module_roundtrip();
     puts("ir serialization tests passed");
     return 0;
 }
