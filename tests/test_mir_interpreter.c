@@ -14,6 +14,7 @@
 #include "mir.h"
 #include "mir_lower.h"
 #include "mir_interpreter.h"
+#include "mir_validate.h"
 static Stmt *parse_stmt(const char *source){
     Lexer lexer;
     Parser parser;
@@ -105,6 +106,151 @@ static void test_multiple_calls_independent(void){
     check_three("{ fn counter(start) { let c = start; fn inc() { c = c + 1; return c } inc() } counter(40) + counter(1) }", 43);
     check_three("{ fn f(x) { if (x > 0) { return f(x - 1) + 1 } return 0 } f(50) }", 50);
 }
+static void check_error(const char *source, EvalStatus ast_expected, IrInterpreterStatus ir_expected, MirInterpreterStatus mir_expected){
+    TripleResult result = run_three(source);
+    assert(result.ast_status == ast_expected);
+    assert(result.ir_status == ir_expected);
+    assert(result.mir_status == mir_expected);
+}
+static void test_runtime_errors_and_limits(void){
+    check_error("{ 1 / 0 }", EVAL_DIVISION_BY_ZERO, IR_INTERPRETER_RUNTIME_ERROR, MIR_INTERPRETER_RUNTIME_ERROR);
+    check_error("{ sqrt(0 - 1) }", EVAL_MATH_ERROR, IR_INTERPRETER_RUNTIME_ERROR, MIR_INTERPRETER_RUNTIME_ERROR);
+    check_error("{ pow(10, 400) }", EVAL_MATH_ERROR, IR_INTERPRETER_RUNTIME_ERROR, MIR_INTERPRETER_RUNTIME_ERROR);
+    check_error("{ while (true) { } }", EVAL_LOOP_LIMIT, IR_INTERPRETER_LOOP_LIMIT, MIR_INTERPRETER_LOOP_LIMIT);
+    check_error("{ fn f(n) { return f(n + 1) } f(0) }", EVAL_RECURSION_LIMIT, IR_INTERPRETER_RECURSION_LIMIT, MIR_INTERPRETER_RECURSION_LIMIT);
+    double value = 0.0;
+    assert(mir_interpret(NULL, &value) == MIR_INTERPRETER_INVALID_MODULE);
+    assert(mir_interpret(NULL, NULL) == MIR_INTERPRETER_INVALID_MODULE);
+    Stmt *stmt = parse_stmt("{ 1 / 0 }");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    MirModule *mir = NULL;
+    assert(mir_lower(module, &mir) == MIR_LOWER_OK);
+    MirInterpreterDiagnostic diag;
+    assert(mir_interpret_diag(mir, &value, &diag) == MIR_INTERPRETER_RUNTIME_ERROR);
+    assert(diag.status == MIR_INTERPRETER_RUNTIME_ERROR);
+    assert(diag.function_index == 0);
+    assert(diag.line >= 1);
+    mir_module_free(mir);
+    ir_module_free(module);
+    assert(strcmp(mir_interpreter_status_string(MIR_INTERPRETER_LOOP_LIMIT), "loop limit exceeded") == 0);
+    assert(mir_interpreter_status_string((MirInterpreterStatus)999) != NULL);
+}
+static char *test_strdup(const char *text){
+    size_t length = strlen(text);
+    char *copy = malloc(length + 1);
+    assert(copy != NULL);
+    memcpy(copy, text, length + 1);
+    return copy;
+}
+static MirModule *make_hand_module(int mismatch_store){
+    MirModule *module = calloc(1, sizeof(*module));
+    assert(module != NULL);
+    module->functions = calloc(1, sizeof(*module->functions));
+    assert(module->functions != NULL);
+    module->function_count = 1;
+    MirFunction *function = &module->functions[0];
+    function->id = 0;
+    function->lexical_parent_id = -1;
+    function->name = test_strdup("main");
+    function->return_kind = mismatch_store ? MIR_VALUE_FLOAT : MIR_VALUE_INT;
+    function->blocks = calloc(1, sizeof(*function->blocks));
+    assert(function->blocks != NULL);
+    function->block_count = 1;
+    MirBasicBlock *block = &function->blocks[0];
+    block->id = 0;
+    block->reachable = 1;
+    block->has_return = 1;
+    size_t count = mismatch_store ? 4 : 5;
+    block->instructions = calloc(count, sizeof(*block->instructions));
+    assert(block->instructions != NULL);
+    block->instruction_count = count;
+    block->end_index = count;
+    for (size_t i = 0; i < count; i++){
+        block->instructions[i].destination = -1;
+        block->instructions[i].source1 = -1;
+        block->instructions[i].source2 = -1;
+        block->instructions[i].slot_id = -1;
+        block->instructions[i].label_id = -1;
+        block->instructions[i].function_id = -1;
+        block->instructions[i].kind = MIR_VALUE_FLOAT;
+        block->instructions[i].line = 1;
+        block->instructions[i].column = 1;
+    }
+    if (mismatch_store){
+        function->slots = calloc(1, sizeof(*function->slots));
+        assert(function->slots != NULL);
+        function->slot_count = 1;
+        function->slots[0].slot_id = 0;
+        function->slots[0].variable_id = 0;
+        function->slots[0].name = test_strdup("x");
+        function->slots[0].kind = MIR_VALUE_FLOAT;
+        block->instructions[0].op = MIR_CONST_INT;
+        block->instructions[0].destination = 0;
+        block->instructions[0].int_value = 7;
+        block->instructions[1].op = MIR_STORE;
+        block->instructions[1].slot_id = 0;
+        block->instructions[1].source1 = 0;
+        block->instructions[2].op = MIR_LOAD;
+        block->instructions[2].destination = 1;
+        block->instructions[2].slot_id = 0;
+        block->instructions[3].op = MIR_RETURN;
+        block->instructions[3].source1 = 1;
+        return module;
+    }
+    block->instructions[0].op = MIR_CONST_FLOAT;
+    block->instructions[0].destination = 0;
+    block->instructions[0].float_value = 3.7;
+    block->instructions[1].op = MIR_FTOI;
+    block->instructions[1].destination = 1;
+    block->instructions[1].source1 = 0;
+    block->instructions[2].op = MIR_CONST_INT;
+    block->instructions[2].destination = 2;
+    block->instructions[2].int_value = 1;
+    block->instructions[3].op = MIR_ADD;
+    block->instructions[3].destination = 3;
+    block->instructions[3].source1 = 1;
+    block->instructions[3].source2 = 2;
+    block->instructions[3].kind = MIR_VALUE_INT;
+    block->instructions[4].op = MIR_RETURN;
+    block->instructions[4].source1 = 3;
+    return module;
+}
+static void test_handwritten_int_operations(void){
+    MirModule *mir = make_hand_module(0);
+    assert(mir_validate(mir) == MIR_VALID_OK);
+    double value = 0.0;
+    assert(mir_interpret(mir, &value) == MIR_INTERPRETER_OK);
+    assert(value == 4.0);
+    mir_module_free(mir);
+    mir = make_hand_module(1);
+    assert(mir_validate(mir) == MIR_VALID_OK);
+    assert(mir_interpret(mir, &value) == MIR_INTERPRETER_RUNTIME_ERROR);
+    mir_module_free(mir);
+}
+static void test_invalid_mir_rejected_before_execution(void){
+    Stmt *stmt = parse_stmt("{ let x = 1; x + 1 }");
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    MirModule *mir = NULL;
+    assert(mir_lower(module, &mir) == MIR_LOWER_OK);
+    int mutated = 0;
+    for (size_t b = 0; b < mir->functions[0].block_count && !mutated; b++){
+        for (size_t i = 0; i < mir->functions[0].blocks[b].instruction_count && !mutated; i++){
+            if (mir->functions[0].blocks[b].instructions[i].op == MIR_LOAD){
+                mir->functions[0].blocks[b].instructions[i].slot_id = 9999;
+                mutated = 1;
+            }
+        }
+    }
+    assert(mutated);
+    double value = 0.0;
+    assert(mir_interpret(mir, &value) == MIR_INTERPRETER_INVALID_MIR);
+    mir_module_free(mir);
+    ir_module_free(module);
+}
 int main(void){
     test_arithmetic();
     test_variables_shadowing_assignments();
@@ -112,6 +258,9 @@ int main(void){
     test_functions_recursion_builtins();
     test_nested_captures();
     test_multiple_calls_independent();
+    test_runtime_errors_and_limits();
+    test_handwritten_int_operations();
+    test_invalid_mir_rejected_before_execution();
     puts("mir interpreter tests passed");
     return 0;
 }
