@@ -1,0 +1,680 @@
+/*
+ * Copyright (c) 2026, Voctl
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "x86_abi.h"
+#include "x86_frame.h"
+typedef struct {
+    int is_stack;
+    X86Reg reg;
+    int stack_offset;
+} ArgClass;
+typedef struct {
+    X86Instruction *items;
+    size_t count;
+    size_t capacity;
+} InstrList;
+static X86AbiStatus list_append(InstrList *list, const X86Instruction *instruction){
+    if (list->count == list->capacity){
+        size_t next_capacity = list->capacity ? list->capacity * 2 : 16;
+        if (next_capacity < list->capacity || next_capacity > SIZE_MAX / sizeof(*list->items))
+            return X86_ABI_OUT_OF_MEMORY;
+        X86Instruction *next = realloc(list->items, next_capacity * sizeof(*next));
+        if (!next)
+            return X86_ABI_OUT_OF_MEMORY;
+        list->items = next;
+        list->capacity = next_capacity;
+    }
+    list->items[list->count++] = *instruction;
+    return X86_ABI_OK;
+}
+static void list_free(InstrList *list){
+    free(list->items);
+    list->items = NULL;
+    list->count = 0;
+    list->capacity = 0;
+}
+static void list_instruction_dispose(InstrList *list){
+    for (size_t i = 0; i < list->count; i++){
+        free(list->items[i].symbol);
+        if (list->items[i].arguments){
+            for (size_t a = 0; a < list->items[i].argument_count; a++)
+                free(list->items[i].arguments[a].symbol);
+            free(list->items[i].arguments);
+        }
+        for (size_t o = 0; o < list->items[i].operand_count && o < 3; o++)
+            free(list->items[i].operands[o].symbol);
+    }
+    list_free(list);
+}
+static X86Operand reg_op(X86Reg reg, int width, int vreg, MirValueKind kind){
+    X86Operand operand;
+    memset(&operand, 0, sizeof(operand));
+    operand.kind = X86_OPERAND_REGISTER;
+    operand.reg = reg;
+    operand.base = (X86Reg)-1;
+    operand.index = (X86Reg)-1;
+    operand.width_bits = width;
+    operand.virtual_register = vreg;
+    operand.value_kind = kind;
+    return operand;
+}
+static X86Operand rsp_mem_op(int64_t displacement, int width, int vreg, MirValueKind kind){
+    X86Operand operand;
+    memset(&operand, 0, sizeof(operand));
+    operand.kind = X86_OPERAND_MEMORY;
+    operand.reg = (X86Reg)-1;
+    operand.base = X86_RSP;
+    operand.index = (X86Reg)-1;
+    operand.scale = 1;
+    operand.displacement = displacement;
+    operand.width_bits = width;
+    operand.virtual_register = vreg;
+    operand.value_kind = kind;
+    return operand;
+}
+static X86Operand rbp_mem_op(int64_t displacement, int width, int vreg, MirValueKind kind){
+    X86Operand operand = rsp_mem_op(displacement, width, vreg, kind);
+    operand.base = X86_RBP;
+    return operand;
+}
+static X86Instruction make_instr(X86Mnemonic op, const X86Instruction *source){
+    X86Instruction instruction;
+    memset(&instruction, 0, sizeof(instruction));
+    instruction.op = op;
+    if (source){
+        instruction.line = source->line;
+        instruction.column = source->column;
+        instruction.source_virtual_register = source->source_virtual_register;
+        instruction.source_alloc_op = source->source_alloc_op;
+    }
+    instruction.function_id = -1;
+    for (size_t i = 0; i < 3; i++){
+        instruction.operands[i].reg = (X86Reg)-1;
+        instruction.operands[i].base = (X86Reg)-1;
+        instruction.operands[i].index = (X86Reg)-1;
+        instruction.operands[i].label_id = -1;
+        instruction.operands[i].slot_id = -1;
+        instruction.operands[i].virtual_register = -1;
+    }
+    return instruction;
+}
+static X86AbiStatus emit_push(InstrList *list, const X86Instruction *source, X86Operand operand){
+    X86Instruction instruction = make_instr(X86_PUSH, source);
+    instruction.operands[0] = operand;
+    instruction.operand_count = 1;
+    instruction.width_bits = 64;
+    return list_append(list, &instruction);
+}
+static X86AbiStatus emit_pop(InstrList *list, const X86Instruction *source, X86Operand operand){
+    X86Instruction instruction = make_instr(X86_POP, source);
+    instruction.operands[0] = operand;
+    instruction.operand_count = 1;
+    instruction.width_bits = 64;
+    return list_append(list, &instruction);
+}
+static X86AbiStatus emit_rsp_imm(InstrList *list, const X86Instruction *source, X86Mnemonic op, int64_t amount){
+    X86Instruction instruction = make_instr(op, source);
+    instruction.operands[0] = reg_op(X86_RSP, 64, -1, MIR_VALUE_INT);
+    instruction.operands[1].kind = X86_OPERAND_IMMEDIATE;
+    instruction.operands[1].reg = (X86Reg)-1;
+    instruction.operands[1].base = (X86Reg)-1;
+    instruction.operands[1].index = (X86Reg)-1;
+    instruction.operands[1].width_bits = 64;
+    instruction.operands[1].immediate = amount;
+    instruction.operands[1].virtual_register = -1;
+    instruction.operands[1].value_kind = MIR_VALUE_INT;
+    instruction.operand_count = 2;
+    instruction.width_bits = 64;
+    return list_append(list, &instruction);
+}
+static X86AbiStatus emit_mov2(InstrList *list, const X86Instruction *source, X86Operand destination, X86Operand input){
+    X86Instruction instruction = make_instr(destination.value_kind == MIR_VALUE_INT || input.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD, source);
+    if (destination.kind == X86_OPERAND_MEMORY || input.kind == X86_OPERAND_MEMORY)
+        instruction.op = destination.value_kind == MIR_VALUE_INT ? X86_MOV : X86_MOVSD;
+    instruction.operands[0] = destination;
+    instruction.operands[1] = input;
+    instruction.operand_count = 2;
+    instruction.width_bits = destination.width_bits;
+    return list_append(list, &instruction);
+}
+static void classify_args(const MirValueKind *kinds, size_t count, ArgClass *out){
+    static const X86Reg int_regs[] = {X86_RDI, X86_RSI, X86_RDX, X86_RCX, X86_R8, X86_R9};
+    size_t gp_next = 0;
+    size_t xmm_next = 0;
+    int stack_offset = 0;
+    for (size_t i = 0; i < count; i++){
+        if (kinds[i] == MIR_VALUE_INT){
+            if (gp_next < 6){
+                out[i].is_stack = 0;
+                out[i].reg = int_regs[gp_next++];
+                out[i].stack_offset = -1;
+            } else {
+                out[i].is_stack = 1;
+                out[i].reg = (X86Reg)-1;
+                out[i].stack_offset = stack_offset;
+                stack_offset += 8;
+            }
+        } else {
+            if (xmm_next < 8){
+                out[i].is_stack = 0;
+                out[i].reg = (X86Reg)(X86_XMM0 + (int)xmm_next++);
+                out[i].stack_offset = -1;
+            } else {
+                out[i].is_stack = 1;
+                out[i].reg = (X86Reg)-1;
+                out[i].stack_offset = stack_offset;
+                stack_offset += 8;
+            }
+        }
+    }
+}
+static size_t caller_saved_used(const X86MachineFunction *function, X86Reg *out_regs){
+    unsigned char used[X86_REGISTER_COUNT];
+    memset(used, 0, sizeof(used));
+    for (size_t p = 0; p < function->parameter_count; p++){
+        const X86Operand *operand = &function->parameters[p].location;
+        if (operand->kind == X86_OPERAND_REGISTER && operand->reg >= 0 && operand->reg < X86_REGISTER_COUNT)
+            used[operand->reg] = 1;
+    }
+    for (size_t b = 0; b < function->block_count; b++){
+        for (size_t i = 0; i < function->blocks[b].instruction_count; i++){
+            const X86Instruction *instruction = &function->blocks[b].instructions[i];
+            for (size_t o = 0; o < instruction->operand_count && o < 3; o++){
+                if (instruction->operands[o].kind == X86_OPERAND_REGISTER && instruction->operands[o].reg >= 0 && instruction->operands[o].reg < X86_REGISTER_COUNT)
+                    used[instruction->operands[o].reg] = 1;
+            }
+            for (size_t a = 0; a < instruction->argument_count; a++){
+                if (instruction->arguments[a].kind == X86_OPERAND_REGISTER && instruction->arguments[a].reg >= 0 && instruction->arguments[a].reg < X86_REGISTER_COUNT)
+                    used[instruction->arguments[a].reg] = 1;
+            }
+            for (size_t ic = 0; ic < instruction->implicit_count; ic++){
+                if (instruction->implicit_registers[ic] >= 0 && instruction->implicit_registers[ic] < X86_REGISTER_COUNT)
+                    used[instruction->implicit_registers[ic]] = 1;
+            }
+        }
+    }
+    size_t count = 0;
+    if (out_regs){
+        for (int r = 0; r < X86_REGISTER_COUNT; r++){
+            const X86RegisterInfo *info = x86_register_info((X86Reg)r);
+            if (used[r] && info && info->caller_saved)
+                out_regs[count++] = (X86Reg)r;
+        }
+    } else {
+        for (int r = 0; r < X86_REGISTER_COUNT; r++){
+            const X86RegisterInfo *info = x86_register_info((X86Reg)r);
+            if (used[r] && info && info->caller_saved)
+                count++;
+        }
+    }
+    return count;
+}
+static int is_known_builtin(const char *name, size_t *expected_args){
+    static const char *one_arg[] = {"sin", "cos", "tan", "asin", "acos", "atan", "sqrt", "abs", "log", "log10", "log2", "exp", "floor", "ceil", "round"};
+    if (strcmp(name, "pow") == 0){
+        *expected_args = 2;
+        return 1;
+    }
+    for (size_t i = 0; i < sizeof(one_arg) / sizeof(one_arg[0]); i++){
+        if (strcmp(name, one_arg[i]) == 0){
+            *expected_args = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+static X86AbiStatus build_call_setup(const X86Instruction *call, const X86Reg *preserved, size_t preserved_count, InstrList *setup, InstrList *teardown){
+    size_t count = call->argument_count;
+    ArgClass *classes = count ? calloc(count, sizeof(*classes)) : NULL;
+    MirValueKind *kinds = count ? malloc(count * sizeof(*kinds)) : NULL;
+    if (count && (!classes || !kinds)){
+        free(classes);
+        free(kinds);
+        return X86_ABI_OUT_OF_MEMORY;
+    }
+    size_t stack_bytes = 0;
+    for (size_t i = 0; i < count; i++){
+        kinds[i] = call->arguments[i].value_kind;
+        if (call->arguments[i].kind != X86_OPERAND_REGISTER){
+            free(classes);
+            free(kinds);
+            return X86_ABI_INVALID_CALL;
+        }
+    }
+    classify_args(kinds, count, classes);
+    for (size_t i = 0; i < count; i++){
+        if (classes[i].is_stack && (size_t)classes[i].stack_offset + 8 > stack_bytes)
+            stack_bytes = (size_t)classes[i].stack_offset + 8;
+    }
+    X86Reg gp_preserved[16];
+    size_t gp_count = 0;
+    X86Reg xmm_preserved[16];
+    size_t xmm_count = 0;
+    for (size_t i = 0; i < preserved_count; i++){
+        if (preserved[i] >= X86_XMM0)
+            xmm_preserved[xmm_count++] = preserved[i];
+        else
+            gp_preserved[gp_count++] = preserved[i];
+    }
+    size_t gp_bytes = gp_count * 8;
+    size_t xmm_bytes = xmm_count * 8;
+    size_t total = gp_bytes + xmm_bytes + stack_bytes;
+    size_t padding = (16 - (total % 16)) % 16;
+    size_t alloc = stack_bytes + padding;
+    size_t combined = xmm_bytes + alloc;
+    X86AbiStatus status = X86_ABI_OK;
+    for (size_t i = 0; i < gp_count && status == X86_ABI_OK; i++)
+        status = emit_push(setup, call, reg_op(gp_preserved[i], 64, -1, MIR_VALUE_INT));
+    for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
+        if (!classes[i].is_stack)
+            status = emit_push(setup, call, call->arguments[i]);
+    }
+    if (status == X86_ABI_OK && combined)
+        status = emit_rsp_imm(setup, call, X86_SUB, (int64_t)combined);
+    for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
+        if (classes[i].is_stack){
+            int width = kinds[i] == MIR_VALUE_INT ? 64 : 128;
+            X86Operand memory = rsp_mem_op(classes[i].stack_offset, width, call->arguments[i].virtual_register, kinds[i]);
+            status = emit_mov2(setup, call, memory, call->arguments[i]);
+        }
+    }
+    for (size_t i = 0; i < xmm_count && status == X86_ABI_OK; i++){
+        X86Operand memory = rsp_mem_op((int64_t)(alloc + i * 8), 128, -1, MIR_VALUE_FLOAT);
+        status = emit_mov2(setup, call, memory, reg_op(xmm_preserved[i], 128, -1, MIR_VALUE_FLOAT));
+    }
+    if (status == X86_ABI_OK && combined)
+        status = emit_rsp_imm(setup, call, X86_ADD, (int64_t)combined);
+    for (size_t rev = count; rev > 0 && status == X86_ABI_OK; rev--){
+        size_t i = rev - 1;
+        if (!classes[i].is_stack){
+            int width = kinds[i] == MIR_VALUE_INT ? 64 : 128;
+            status = emit_pop(setup, call, reg_op(classes[i].reg, width, call->arguments[i].virtual_register, kinds[i]));
+        }
+    }
+    if (status == X86_ABI_OK && combined)
+        status = emit_rsp_imm(setup, call, X86_SUB, (int64_t)combined);
+    X86Operand destination = call->operand_count ? call->operands[0] : reg_op(X86_RAX, 64, -1, MIR_VALUE_INT);
+    X86Operand return_reg = destination.value_kind == MIR_VALUE_INT ?
+        reg_op(X86_RAX, 64, destination.virtual_register, MIR_VALUE_INT) :
+        reg_op(X86_XMM0, 128, destination.virtual_register, MIR_VALUE_FLOAT);
+    if (status == X86_ABI_OK){
+        if (!preserved_count){
+            if (alloc)
+                status = emit_rsp_imm(teardown, call, X86_ADD, (int64_t)alloc);
+            if (status == X86_ABI_OK && destination.reg != return_reg.reg)
+                status = emit_mov2(teardown, call, destination, return_reg);
+        } else {
+            status = emit_push(teardown, call, return_reg);
+            if (status == X86_ABI_OK)
+                status = emit_rsp_imm(teardown, call, X86_ADD, (int64_t)(combined + 8));
+            for (size_t i = 0; i < xmm_count && status == X86_ABI_OK; i++){
+                X86Operand memory = rsp_mem_op((int64_t)(alloc + i * 8) - (int64_t)combined, 128, -1, MIR_VALUE_FLOAT);
+                status = emit_mov2(teardown, call, reg_op(xmm_preserved[i], 128, -1, MIR_VALUE_FLOAT), memory);
+            }
+            for (size_t rev = gp_count; rev > 0 && status == X86_ABI_OK; rev--)
+                status = emit_pop(teardown, call, reg_op(gp_preserved[rev - 1], 64, -1, MIR_VALUE_INT));
+            if (status == X86_ABI_OK)
+                status = emit_rsp_imm(teardown, call, X86_SUB, (int64_t)(combined + 8 + gp_bytes));
+            if (status == X86_ABI_OK)
+                status = emit_pop(teardown, call, destination);
+            if (status == X86_ABI_OK && combined + gp_bytes)
+                status = emit_rsp_imm(teardown, call, X86_ADD, (int64_t)(combined + gp_bytes));
+        }
+    }
+    free(classes);
+    free(kinds);
+    return status;
+}
+static X86AbiStatus build_entry_moves(const X86MachineFunction *function, InstrList *out){
+    size_t count = function->parameter_count;
+    if (!count)
+        return X86_ABI_OK;
+    MirValueKind *kinds = malloc(count * sizeof(*kinds));
+    ArgClass *classes = calloc(count, sizeof(*classes));
+    if (!kinds || !classes){
+        free(kinds);
+        free(classes);
+        return X86_ABI_OUT_OF_MEMORY;
+    }
+    for (size_t i = 0; i < count; i++)
+        kinds[i] = function->parameters[i].kind;
+    classify_args(kinds, count, classes);
+    X86AbiStatus status = X86_ABI_OK;
+    for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
+        const X86MachineParameter *param = &function->parameters[i];
+        X86Operand *location = (X86Operand *)&param->location;
+        if (classes[i].is_stack){
+            X86Operand memory = rbp_mem_op(16 + classes[i].stack_offset, param->kind == MIR_VALUE_INT ? 64 : 128, param->vreg, param->kind);
+            if (location->kind == X86_OPERAND_REGISTER){
+                status = emit_mov2(out, NULL, *location, memory);
+            } else {
+                X86Operand temp = reg_op(param->kind == MIR_VALUE_INT ? X86_RAX : X86_XMM0, param->kind == MIR_VALUE_INT ? 64 : 128, param->vreg, param->kind);
+                status = emit_mov2(out, NULL, temp, memory);
+                if (status == X86_ABI_OK)
+                    status = emit_mov2(out, NULL, *location, temp);
+            }
+        } else {
+            if (location->kind == X86_OPERAND_REGISTER && location->reg == classes[i].reg)
+                continue;
+            X86Operand arg_reg = reg_op(classes[i].reg, param->kind == MIR_VALUE_INT ? 64 : 128, param->vreg, param->kind);
+            status = emit_mov2(out, NULL, *location, arg_reg);
+        }
+    }
+    free(kinds);
+    free(classes);
+    return status;
+}
+static int operand_equal(const X86Operand *a, const X86Operand *b){
+    return a->kind == b->kind && a->reg == b->reg && a->width_bits == b->width_bits &&
+        a->immediate == b->immediate && a->float_value == b->float_value &&
+        a->base == b->base && a->index == b->index && a->scale == b->scale &&
+        a->displacement == b->displacement && a->slot_kind == b->slot_kind &&
+        a->slot_id == b->slot_id && a->label_id == b->label_id &&
+        a->virtual_register == b->virtual_register && a->value_kind == b->value_kind;
+}
+static int instruction_equal(const X86Instruction *a, const X86Instruction *b){
+    if (a->op != b->op || a->operand_count != b->operand_count || a->width_bits != b->width_bits)
+        return 0;
+    for (size_t i = 0; i < a->operand_count && i < 3; i++){
+        if (!operand_equal(&a->operands[i], &b->operands[i]))
+            return 0;
+    }
+    return 1;
+}
+static void set_call_clobbers(X86Instruction *call){
+    call->implicit_count = 0;
+    for (int r = 0; r < X86_REGISTER_COUNT; r++){
+        const X86RegisterInfo *info = x86_register_info((X86Reg)r);
+        if (info && info->caller_saved)
+            call->implicit_registers[call->implicit_count++] = (X86Reg)r;
+    }
+}
+X86AbiStatus x86_abi_apply(X86MachineModule *module){
+    if (!module)
+        return X86_ABI_INVALID_MODULE;
+    if (module->function_count && !module->functions)
+        return X86_ABI_INVALID_MODULE;
+    for (size_t f = 0; f < module->function_count; f++){
+        X86MachineFunction *function = &module->functions[f];
+        if (!function->frame)
+            return X86_ABI_INVALID_MODULE;
+        for (size_t b = 0; b < function->block_count; b++){
+            for (size_t i = 0; i < function->blocks[b].instruction_count; i++){
+                if (function->blocks[b].instructions[i].op == X86_CALL && function->blocks[b].instructions[i].implicit_count)
+                    return X86_ABI_INVALID_MIR;
+            }
+        }
+    }
+    for (size_t f = 0; f < module->function_count; f++){
+        X86MachineFunction *function = &module->functions[f];
+        X86Reg preserved[X86_REGISTER_COUNT];
+        size_t preserved_count = caller_saved_used(function, preserved);
+        for (size_t b = 0; b < function->block_count; b++){
+            X86BasicBlock *block = &function->blocks[b];
+            InstrList rebuilt;
+            memset(&rebuilt, 0, sizeof(rebuilt));
+            X86AbiStatus status = X86_ABI_OK;
+            for (size_t i = 0; i < block->instruction_count && status == X86_ABI_OK; i++){
+                X86Instruction *instruction = &block->instructions[i];
+                if (instruction->op == X86_CALL){
+                    if (instruction->function_id < 0){
+                        size_t expected = 0;
+                        if (!instruction->symbol || !is_known_builtin(instruction->symbol, &expected)){
+                            list_instruction_dispose(&rebuilt);
+                            return X86_ABI_UNSUPPORTED_VARIADIC;
+                        }
+                        if (instruction->argument_count != expected){
+                            list_instruction_dispose(&rebuilt);
+                            return X86_ABI_INVALID_CALL;
+                        }
+                    } else {
+                        int found = 0;
+                        for (size_t cf = 0; cf < module->function_count; cf++){
+                            if (module->functions[cf].id == instruction->function_id){
+                                found = 1;
+                                if (instruction->argument_count != module->functions[cf].parameter_count){
+                                    list_instruction_dispose(&rebuilt);
+                                    return X86_ABI_INVALID_CALL;
+                                }
+                                for (size_t a = 0; a < instruction->argument_count; a++){
+                                    if (instruction->arguments[a].value_kind != module->functions[cf].parameters[a].kind){
+                                        list_instruction_dispose(&rebuilt);
+                                        return X86_ABI_INVALID_CALL;
+                                    }
+                                }
+                            }
+                        }
+                        if (!found){
+                            list_instruction_dispose(&rebuilt);
+                            return X86_ABI_INVALID_CALL;
+                        }
+                    }
+                    InstrList setup;
+                    InstrList teardown;
+                    memset(&setup, 0, sizeof(setup));
+                    memset(&teardown, 0, sizeof(teardown));
+                    status = build_call_setup(instruction, preserved, preserved_count, &setup, &teardown);
+                    if (status == X86_ABI_OK){
+                        for (size_t s = 0; s < setup.count && status == X86_ABI_OK; s++)
+                            status = list_append(&rebuilt, &setup.items[s]);
+                    }
+                    list_free(&setup);
+                    if (status == X86_ABI_OK){
+                        set_call_clobbers(instruction);
+                        status = list_append(&rebuilt, instruction);
+                    }
+                    if (status == X86_ABI_OK){
+                        for (size_t s = 0; s < teardown.count && status == X86_ABI_OK; s++)
+                            status = list_append(&rebuilt, &teardown.items[s]);
+                    }
+                    list_free(&teardown);
+                } else {
+                    status = list_append(&rebuilt, instruction);
+                }
+            }
+            if (status != X86_ABI_OK){
+                list_instruction_dispose(&rebuilt);
+                return status;
+            }
+            free(block->instructions);
+            block->instructions = rebuilt.items;
+            block->instruction_count = rebuilt.count;
+        }
+        InstrList entry_moves;
+        memset(&entry_moves, 0, sizeof(entry_moves));
+        X86AbiStatus status = build_entry_moves(function, &entry_moves);
+        if (status == X86_ABI_OK && entry_moves.count && function->block_count){
+            X86BasicBlock *block = &function->blocks[0];
+            size_t prologue = 2 + function->frame->saved_count + (function->frame->local_size > 0 ? 1 : 0);
+            if (prologue > block->instruction_count)
+                status = X86_ABI_INVALID_MIR;
+            else {
+                size_t new_count = block->instruction_count + entry_moves.count;
+                if (new_count < block->instruction_count || new_count > SIZE_MAX / sizeof(*block->instructions))
+                    status = X86_ABI_OUT_OF_MEMORY;
+                else {
+                    X86Instruction *next = malloc(new_count * sizeof(*next));
+                    if (!next)
+                        status = X86_ABI_OUT_OF_MEMORY;
+                    else {
+                        memcpy(next, block->instructions, prologue * sizeof(*next));
+                        memcpy(next + prologue, entry_moves.items, entry_moves.count * sizeof(*next));
+                        memcpy(next + prologue + entry_moves.count, block->instructions + prologue,
+                               (block->instruction_count - prologue) * sizeof(*next));
+                        free(block->instructions);
+                        block->instructions = next;
+                        block->instruction_count = new_count;
+                    }
+                }
+            }
+        }
+        list_free(&entry_moves);
+        if (status != X86_ABI_OK)
+            return status;
+        size_t position = 0;
+        for (size_t b = 0; b < function->block_count; b++){
+            function->blocks[b].start_index = position;
+            position += function->blocks[b].instruction_count;
+            function->blocks[b].end_index = position;
+        }
+    }
+    return X86_ABI_OK;
+}
+X86AbiStatus x86_abi_validate(const X86MachineModule *module){
+    if (!module)
+        return X86_ABI_INVALID_MODULE;
+    if (module->function_count && !module->functions)
+        return X86_ABI_INVALID_MODULE;
+    X86FrameStatus frame_status = x86_frame_validate(module);
+    if (frame_status == X86_FRAME_OUT_OF_MEMORY)
+        return X86_ABI_OUT_OF_MEMORY;
+    if (frame_status != X86_FRAME_OK)
+        return X86_ABI_INVALID_MIR;
+    for (size_t f = 0; f < module->function_count; f++){
+        const X86MachineFunction *function = &module->functions[f];
+        X86Reg preserved[X86_REGISTER_COUNT];
+        size_t preserved_count = caller_saved_used(function, preserved);
+        InstrList entry_moves;
+        memset(&entry_moves, 0, sizeof(entry_moves));
+        X86AbiStatus status = build_entry_moves(function, &entry_moves);
+        if (status != X86_ABI_OK){
+            list_free(&entry_moves);
+            return status;
+        }
+        size_t prologue = 2 + function->frame->saved_count + (function->frame->local_size > 0 ? 1 : 0);
+        const X86BasicBlock *entry_block = &function->blocks[0];
+        if (entry_block->instruction_count < prologue + entry_moves.count){
+            list_free(&entry_moves);
+            return X86_ABI_INVALID_MIR;
+        }
+        for (size_t i = 0; i < entry_moves.count; i++){
+            if (!instruction_equal(&entry_block->instructions[prologue + i], &entry_moves.items[i])){
+                list_free(&entry_moves);
+                return X86_ABI_INVALID_MIR;
+            }
+        }
+        list_free(&entry_moves);
+        for (size_t b = 0; b < function->block_count; b++){
+            const X86BasicBlock *block = &function->blocks[b];
+            int64_t rsp_delta = 0;
+            for (size_t i = 0; i < block->instruction_count; i++){
+                const X86Instruction *instruction = &block->instructions[i];
+                if (instruction->op == X86_CALL){
+                    if (rsp_delta % 16 != 0)
+                        return X86_ABI_INVALID_MIR;
+                    InstrList setup;
+                    InstrList teardown;
+                    memset(&setup, 0, sizeof(setup));
+                    memset(&teardown, 0, sizeof(teardown));
+                    X86AbiStatus built = build_call_setup(instruction, preserved, preserved_count, &setup, &teardown);
+                    if (built != X86_ABI_OK){
+                        list_free(&setup);
+                        list_free(&teardown);
+                        return built;
+                    }
+                    if (i < setup.count || i + 1 + teardown.count > block->instruction_count){
+                        list_free(&setup);
+                        list_free(&teardown);
+                        return X86_ABI_INVALID_MIR;
+                    }
+                    for (size_t s = 0; s < setup.count; s++){
+                        if (!instruction_equal(&block->instructions[i - setup.count + s], &setup.items[s])){
+                            list_free(&setup);
+                            list_free(&teardown);
+                            return X86_ABI_INVALID_MIR;
+                        }
+                    }
+                    for (size_t s = 0; s < teardown.count; s++){
+                        if (!instruction_equal(&block->instructions[i + 1 + s], &teardown.items[s])){
+                            list_free(&setup);
+                            list_free(&teardown);
+                            return X86_ABI_INVALID_MIR;
+                        }
+                    }
+                    size_t expected_clobbers = 0;
+                    for (int r = 0; r < X86_REGISTER_COUNT; r++){
+                        const X86RegisterInfo *info = x86_register_info((X86Reg)r);
+                        if (info && info->caller_saved)
+                            expected_clobbers++;
+                    }
+                    if (instruction->implicit_count != expected_clobbers){
+                        list_free(&setup);
+                        list_free(&teardown);
+                        return X86_ABI_INVALID_MIR;
+                    }
+                    size_t clobber_index = 0;
+                    for (int r = 0; r < X86_REGISTER_COUNT; r++){
+                        const X86RegisterInfo *info = x86_register_info((X86Reg)r);
+                        if (info && info->caller_saved){
+                            if (instruction->implicit_registers[clobber_index++] != (X86Reg)r){
+                                list_free(&setup);
+                                list_free(&teardown);
+                                return X86_ABI_INVALID_MIR;
+                            }
+                        }
+                    }
+                    if (instruction->function_id < 0){
+                        size_t expected = 0;
+                        if (!instruction->symbol || !is_known_builtin(instruction->symbol, &expected)){
+                            list_free(&setup);
+                            list_free(&teardown);
+                            return X86_ABI_UNSUPPORTED_VARIADIC;
+                        }
+                        if (instruction->argument_count != expected){
+                            list_free(&setup);
+                            list_free(&teardown);
+                            return X86_ABI_INVALID_CALL;
+                        }
+                    } else {
+                        int found = 0;
+                        for (size_t cf = 0; cf < module->function_count; cf++){
+                            if (module->functions[cf].id == instruction->function_id){
+                                found = 1;
+                                if (instruction->argument_count != module->functions[cf].parameter_count){
+                                    list_free(&setup);
+                                    list_free(&teardown);
+                                    return X86_ABI_INVALID_CALL;
+                                }
+                            }
+                        }
+                        if (!found){
+                            list_free(&setup);
+                            list_free(&teardown);
+                            return X86_ABI_INVALID_CALL;
+                        }
+                    }
+                    list_free(&setup);
+                    list_free(&teardown);
+                    i += teardown.count;
+                    rsp_delta = 0;
+                    continue;
+                }
+                if (instruction->op == X86_PUSH)
+                    rsp_delta -= 8;
+                else if (instruction->op == X86_POP)
+                    rsp_delta += 8;
+                else if ((instruction->op == X86_SUB || instruction->op == X86_ADD) && instruction->operand_count == 2 &&
+                         instruction->operands[0].kind == X86_OPERAND_REGISTER && instruction->operands[0].reg == X86_RSP &&
+                         instruction->operands[1].kind == X86_OPERAND_IMMEDIATE){
+                    rsp_delta += instruction->op == X86_SUB ? -instruction->operands[1].immediate : instruction->operands[1].immediate;
+                }
+            }
+        }
+    }
+    return X86_ABI_OK;
+}
+const char *x86_abi_status_string(X86AbiStatus status){
+    switch (status){
+    case X86_ABI_OK: return "ok";
+    case X86_ABI_INVALID_MODULE: return "invalid module";
+    case X86_ABI_INVALID_MIR: return "invalid MIR";
+    case X86_ABI_INVALID_CALL: return "invalid call";
+    case X86_ABI_UNSUPPORTED_VARIADIC: return "unsupported variadic call";
+    case X86_ABI_OUT_OF_MEMORY: return "out of memory";
+    }
+    return "invalid module";
+}
