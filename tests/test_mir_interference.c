@@ -125,32 +125,6 @@ static void hand_finalize(MirFunction *function){
         free(stack);
     }
 }
-static int set_has(const MirRegisterSet *set, int vreg){
-    for (size_t i = 0; i < set->register_count; i++){
-        if (set->registers[i] == vreg)
-            return 1;
-    }
-    return 0;
-}
-static void assert_set_eq(const MirRegisterSet *set, const int *expected, size_t count){
-    assert(set->register_count == count);
-    for (size_t i = 0; i < count; i++)
-        assert(set->registers[i] == expected[i]);
-}
-static const MirRegisterLiveness *reg_of(const MirFunctionLiveness *function, int vreg){
-    for (size_t i = 0; i < function->register_count; i++){
-        if (function->registers[i].vreg == vreg)
-            return &function->registers[i];
-    }
-    return NULL;
-}
-static int segment_has(const MirRegisterLiveness *reg, size_t start, size_t end){
-    for (size_t i = 0; i < reg->segment_count; i++){
-        if (reg->segments[i].start == start && reg->segments[i].end == end)
-            return 1;
-    }
-    return 0;
-}
 static MirInterference *build_ok(const MirModule *module){
     assert(mir_validate(module) == MIR_VALID_OK);
     MirInterference *graph = NULL;
@@ -324,12 +298,160 @@ static void test_unreachable_block_has_no_edges(void){
     mir_interference_free(graph);
     mir_module_free(module);
 }
+static MirModule *lower_mir(const char *source){
+    Lexer lexer;
+    Parser parser;
+    lexer_init(&lexer, source);
+    parser_init(&parser, &lexer);
+    Stmt *stmt = parser_parse_statement(&parser);
+    assert(stmt != NULL);
+    assert(parser.current.kind == TOKEN_EOF);
+    IrModule *module = NULL;
+    assert(ir_lower_statement(stmt, &module) == IR_LOWER_OK);
+    stmt_free(stmt);
+    MirModule *mir = NULL;
+    assert(mir_lower(module, &mir) == MIR_LOWER_OK);
+    ir_module_free(module);
+    return mir;
+}
+static size_t mir_function_index(const MirModule *module, const char *name){
+    for (size_t i = 0; i < module->function_count; i++){
+        if (strcmp(module->functions[i].name, name) == 0)
+            return i;
+    }
+    assert(0);
+    return 0;
+}
+static void test_parameters_interfere_at_entry(void){
+    MirModule *mir = lower_mir("{ fn add(a, b) { return a + b } add(1, 2) }");
+    size_t add_index = mir_function_index(mir, "add");
+    MirInterference *graph = build_ok(mir);
+    const MirFunctionInterference *add = &graph->functions[add_index];
+    int pa = mir->functions[add_index].parameters[0].vreg;
+    int pb = mir->functions[add_index].parameters[1].vreg;
+    assert(mir_interference_has_edge(add, pa, pb) == 1);
+    assert(mir_interference_degree(add, pa) >= 1);
+    assert(mir_interference_degree(add, pb) >= 1);
+    mir_interference_free(graph);
+    mir_module_free(mir);
+}
+static void test_calls_and_returns(void){
+    MirModule *mir = lower_mir("{ fn inc(x) { return x + 1 } let y = inc(41); y }");
+    size_t main_index = mir_function_index(mir, "main");
+    MirInterference *graph = build_ok(mir);
+    const MirFunctionInterference *main_graph = &graph->functions[main_index];
+    int saw_call = 0;
+    const MirFunction *main_fn = &mir->functions[main_index];
+    for (size_t b = 0; b < main_fn->block_count; b++){
+        for (size_t i = 0; i < main_fn->blocks[b].instruction_count; i++){
+            const MirInstruction *instruction = &main_fn->blocks[b].instructions[i];
+            if (instruction->op == MIR_CALL){
+                assert(mir_interference_degree(main_graph, instruction->destination) >= 0);
+                saw_call = 1;
+            }
+        }
+    }
+    assert(saw_call);
+    mir_interference_free(graph);
+    mir_module_free(mir);
+}
+static void test_captures_create_no_slot_nodes(void){
+    MirModule *mir = lower_mir("{ let c = 0; fn inc() { c = c + 1; return c } inc() + inc() }");
+    MirLiveness *live = NULL;
+    assert(mir_liveness_analyze(mir, &live) == MIR_LIVENESS_OK);
+    MirInterference *graph = build_ok(mir);
+    assert(graph->function_count == mir->function_count);
+    for (size_t i = 0; i < mir->function_count; i++)
+        assert(graph->functions[i].node_count == live->functions[i].register_count);
+    mir_liveness_free(live);
+    mir_interference_free(graph);
+    mir_module_free(mir);
+}
+static void assert_graphs_equal(const MirInterference *a, const MirInterference *b){
+    assert(a->function_count == b->function_count);
+    for (size_t f = 0; f < a->function_count; f++){
+        const MirFunctionInterference *fa = &a->functions[f];
+        const MirFunctionInterference *fb = &b->functions[f];
+        assert(fa->function_id == fb->function_id);
+        assert(fa->node_count == fb->node_count && fa->edge_count == fb->edge_count);
+        assert(fa->move_count == fb->move_count);
+        for (size_t n = 0; n < fa->node_count; n++){
+            assert(fa->nodes[n].vreg == fb->nodes[n].vreg);
+            assert(fa->nodes[n].neighbor_count == fb->nodes[n].neighbor_count);
+            for (size_t k = 0; k < fa->nodes[n].neighbor_count; k++)
+                assert(fa->nodes[n].neighbors[k] == fb->nodes[n].neighbors[k]);
+        }
+        for (size_t m = 0; m < fa->move_count; m++){
+            assert(fa->moves[m].destination == fb->moves[m].destination);
+            assert(fa->moves[m].source == fb->moves[m].source);
+        }
+    }
+}
+static void test_large_sets_and_determinism(void){
+    char source[65536];
+    strcpy(source, "{ let x0 = 0; ");
+    for (int i = 1; i < 400; i++){
+        char part[64];
+        snprintf(part, sizeof(part), "let x%d = x%d + 1; ", i, i - 1);
+        strcat(source, part);
+    }
+    strcat(source, "x399 }");
+    MirModule *mir = lower_mir(source);
+    MirInterference *first = build_ok(mir);
+    MirInterference *second = build_ok(mir);
+    assert(first->functions[0].node_count > 1000);
+    assert(first->functions[0].edge_count > 0);
+    assert_graphs_equal(first, second);
+    mir_interference_free(first);
+    mir_interference_free(second);
+    mir_module_free(mir);
+}
+static void test_invalid_inputs(void){
+    MirInterference *out = (MirInterference *)1;
+    assert(mir_interference_build(NULL, &out) == MIR_INTERFERE_INVALID_MODULE);
+    assert(out == NULL);
+    assert(mir_interference_has_edge(NULL, 0, 0) == -1);
+    assert(mir_interference_degree(NULL, 0) == -1);
+    MirModule *empty = hand_module(0);
+    MirInterference *graph = build_ok(empty);
+    assert(graph->function_count == 0);
+    mir_interference_free(graph);
+    mir_module_free(empty);
+    MirModule *no_blocks = hand_module(1);
+    hand_function(no_blocks, 0, "main", MIR_VALUE_FLOAT);
+    out = (MirInterference *)1;
+    assert(mir_interference_build(no_blocks, &out) == MIR_INTERFERE_INVALID_MIR);
+    assert(out == NULL);
+    mir_module_free(no_blocks);
+    MirModule *mir = lower_mir("{ let x = 1; x + 1 }");
+    MirInstruction *instruction = NULL;
+    for (size_t b = 0; b < mir->functions[0].block_count && !instruction; b++){
+        for (size_t i = 0; i < mir->functions[0].blocks[b].instruction_count && !instruction; i++){
+            if (mir->functions[0].blocks[b].instructions[i].op == MIR_RETURN)
+                instruction = &mir->functions[0].blocks[b].instructions[i];
+        }
+    }
+    assert(instruction != NULL);
+    instruction->source1 = 9999;
+    out = (MirInterference *)1;
+    assert(mir_interference_build(mir, &out) == MIR_INTERFERE_INVALID_MIR);
+    assert(out == NULL);
+    mir_module_free(mir);
+    assert(strcmp(mir_interference_status_string(MIR_INTERFERE_INVALID_MIR), "invalid MIR") == 0);
+    assert(mir_interference_status_string((MirInterferenceStatus)999) != NULL);
+    mir_interference_free(NULL);
+}
 int main(void){
     test_straightline_edges();
     test_mov_preference_not_edge();
     test_branch_merge_edges();
     test_loop_edges();
     test_unreachable_block_has_no_edges();
+    test_parameters_interfere_at_entry();
+    test_calls_and_returns();
+    test_captures_create_no_slot_nodes();
+    test_large_sets_and_determinism();
+    test_invalid_inputs();
     puts("mir interference tests passed");
     return 0;
 }
