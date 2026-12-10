@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -251,6 +252,130 @@ static void test_invalid_mir_rejected_before_execution(void){
     mir_module_free(mir);
     ir_module_free(module);
 }
+typedef struct {
+    uint32_t state;
+} Rng;
+static uint32_t rng_next(Rng *rng){
+    rng->state = rng->state * 1664525u + 1013904223u;
+    return rng->state >> 16;
+}
+static uint32_t rng_below(Rng *rng, uint32_t limit){
+    return limit ? rng_next(rng) % limit : 0;
+}
+typedef struct {
+    char *text;
+    size_t length;
+    size_t capacity;
+} StrBuf;
+static void sb_puts(StrBuf *buf, const char *text){
+    size_t add = strlen(text);
+    if (buf->length + add + 1 > buf->capacity){
+        size_t capacity = buf->capacity ? buf->capacity : 256;
+        while (buf->length + add + 1 > capacity)
+            capacity *= 2;
+        char *next = realloc(buf->text, capacity);
+        assert(next != NULL);
+        buf->text = next;
+        buf->capacity = capacity;
+    }
+    memcpy(buf->text + buf->length, text, add + 1);
+    buf->length += add;
+}
+static void sb_printf(StrBuf *buf, const char *format, ...){
+    char tmp[128];
+    va_list args;
+    va_start(args, format);
+    int written = vsnprintf(tmp, sizeof(tmp), format, args);
+    va_end(args);
+    assert(written >= 0 && (size_t)written < sizeof(tmp));
+    sb_puts(buf, tmp);
+}
+static void gen_leaf(StrBuf *buf, Rng *rng){
+    static const char *names[] = {"a", "b", "c", "acc", "i"};
+    if (rng_below(rng, 3) == 0)
+        sb_printf(buf, "%d", (int)rng_below(rng, 13) - 3);
+    else
+        sb_puts(buf, names[rng_below(rng, 5)]);
+}
+static void gen_expr(StrBuf *buf, Rng *rng, int depth){
+    uint32_t choice = depth <= 0 ? 0 : rng_below(rng, 7);
+    if (choice == 0){
+        gen_leaf(buf, rng);
+        return;
+    }
+    if (choice == 1){
+        sb_printf(buf, "%s(", rng_below(rng, 2) ? "-" : "!");
+        gen_expr(buf, rng, depth - 1);
+        sb_puts(buf, ")");
+        return;
+    }
+    if (choice == 6){
+        sb_puts(buf, "(");
+        gen_leaf(buf, rng);
+        sb_printf(buf, ") ^ %u", rng_below(rng, 4));
+        return;
+    }
+    static const char *arithmetic[] = {"+", "-", "*", "/"};
+    static const char *compare[] = {"<", "==", ">=", "!="};
+    static const char *logical[] = {"&&", "||"};
+    const char *op = NULL;
+    if (choice == 2)
+        op = arithmetic[rng_below(rng, 4)];
+    else if (choice <= 4)
+        op = compare[rng_below(rng, 4)];
+    else
+        op = logical[rng_below(rng, 2)];
+    sb_puts(buf, "(");
+    gen_expr(buf, rng, depth - 1);
+    sb_printf(buf, " %s ", op);
+    if (strcmp(op, "/") == 0){
+        StrBuf leaf;
+        memset(&leaf, 0, sizeof(leaf));
+        gen_leaf(&leaf, rng);
+        sb_puts(buf, "(");
+        sb_puts(buf, leaf.text);
+        sb_puts(buf, " * ");
+        sb_puts(buf, leaf.text);
+        sb_puts(buf, " + 1)");
+        free(leaf.text);
+    } else {
+        gen_expr(buf, rng, depth - 1);
+    }
+    sb_puts(buf, ")");
+}
+static void test_randomized_differential(void){
+    const char *seed_text = getenv("SYM_MIR_DIFF_SEED");
+    const char *count_text = getenv("SYM_MIR_DIFF_COUNT");
+    Rng rng;
+    rng.state = seed_text ? (uint32_t)strtoul(seed_text, NULL, 10) : 20261210u;
+    int count = count_text ? atoi(count_text) : 200;
+    if (count < 0)
+        count = 0;
+    for (int iter = 0; iter < count; iter++){
+        StrBuf buf;
+        memset(&buf, 0, sizeof(buf));
+        sb_printf(&buf, "{ let a = %d; let b = %d; let c = %d; let i = 0; let acc = 0; while (i < 3) { acc = acc + ",
+            (int)rng_below(&rng, 19) - 9, (int)rng_below(&rng, 19) - 9, (int)rng_below(&rng, 19) - 9);
+        gen_expr(&buf, &rng, 3);
+        sb_puts(&buf, "; i = i + 1 } if (");
+        gen_expr(&buf, &rng, 2);
+        sb_puts(&buf, ") { acc = acc + ");
+        gen_expr(&buf, &rng, 2);
+        sb_puts(&buf, " } else { acc = acc - ");
+        gen_expr(&buf, &rng, 2);
+        sb_puts(&buf, " } acc }");
+        TripleResult result = run_three(buf.text);
+        int ok = result.ast_status == EVAL_OK && result.ir_status == IR_INTERPRETER_OK && result.mir_status == MIR_INTERPRETER_OK &&
+            result.ast_result == result.ir_result && result.ir_result == result.mir_result;
+        if (!ok)
+            fprintf(stderr, "random mismatch iter=%d source=%s ast=%d/%g ir=%d/%g mir=%d/%g\n",
+                iter, buf.text, (int)result.ast_status, result.ast_result,
+                (int)result.ir_status, result.ir_result, (int)result.mir_status, result.mir_result);
+        assert(ok);
+        free(buf.text);
+    }
+    printf("mir randomized differential tests passed (count=%d)\n", count);
+}
 int main(void){
     test_arithmetic();
     test_variables_shadowing_assignments();
@@ -261,6 +386,7 @@ int main(void){
     test_runtime_errors_and_limits();
     test_handwritten_int_operations();
     test_invalid_mir_rejected_before_execution();
+    test_randomized_differential();
     puts("mir interpreter tests passed");
     return 0;
 }
