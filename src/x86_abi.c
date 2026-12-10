@@ -310,17 +310,23 @@ static X86AbiStatus build_call_setup(const X86Instruction *call, const X86Reg *p
         else
             gp_preserved[gp_count++] = preserved[i];
     }
+    size_t float_stage_count = 0;
+    for (size_t i = 0; i < count; i++){
+        if (!classes[i].is_stack && kinds[i] == MIR_VALUE_FLOAT)
+            float_stage_count++;
+    }
     size_t gp_bytes = gp_count * 8;
     size_t xmm_bytes = xmm_count * 8;
-    size_t total = gp_bytes + xmm_bytes + stack_bytes;
+    size_t float_stage_bytes = float_stage_count * 8;
+    size_t total = gp_bytes + xmm_bytes + float_stage_bytes + stack_bytes;
     size_t padding = (16 - (total % 16)) % 16;
     size_t alloc = stack_bytes + padding;
-    size_t combined = xmm_bytes + alloc;
+    size_t combined = xmm_bytes + float_stage_bytes + alloc;
     X86AbiStatus status = X86_ABI_OK;
     for (size_t i = 0; i < gp_count && status == X86_ABI_OK; i++)
         status = emit_push(setup, call, reg_op(gp_preserved[i], 64, -1, MIR_VALUE_INT));
     for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
-        if (!classes[i].is_stack)
+        if (!classes[i].is_stack && kinds[i] == MIR_VALUE_INT)
             status = emit_push(setup, call, call->arguments[i]);
     }
     if (status == X86_ABI_OK && combined)
@@ -336,17 +342,38 @@ static X86AbiStatus build_call_setup(const X86Instruction *call, const X86Reg *p
         X86Operand memory = rsp_mem_op((int64_t)(alloc + i * 8), 128, -1, MIR_VALUE_FLOAT);
         status = emit_mov2(setup, call, memory, reg_op(xmm_preserved[i], 128, -1, MIR_VALUE_FLOAT));
     }
+    {
+        size_t stage_index = 0;
+        for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
+            if (!classes[i].is_stack && kinds[i] == MIR_VALUE_FLOAT){
+                X86Operand memory = rsp_mem_op((int64_t)(alloc + xmm_bytes + stage_index * 8), 128, call->arguments[i].virtual_register, MIR_VALUE_FLOAT);
+                status = emit_mov2(setup, call, memory, call->arguments[i]);
+                stage_index++;
+            }
+        }
+    }
     if (status == X86_ABI_OK && combined)
         status = emit_rsp_imm(setup, call, X86_ADD, (int64_t)combined);
     for (size_t rev = count; rev > 0 && status == X86_ABI_OK; rev--){
         size_t i = rev - 1;
-        if (!classes[i].is_stack){
-            int width = kinds[i] == MIR_VALUE_INT ? 64 : 128;
+        if (!classes[i].is_stack && kinds[i] == MIR_VALUE_INT){
+            int width = 64;
             status = emit_pop(setup, call, reg_op(classes[i].reg, width, call->arguments[i].virtual_register, kinds[i]));
         }
     }
     if (status == X86_ABI_OK && combined)
         status = emit_rsp_imm(setup, call, X86_SUB, (int64_t)combined);
+    {
+        size_t stage_index = float_stage_count;
+        for (size_t rev = count; rev > 0 && status == X86_ABI_OK; rev--){
+            size_t i = rev - 1;
+            if (!classes[i].is_stack && kinds[i] == MIR_VALUE_FLOAT){
+                stage_index--;
+                X86Operand memory = rsp_mem_op((int64_t)(alloc + xmm_bytes + stage_index * 8), 128, call->arguments[i].virtual_register, MIR_VALUE_FLOAT);
+                status = emit_mov2(setup, call, reg_op(classes[i].reg, 128, call->arguments[i].virtual_register, MIR_VALUE_FLOAT), memory);
+            }
+        }
+    }
     X86Operand destination = call->operand_count ? call->operands[0] : reg_op(X86_RAX, 64, -1, MIR_VALUE_INT);
     X86Operand return_reg = destination.value_kind == MIR_VALUE_INT ?
         reg_op(X86_RAX, 64, destination.virtual_register, MIR_VALUE_INT) :
@@ -358,7 +385,11 @@ static X86AbiStatus build_call_setup(const X86Instruction *call, const X86Reg *p
             if (status == X86_ABI_OK && destination.reg != return_reg.reg)
                 status = emit_mov2(teardown, call, destination, return_reg);
         } else {
-            status = emit_push(teardown, call, return_reg);
+            status = emit_rsp_imm(teardown, call, X86_SUB, 8);
+            if (status == X86_ABI_OK){
+                X86Operand result_slot = rsp_mem_op(0, return_reg.width_bits, destination.virtual_register, destination.value_kind);
+                status = emit_mov2(teardown, call, result_slot, return_reg);
+            }
             if (status == X86_ABI_OK)
                 status = emit_rsp_imm(teardown, call, X86_ADD, (int64_t)(combined + 8));
             for (size_t i = 0; i < xmm_count && status == X86_ABI_OK; i++){
@@ -369,10 +400,12 @@ static X86AbiStatus build_call_setup(const X86Instruction *call, const X86Reg *p
                 status = emit_pop(teardown, call, reg_op(gp_preserved[rev - 1], 64, -1, MIR_VALUE_INT));
             if (status == X86_ABI_OK)
                 status = emit_rsp_imm(teardown, call, X86_SUB, (int64_t)(combined + 8 + gp_bytes));
-            if (status == X86_ABI_OK)
-                status = emit_pop(teardown, call, destination);
-            if (status == X86_ABI_OK && combined + gp_bytes)
-                status = emit_rsp_imm(teardown, call, X86_ADD, (int64_t)(combined + gp_bytes));
+            if (status == X86_ABI_OK){
+                X86Operand result_slot = rsp_mem_op(0, destination.width_bits, destination.virtual_register, destination.value_kind);
+                status = emit_mov2(teardown, call, destination, result_slot);
+            }
+            if (status == X86_ABI_OK && combined + gp_bytes + 8)
+                status = emit_rsp_imm(teardown, call, X86_ADD, (int64_t)(combined + gp_bytes + 8));
         }
     }
     free(classes);

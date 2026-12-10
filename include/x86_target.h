@@ -14,6 +14,7 @@
  * this header emits code; it only describes the target.
  */
 typedef enum {
+    X86_REG_NONE = -1,
     X86_RAX = 0,
     X86_RCX,
     X86_RDX,
