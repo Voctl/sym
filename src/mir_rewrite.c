@@ -595,3 +595,295 @@ const char *mir_rewrite_status_string(MirRewriteStatus status){
     }
     return "invalid module";
 }
+static int pool_index_of(const MirRegisterPool *pool, int physical){
+    for (size_t i = 0; i < pool->register_count; i++){
+        if (pool->registers[i].id == physical)
+            return (int)i;
+    }
+    return -1;
+}
+static int register_operand_valid(const MirRegisterPool *pool, const MirAllocatedOperand *operand){
+    if (operand->kind != MIR_OPERAND_REGISTER)
+        return 0;
+    int index = pool_index_of(pool, operand->physical_register);
+    return index >= 0 && (int)pool->registers[index].kind == (int)operand->value_kind;
+}
+static int alloc_is_terminator(MirAllocOp op){
+    return op == MIR_ALLOC_JUMP || op == MIR_ALLOC_BRANCH || op == MIR_ALLOC_RETURN;
+}
+static int alloc_is_definition(MirAllocOp op){
+    switch (op){
+    case MIR_ALLOC_CONST_INT:
+    case MIR_ALLOC_CONST_FLOAT:
+    case MIR_ALLOC_MOV:
+    case MIR_ALLOC_LOAD:
+    case MIR_ALLOC_NEG:
+    case MIR_ALLOC_NOT:
+    case MIR_ALLOC_ADD:
+    case MIR_ALLOC_SUB:
+    case MIR_ALLOC_MUL:
+    case MIR_ALLOC_DIV:
+    case MIR_ALLOC_POW:
+    case MIR_ALLOC_CMP:
+    case MIR_ALLOC_AND:
+    case MIR_ALLOC_OR:
+    case MIR_ALLOC_FTOI:
+    case MIR_ALLOC_ITOF:
+    case MIR_ALLOC_CALL:
+        return 1;
+    default:
+        return 0;
+    }
+}
+static MirAllocatedOperand *use_operand(MirAllocatedInstruction *instruction, const MirInstruction *original, size_t index){
+    if (original->op == MIR_CALL){
+        if (index >= instruction->argument_count)
+            return NULL;
+        return &instruction->arguments[index];
+    }
+    if (index == 0)
+        return &instruction->source1;
+    if (index == 1)
+        return &instruction->source2;
+    return NULL;
+}
+MirRewriteStatus mir_allocated_validate(const MirModule *module, const MirRegisterPool *pool, const MirAllocation *allocation, const MirAllocatedModule *allocated){
+    if (!module)
+        return MIR_REWRITE_INVALID_MODULE;
+    if (!allocated)
+        return MIR_REWRITE_INVALID_ALLOCATION;
+    MirAllocStatus alloc_status = mir_allocation_validate(module, pool, allocation);
+    if (alloc_status == MIR_ALLOC_OUT_OF_MEMORY)
+        return MIR_REWRITE_OUT_OF_MEMORY;
+    if (alloc_status == MIR_ALLOC_INVALID_POOL)
+        return MIR_REWRITE_INVALID_POOL;
+    if (alloc_status == MIR_ALLOC_INVALID_MODULE)
+        return MIR_REWRITE_INVALID_MODULE;
+    if (alloc_status == MIR_ALLOC_INVALID_ALLOCATION)
+        return MIR_REWRITE_INVALID_ALLOCATION;
+    if (alloc_status != MIR_ALLOC_OK)
+        return MIR_REWRITE_INVALID_MIR;
+    if (allocated->function_count != module->function_count)
+        return MIR_REWRITE_INVALID_ALLOCATION;
+    if (module->function_count && !allocated->functions)
+        return MIR_REWRITE_INVALID_ALLOCATION;
+    for (size_t f = 0; f < module->function_count; f++){
+        const MirFunction *function = &module->functions[f];
+        const MirAllocatedFunction *alloc_function = &allocated->functions[f];
+        const MirFunctionAllocation *fn_allocation = &allocation->functions[f];
+        if (alloc_function->id != function->id || alloc_function->lexical_parent_id != function->lexical_parent_id ||
+            alloc_function->return_kind != function->return_kind ||
+            !alloc_function->name || !function->name || strcmp(alloc_function->name, function->name) != 0)
+            return MIR_REWRITE_INVALID_ALLOCATION;
+        if (alloc_function->parameter_count != function->parameter_count ||
+            alloc_function->capture_count != function->capture_count ||
+            alloc_function->slot_count != function->slot_count ||
+            alloc_function->block_count != function->block_count)
+            return MIR_REWRITE_INVALID_ALLOCATION;
+        for (size_t p = 0; p < function->parameter_count; p++){
+            const MirAllocatedParameter *param = &alloc_function->parameters[p];
+            const MirVRegAssignment *assignment = find_assignment(fn_allocation, function->parameters[p].vreg);
+            if (!assignment || param->vreg != function->parameters[p].vreg ||
+                param->variable_id != function->parameters[p].variable_id ||
+                param->kind != function->parameters[p].kind ||
+                param->location.virtual_register != param->vreg ||
+                (int)param->location.value_kind != (int)param->kind)
+                return MIR_REWRITE_INVALID_ALLOCATION;
+            if (assignment->location == MIR_LOCATION_REGISTER){
+                if (param->location.kind != MIR_OPERAND_REGISTER || param->location.physical_register != assignment->physical_register)
+                    return MIR_REWRITE_INVALID_ALLOCATION;
+            } else if (param->location.kind != MIR_OPERAND_SPILL || param->location.spill_slot != assignment->spill_slot) {
+                return MIR_REWRITE_INVALID_ALLOCATION;
+            }
+        }
+        for (size_t c = 0; c < function->capture_count; c++){
+            if (alloc_function->captures[c].slot_id != function->captures[c].slot_id ||
+                alloc_function->captures[c].function_id != function->captures[c].function_id ||
+                alloc_function->captures[c].variable_id != function->captures[c].variable_id)
+                return MIR_REWRITE_INVALID_ALLOCATION;
+        }
+        for (size_t s = 0; s < function->slot_count; s++){
+            if (alloc_function->slots[s].slot_id != function->slots[s].slot_id ||
+                alloc_function->slots[s].variable_id != function->slots[s].variable_id ||
+                alloc_function->slots[s].kind != function->slots[s].kind)
+                return MIR_REWRITE_INVALID_ALLOCATION;
+        }
+        for (size_t b = 0; b < function->block_count; b++){
+            const MirBasicBlock *block = &function->blocks[b];
+            const MirAllocatedBlock *alloc_block = &alloc_function->blocks[b];
+            if (alloc_block->id != block->id || !alloc_block->instruction_count || !alloc_block->instructions)
+                return MIR_REWRITE_INVALID_ALLOCATION;
+            const MirAllocatedInstruction *terminator = &alloc_block->instructions[alloc_block->instruction_count - 1];
+            if (!alloc_is_terminator(terminator->op))
+                return MIR_REWRITE_INVALID_ALLOCATION;
+            for (size_t i = 0; i + 1 < alloc_block->instruction_count; i++){
+                if (alloc_is_terminator(alloc_block->instructions[i].op))
+                    return MIR_REWRITE_INVALID_ALLOCATION;
+            }
+            int expected[2];
+            size_t expected_count = 0;
+            if (terminator->op == MIR_ALLOC_JUMP){
+                expected[expected_count++] = terminator->label_id;
+            } else if (terminator->op == MIR_ALLOC_BRANCH){
+                expected[expected_count++] = terminator->label_id;
+                if ((int)b + 1 != terminator->label_id)
+                    expected[expected_count++] = (int)b + 1;
+            }
+            if (alloc_block->successor_count != expected_count)
+                return MIR_REWRITE_INVALID_ALLOCATION;
+            for (size_t e = 0; e < expected_count; e++){
+                int found = 0;
+                for (size_t s = 0; s < alloc_block->successor_count; s++){
+                    if (alloc_block->successor_ids[s] == expected[e])
+                        found = 1;
+                }
+                if (!found)
+                    return MIR_REWRITE_INVALID_ALLOCATION;
+            }
+            size_t expected_preds = 0;
+            for (size_t p = 0; p < alloc_function->block_count; p++){
+                const MirAllocatedBlock *pred = &alloc_function->blocks[p];
+                for (size_t s = 0; s < pred->successor_count; s++){
+                    if (pred->successor_ids[s] == (int)b)
+                        expected_preds++;
+                }
+            }
+            if (alloc_block->predecessor_count != expected_preds)
+                return MIR_REWRITE_INVALID_ALLOCATION;
+            int *active = NULL;
+            if (pool->register_count){
+                active = malloc(pool->register_count * sizeof(*active));
+                if (!active)
+                    return MIR_REWRITE_OUT_OF_MEMORY;
+                for (size_t p = 0; p < pool->register_count; p++)
+                    active[p] = -1;
+            }
+            size_t original_index = 0;
+            MirRewriteStatus status = MIR_REWRITE_OK;
+            for (size_t ai = 0; ai < alloc_block->instruction_count && status == MIR_REWRITE_OK; ai++){
+                MirAllocatedInstruction *instruction = &alloc_block->instructions[ai];
+                if (instruction->op == MIR_ALLOC_RELOAD){
+                    const MirVRegAssignment *assignment = instruction->destination.virtual_register >= 0 ? find_assignment(fn_allocation, instruction->destination.virtual_register) : NULL;
+                    if (!register_operand_valid(pool, &instruction->destination) ||
+                        instruction->source1.kind != MIR_OPERAND_SPILL ||
+                        instruction->source1.virtual_register != instruction->destination.virtual_register ||
+                        !assignment || assignment->location != MIR_LOCATION_SPILL ||
+                        instruction->source1.spill_slot != assignment->spill_slot ||
+                        (int)instruction->destination.value_kind != (int)assignment->kind ||
+                        (int)instruction->source1.value_kind != (int)assignment->kind){
+                        status = MIR_REWRITE_INVALID_ALLOCATION;
+                        break;
+                    }
+                    if (active)
+                        active[pool_index_of(pool, instruction->destination.physical_register)] = instruction->destination.virtual_register;
+                    continue;
+                }
+                if (instruction->op == MIR_ALLOC_SPILL_STORE){
+                    if (!ai || !register_operand_valid(pool, &instruction->source1) ||
+                        instruction->destination.kind != MIR_OPERAND_SPILL){
+                        status = MIR_REWRITE_INVALID_ALLOCATION;
+                        break;
+                    }
+                    MirAllocatedInstruction *previous = &alloc_block->instructions[ai - 1];
+                    const MirVRegAssignment *assignment = find_assignment(fn_allocation, instruction->destination.virtual_register);
+                    if (!alloc_is_definition(previous->op) ||
+                        previous->destination.kind != MIR_OPERAND_REGISTER ||
+                        previous->destination.physical_register != instruction->source1.physical_register ||
+                        previous->destination.virtual_register != instruction->destination.virtual_register ||
+                        instruction->source1.virtual_register != instruction->destination.virtual_register ||
+                        !assignment || assignment->location != MIR_LOCATION_SPILL ||
+                        instruction->destination.spill_slot != assignment->spill_slot){
+                        status = MIR_REWRITE_INVALID_ALLOCATION;
+                        break;
+                    }
+                    if (active)
+                        active[pool_index_of(pool, instruction->source1.physical_register)] = -1;
+                    continue;
+                }
+                if (original_index >= block->instruction_count){
+                    status = MIR_REWRITE_INVALID_ALLOCATION;
+                    break;
+                }
+                const MirInstruction *original = &block->instructions[original_index];
+                if (instruction->op != (MirAllocOp)alloc_op_for(original->op) ||
+                    instruction->line != original->line || instruction->column != original->column ||
+                    instruction->kind != original->kind || instruction->binary_op != original->binary_op ||
+                    instruction->int_value != original->int_value || instruction->float_value != original->float_value){
+                    status = MIR_REWRITE_INVALID_ALLOCATION;
+                    break;
+                }
+                if ((original->op == MIR_LOAD || original->op == MIR_STORE) && instruction->slot_id != original->slot_id)
+                    status = MIR_REWRITE_INVALID_ALLOCATION;
+                if ((original->op == MIR_JUMP || original->op == MIR_BRANCH) && instruction->label_id != original->label_id)
+                    status = MIR_REWRITE_INVALID_ALLOCATION;
+                if (original->op == MIR_CALL &&
+                    (instruction->function_id != original->function_id || instruction->argument_count != original->argument_count ||
+                     !instruction->name || !original->name || strcmp(instruction->name, original->name) != 0))
+                    status = MIR_REWRITE_INVALID_ALLOCATION;
+                if (status != MIR_REWRITE_OK)
+                    break;
+                if (original->op != MIR_CALL && instruction->argument_count)
+                    status = MIR_REWRITE_INVALID_ALLOCATION;
+                int definition = is_definition_op(original->op);
+                const MirVRegAssignment *dest_assignment = NULL;
+                if (definition){
+                    dest_assignment = find_assignment(fn_allocation, original->destination);
+                    if (!dest_assignment || instruction->destination.virtual_register != original->destination ||
+                        (int)instruction->destination.value_kind != (int)dest_assignment->kind ||
+                        !register_operand_valid(pool, &instruction->destination))
+                        status = MIR_REWRITE_INVALID_ALLOCATION;
+                    else if (dest_assignment->location == MIR_LOCATION_REGISTER &&
+                             instruction->destination.physical_register != dest_assignment->physical_register)
+                        status = MIR_REWRITE_INVALID_ALLOCATION;
+                    else if (dest_assignment->location == MIR_LOCATION_SPILL &&
+                             (ai + 1 >= alloc_block->instruction_count || alloc_block->instructions[ai + 1].op != MIR_ALLOC_SPILL_STORE))
+                        status = MIR_REWRITE_INVALID_ALLOCATION;
+                } else if (instruction->destination.virtual_register != -1) {
+                    status = MIR_REWRITE_INVALID_ALLOCATION;
+                }
+                if (status != MIR_REWRITE_OK)
+                    break;
+                size_t uses = instruction_use_count(original);
+                for (size_t u = 0; u < uses && status == MIR_REWRITE_OK; u++){
+                    MirAllocatedOperand *operand = use_operand(instruction, original, u);
+                    int vreg = instruction_use_at(original, u);
+                    const MirVRegAssignment *assignment = find_assignment(fn_allocation, vreg);
+                    if (!operand || !assignment || operand->virtual_register != vreg ||
+                        (int)operand->value_kind != (int)assignment->kind ||
+                        !register_operand_valid(pool, operand)){
+                        status = MIR_REWRITE_INVALID_ALLOCATION;
+                        break;
+                    }
+                    if (assignment->location == MIR_LOCATION_REGISTER){
+                        if (operand->physical_register != assignment->physical_register)
+                            status = MIR_REWRITE_INVALID_ALLOCATION;
+                    } else {
+                        int pool_index = pool_index_of(pool, operand->physical_register);
+                        if (!active || pool_index < 0 || active[pool_index] != vreg)
+                            status = MIR_REWRITE_INVALID_ALLOCATION;
+                    }
+                }
+                if (status != MIR_REWRITE_OK)
+                    break;
+                if (uses < 2 && original->op != MIR_CALL && instruction->source2.virtual_register != -1)
+                    status = MIR_REWRITE_INVALID_ALLOCATION;
+                if (uses == 0 && instruction->source1.virtual_register != -1)
+                    status = MIR_REWRITE_INVALID_ALLOCATION;
+                if (status != MIR_REWRITE_OK)
+                    break;
+                if (definition && active){
+                    int pool_index = pool_index_of(pool, instruction->destination.physical_register);
+                    if (pool_index >= 0)
+                        active[pool_index] = -1;
+                }
+                original_index++;
+            }
+            free(active);
+            if (status != MIR_REWRITE_OK)
+                return status;
+            if (original_index != block->instruction_count)
+                return MIR_REWRITE_INVALID_ALLOCATION;
+        }
+    }
+    return MIR_REWRITE_OK;
+}
