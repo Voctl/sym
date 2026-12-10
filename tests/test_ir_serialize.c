@@ -142,12 +142,25 @@ static void test_locations_preserved(void){
     ir_module_free(module);
     ir_module_free(copy);
 }
+static void test_truncated_buffers(void){
+    IrModule *module = lower_ok("{ let x = 42; x }");
+    size_t size = 0;
+    unsigned char *data = serialize_ok(module, &size);
+    for (size_t cut = 0; cut < size; cut++){
+        IrModule *copy = (IrModule *)1;
+        assert(ir_deserialize(data, cut, &copy) != IR_SER_OK);
+        assert(copy == NULL);
+    }
+    ir_serialize_free(data);
+    ir_module_free(module);
+}
 int main(void){
     test_empty_module();
     test_simple_roundtrip_execution();
     test_every_opcode_roundtrip();
     test_recursive_and_capture_roundtrip();
     test_locations_preserved();
+    test_truncated_buffers();
     puts("ir serialization tests passed");
     return 0;
 }
