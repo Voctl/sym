@@ -29,6 +29,12 @@ static Expr *clone_expr(const Expr *expr){
     case EXPR_NULL:
         copy = expr_null();
         break;
+    case EXPR_CHAR:
+        copy = expr_char(expr->as.character.value);
+        break;
+    case EXPR_STRING:
+        copy = expr_string(expr->as.str.bytes, expr->as.str.length);
+        break;
     case EXPR_SYMBOL:
         copy = expr_symbol(expr->as.symbol.name, strlen(expr->as.symbol.name));
         break;

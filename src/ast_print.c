@@ -11,6 +11,8 @@ static int precedence(const Expr *expr){
     case EXPR_NUMBER:
     case EXPR_BOOL:
     case EXPR_NULL:
+    case EXPR_CHAR:
+    case EXPR_STRING:
     case EXPR_SYMBOL:
     case EXPR_CALL:
         return 6;
@@ -86,6 +88,33 @@ static void print_node(FILE *stream, const Expr *expr, int parent_precedence, in
         break;
     case EXPR_NULL:
         fputs("null", stream);
+        break;
+    case EXPR_CHAR: {
+        unsigned char c = expr->as.character.value;
+        fputc('\'', stream);
+        if (c == '\n') fputs("\\n", stream);
+        else if (c == '\r') fputs("\\r", stream);
+        else if (c == '\t') fputs("\\t", stream);
+        else if (c == '\\') fputs("\\\\", stream);
+        else if (c == '\'') fputs("\\'", stream);
+        else if (c >= 32 && c < 127) fputc(c, stream);
+        else fprintf(stream, "\\x%02x", c);
+        fputc('\'', stream);
+        break;
+    }
+    case EXPR_STRING:
+        fputc('"', stream);
+        for (size_t i = 0; i < expr->as.str.length; i++){
+            unsigned char c = (unsigned char)expr->as.str.bytes[i];
+            if (c == '\n') fputs("\\n", stream);
+            else if (c == '\r') fputs("\\r", stream);
+            else if (c == '\t') fputs("\\t", stream);
+            else if (c == '\\') fputs("\\\\", stream);
+            else if (c == '"') fputs("\\\"", stream);
+            else if (c >= 32 && c < 127) fputc(c, stream);
+            else fprintf(stream, "\\x%02x", c);
+        }
+        fputc('"', stream);
         break;
     case EXPR_INDEX:
         print_node(stream, expr->as.index.base, current_precedence, 0, BINARY_ADD);

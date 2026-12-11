@@ -117,12 +117,106 @@ fail:
     return NULL;
 }
 
+static int hex_digit_value(char c){
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+static int decode_escape_byte(const char *text, size_t length, size_t *pos){
+    /* text[*pos] is just past the backslash. Returns the byte or -1. */
+    if (*pos >= length)
+        return -1;
+    char esc = text[*pos];
+    *pos += 1;
+    switch (esc){
+    case 'n': return '\n';
+    case 'r': return '\r';
+    case 't': return '\t';
+    case '\\': return '\\';
+    case '"': return '"';
+    case '\'': return '\'';
+    case '0': return 0;
+    case 'x': {
+        if (*pos + 1 >= length)
+            return -1;
+        int hi = hex_digit_value(text[*pos]);
+        int lo = hex_digit_value(text[*pos + 1]);
+        if (hi < 0 || lo < 0)
+            return -1;
+        *pos += 2;
+        return hi * 16 + lo;
+    }
+    }
+    return -1;
+}
+static Expr *parse_char_literal(Token token){
+    const char *text = token.start;
+    size_t length = token.length;
+    if (length < 3 || text[0] != '\'' || text[length - 1] != '\'')
+        return NULL;
+    size_t pos = 1;
+    int value;
+    if (text[pos] == '\\'){
+        pos++;
+        value = decode_escape_byte(text, length - 1, &pos);
+        if (value < 0 || pos != length - 1)
+            return NULL;
+    } else {
+        if (pos != length - 2)
+            return NULL;
+        value = (unsigned char)text[pos];
+    }
+    return located_expr(expr_char((unsigned char)value), token);
+}
+static Expr *parse_string_literal(Token token){
+    const char *text = token.start;
+    size_t length = token.length;
+    if (length < 2 || text[0] != '"' || text[length - 1] != '"')
+        return NULL;
+    size_t inner = length - 2;
+    char *bytes = malloc(inner + 1);
+    if (!bytes)
+        return NULL;
+    size_t pos = 1;
+    size_t out = 0;
+    while (pos < length - 1){
+        if (text[pos] == '\\'){
+            pos++;
+            int byte = decode_escape_byte(text, length - 1, &pos);
+            if (byte < 0){
+                free(bytes);
+                return NULL;
+            }
+            bytes[out++] = (char)byte;
+        } else {
+            bytes[out++] = text[pos++];
+        }
+    }
+    Expr *expr = located_expr(expr_string(bytes, out), token);
+    free(bytes);
+    return expr;
+}
 static Expr *parse_primary(Parser *parser){
     Token token = parser->current;
     if (match(parser, TOKEN_NUMBER))
         return located_expr(expr_number(token.start, token.length), token);
     if (match(parser, TOKEN_NULL))
         return located_expr(expr_null(), token);
+    if (check(parser, TOKEN_CHARLIT)){
+        advance(parser);
+        Expr *expr = parse_char_literal(token);
+        if (!expr)
+            set_error(parser, "invalid character literal");
+        return expr;
+    }
+    if (check(parser, TOKEN_STRING)){
+        advance(parser);
+        Expr *expr = parse_string_literal(token);
+        if (!expr)
+            set_error(parser, "invalid string literal");
+        return expr;
+    }
     if (match(parser, TOKEN_TRUE))
         return located_expr(expr_bool(1), token);
     if (match(parser, TOKEN_FALSE))

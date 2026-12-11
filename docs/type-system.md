@@ -301,6 +301,47 @@ the declared function, so a scalar variable may shadow a function
 name for value uses while calls keep resolving to the function
 unless the variable itself has function type.
 
+## Characters and strings
+
+`char` is a signed 8-bit integer type: size 1, alignment 1,
+exactly the C `char` of the x86-64 Linux target (`signed char`
+for arithmetic, passed and returned with the usual sign-extended
+word representation, like `i8`). A character literal `'a'` has
+type `char`; its value is one byte (sign-extended). Conversions
+are explicit in the usual places — `to_char(x)` truncates an
+integer to 8 bits, `to_i64(c)` / `to_i32(c)` read the
+sign-extended value — and literals adapt: `let c: char = 65;`
+is legal, `let i: i64 = 'a';` goes through the ordinary integer
+widening rule. Arithmetic on `char` promotes to `i64` (as in C);
+there is no `char + char` result type.
+
+A string literal has type `*const char` and can be stored in a
+`*const char` variable, passed to parameters of that type, and
+returned. It cannot be stored in a `*char` variable, indexed
+assignment `s[i] = c` and dereference assignment `*s = c` on a
+`*const char` are type errors. Indexing a `*const char` yields
+`char` and counts bytes, including the terminating NUL at
+`length` and any embedded NULs (whose presence is preserved in
+the literal's length even though C string functions stop there).
+
+Source text is UTF-8 bytes; `char` names one byte, not a code
+point, so a multibyte character in a string occupies one `char`
+per byte, and a character literal must be exactly one byte (or
+one escape). Supported escapes in both literals are `\n`, `\r`,
+`\t`, `\\`, `\"`, `\'`, `\0`, and `\xNN` (exactly two hex
+digits). Any other escape is a lexical error.
+
+Arrays of `char` (`[char; N]`) follow the language's uniform
+word-slot storage for variables (elements are sign-extended
+words, stride 8), while values reached through a `*char` or
+`*const char` pointer are single bytes at byte offsets. Mixing
+the two views of the same storage (indexing a `char` array
+through a `*char` pointer past the first element) is therefore
+not meaningful and is documented as unsupported; the layouts
+differ only inside sym-owned storage, never for bytes that come
+from or go to C strings, which are always byte-packed. Struct
+fields of type `char` are one byte at their C-layout offset.
+
 ## Legacy typing
 
 Programs written before annotations existed type-check under one

@@ -64,6 +64,7 @@ int sym_type_is_signed(SymType type){
     case SYM_TYPE_I16:
     case SYM_TYPE_I32:
     case SYM_TYPE_I64:
+    case SYM_TYPE_CHAR:
         return 1;
     default:
         return 0;
@@ -98,7 +99,7 @@ int sym_type_lowering_supported(SymType type){
     return type == SYM_TYPE_I8 || type == SYM_TYPE_I16 || type == SYM_TYPE_I32 ||
            type == SYM_TYPE_I64 || type == SYM_TYPE_U8 || type == SYM_TYPE_U16 ||
            type == SYM_TYPE_U32 || type == SYM_TYPE_U64 ||
-           type == SYM_TYPE_F64 || type == SYM_TYPE_BOOL;
+           type == SYM_TYPE_F64 || type == SYM_TYPE_BOOL || type == SYM_TYPE_CHAR;
 }
 const char *sym_type_status_note(SymType type){
     (void)type;

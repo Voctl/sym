@@ -875,6 +875,10 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         memory.virtual_register = -1;
         memory.width_bits = destination.width_bits;
         memory.value_kind = destination.value_kind;
+        if (input->int_value == 1){
+            memory.width_bits = 8;
+            return emit_mov(out_block, input, X86_MOVSX, destination, memory);
+        }
         return emit_mov(out_block, input, destination.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, destination, memory);
     }
     case MIR_ALLOC_STORE_MEM: {
@@ -891,6 +895,8 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         memory.virtual_register = -1;
         memory.width_bits = source1.width_bits;
         memory.value_kind = source1.value_kind;
+        if (input->int_value == 1)
+            memory.width_bits = 8;
         return emit_mov(out_block, input, source1.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, memory, source1);
     }
     case MIR_ALLOC_LOAD: {
@@ -1227,6 +1233,19 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         if (cmp_itof_branch_fusion(function, scratch, instr_index + 1, &fused_jcc))
             return X86_SELECT_OK;
         return emit_binary_reg(out_block, input, X86_CVTSI2SD, destination, source1);
+    }
+    case MIR_ALLOC_STR_ADDR: {
+        X86Instruction instruction = make_instruction(X86_LEA, input);
+        X86Operand addr = mem_operand(X86_SLOT_NONE, -1, 64, MIR_VALUE_INT, NULL);
+        free(addr.symbol);
+        addr.symbol = NULL;
+        addr.has_string = 1;
+        addr.string_index = (int)input->int_value;
+        instruction.operands[0] = destination;
+        instruction.operands[1] = addr;
+        instruction.operand_count = 2;
+        instruction.width_bits = 64;
+        return emit(out_block, &instruction);
     }
     case MIR_ALLOC_FUNC_ADDR: {
         X86Instruction instruction = make_instruction(X86_LEA, input);
@@ -1569,6 +1588,24 @@ X86SelectStatus x86_select_module(const MirAllocatedModule *input, const MirRegi
             return X86_SELECT_OUT_OF_MEMORY;
         }
         result->function_count = input->function_count;
+    }
+    if (input->string_count){
+        result->strings = calloc(input->string_count, sizeof(*result->strings));
+        result->string_lengths = malloc(input->string_count * sizeof(*result->string_lengths));
+        if (!result->strings || !result->string_lengths){
+            x86_machine_free(result);
+            return X86_SELECT_OUT_OF_MEMORY;
+        }
+        result->string_count = input->string_count;
+        for (size_t i = 0; i < input->string_count; i++){
+            result->strings[i] = malloc(input->string_lengths[i] ? input->string_lengths[i] : 1);
+            if (!result->strings[i]){
+                x86_machine_free(result);
+                return X86_SELECT_OUT_OF_MEMORY;
+            }
+            memcpy(result->strings[i], input->strings[i], input->string_lengths[i]);
+            result->string_lengths[i] = input->string_lengths[i];
+        }
     }
     for (size_t i = 0; i < input->function_count; i++){
         X86SelectStatus status = select_function(&input->functions[i], pool, &result->functions[i]);

@@ -217,6 +217,18 @@ static void test_typed_execution(void){
     check_three("union Value { integer: i64, floating: f64 } { let u: Value = Value { integer: 42 }; u.integer }", 42);
     check_three("struct Node { next: *Node, v: i64 } { let a: Node = Node { next: null, v: 1 }; let b: Node = Node { next: &a, v: 2 }; b.next.v + b.v }", 3);
     check_three("struct P { a: i32, b: i8, c: i64 } { sizeof(P) + alignof(P) + offsetof(P, c) }", 32);
+    check_three("{ let s: *const char = \"hello\"; s[0] + s[4] }", 215);
+    check_three("{ let s: *const char = \"hello\"; s[5] }", 0);
+    check_three("{ let c: char = 'A'; to_i64(c) }", 65);
+    check_three("{ let c: char = '\\xff'; to_i64(c) }", -1);
+    check_three("{ let s: *const char = \"a\\0b\"; s[2] }", 98);
+    check_three("{ let a: [char; 3] = ['x', 'y', 'z']; a[0] + a[1] + a[2] }", 363);
+    check_three("fn second(s: *const char) -> char { return s[1]; } { second(\"hello\") }", 101);
+    check_typecheck("{ let m: *char = \"hi\"; m }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let s: *const char = \"hi\"; *s = 'x'; 0 }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let s: *const char = \"hi\"; s[0] = 'x'; 0 }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ let c: char = 'a'; c + 1 }", TYPECHECK_OK);
+    check_typecheck("{ let p: *char = null; let s: *const char = p; s }", TYPECHECK_OK);
     check_three("fn add(a: i64, b: i64) -> i64 { return a + b; } { let f = add; f(20, 22) }", 42);
     check_three("fn add(a: i64, b: i64) -> i64 { return a + b; } fn mul(a: i64, b: i64) -> i64 { return a * b; } fn pick(w: i64) -> fn(i64, i64) -> i64 { if (w == 1) { return add; } return mul; } { let p = pick(1); p(20, 22) }", 42);
     check_three("fn add(a: i64, b: i64) -> i64 { return a + b; } fn apply(f: fn(i64, i64) -> i64, x: i64, y: i64) -> i64 { return f(x, y); } { apply(add, 20, 22) }", 42);

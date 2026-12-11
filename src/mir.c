@@ -40,6 +40,10 @@ void mir_module_free(MirModule *module){
     for (size_t i = 0; i < module->function_count; i++)
         function_free(&module->functions[i]);
     free(module->functions);
+    for (size_t i = 0; i < module->string_count; i++)
+        free(module->strings[i]);
+    free(module->strings);
+    free(module->string_lengths);
     free(module);
 }
 static const char *kind_name(MirValueKind kind){
@@ -146,6 +150,9 @@ static void print_instruction(FILE *stream, const MirInstruction *instruction){
         fputs(")\n", stream);
         break;
     }
+    case MIR_STR_ADDR:
+        fprintf(stream, "    %%%d = str_addr %lld\n", instruction->destination, (long long)instruction->int_value);
+        break;
     case MIR_JUMP:
         fprintf(stream, "    jump b%d\n", instruction->label_id);
         break;

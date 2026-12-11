@@ -170,6 +170,24 @@ static IrModule *clone_module(const IrModule *input){
             free(cloned);
         }
     }
+    if (input->string_count){
+        copy->strings = calloc(input->string_count, sizeof(*copy->strings));
+        copy->string_lengths = malloc(input->string_count * sizeof(*copy->string_lengths));
+        if (!copy->strings || !copy->string_lengths){
+            ir_module_free(copy);
+            return NULL;
+        }
+        copy->string_count = input->string_count;
+        for (size_t i = 0; i < input->string_count; i++){
+            copy->strings[i] = malloc(input->string_lengths[i] ? input->string_lengths[i] : 1);
+            if (!copy->strings[i]){
+                ir_module_free(copy);
+                return NULL;
+            }
+            memcpy(copy->strings[i], input->strings[i], input->string_lengths[i]);
+            copy->string_lengths[i] = input->string_lengths[i];
+        }
+    }
     return copy;
 }
 static IrOptStatus validate_as_opt(const IrModule *module){
@@ -212,6 +230,7 @@ static int instruction_definition_opt(const IrInstruction *instruction){
     case IR_TRUNC:
     case IR_FUNC_ADDR:
     case IR_INDIRECT_CALL:
+    case IR_STR_ADDR:
         return instruction->destination;
     default:
         return -1;

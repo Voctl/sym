@@ -219,21 +219,87 @@ Token lexer_next_token(Lexer *lexer)
         advance(lexer);
         int valid = 1;
         while (!is_at_end(lexer) && peek(lexer) != '"'){
-            if (peek(lexer) == '\n')
+            char ch = peek(lexer);
+            if (ch == '\n'){
                 valid = 0;
-            if (peek(lexer) == '\\'){
                 advance(lexer);
-                if (!is_at_end(lexer) && peek(lexer) != '"' && peek(lexer) != '\\')
-                    valid = 0;
+                continue;
             }
-            if (!is_at_end(lexer))
+            if (ch == '\\'){
                 advance(lexer);
+                if (is_at_end(lexer)){
+                    valid = 0;
+                    break;
+                }
+                char esc = peek(lexer);
+                advance(lexer);
+                if (esc == 'x'){
+                    for (int i = 0; i < 2; i++){
+                        if (is_at_end(lexer) || !isxdigit((unsigned char)peek(lexer))){
+                            valid = 0;
+                            break;
+                        }
+                        advance(lexer);
+                    }
+                } else if (esc != 'n' && esc != 'r' && esc != 't' && esc != '\\' &&
+                           esc != '"' && esc != '\'' && esc != '0'){
+                    valid = 0;
+                }
+                continue;
+            }
+            advance(lexer);
         }
         if (is_at_end(lexer)){
             return make_token(lexer, TOKEN_INVALID, start, line, column);
         }
         advance(lexer);
         return make_token(lexer, valid ? TOKEN_STRING : TOKEN_INVALID, start, line, column);
+    }
+
+    if (c == '\''){
+        advance(lexer);
+        int valid = 1;
+        if (is_at_end(lexer) || peek(lexer) == '\n' || peek(lexer) == '\''){
+            valid = 0;
+        } else if (peek(lexer) == '\\'){
+            advance(lexer);
+            if (is_at_end(lexer)){
+                valid = 0;
+            } else {
+                char esc = peek(lexer);
+                advance(lexer);
+                if (esc == 'x'){
+                    for (int i = 0; i < 2; i++){
+                        if (is_at_end(lexer) || !isxdigit((unsigned char)peek(lexer))){
+                            valid = 0;
+                            break;
+                        }
+                        advance(lexer);
+                    }
+                } else if (esc != 'n' && esc != 'r' && esc != 't' && esc != '\\' &&
+                           esc != '"' && esc != '\'' && esc != '0'){
+                    valid = 0;
+                }
+            }
+        } else {
+            advance(lexer);
+            /* Exactly one byte: a multibyte UTF-8 character or a
+             * second byte here means this was not a char literal. */
+            if (!is_at_end(lexer) && peek(lexer) != '\'')
+                valid = 0;
+        }
+        if (valid){
+            if (is_at_end(lexer) || peek(lexer) != '\'')
+                valid = 0;
+            else
+                advance(lexer);
+        } else {
+            while (!is_at_end(lexer) && peek(lexer) != '\'' && peek(lexer) != '\n')
+                advance(lexer);
+            if (!is_at_end(lexer) && peek(lexer) == '\'')
+                advance(lexer);
+        }
+        return make_token(lexer, valid ? TOKEN_CHARLIT : TOKEN_INVALID, start, line, column);
     }
 
     advance(lexer);

@@ -115,6 +115,17 @@ increment ships, aggregates are a design commitment, not a
 supported feature, and the compiler rejects them rather than
 lowering them incorrectly.
 
+Strings are immutable byte sequences. A string literal
+(`"hello"`) denotes NUL-terminated bytes in static read-only
+storage and has type `*const char`; there is no mutable string
+type and no concatenation. Character literals (`'a'`) have type
+`char`, a signed one-byte integer (on this target, exactly C's
+`char`). The full rules — escapes, embedded NULs, UTF-8 source
+bytes, and how `char` storage differs between pointer access
+(byte-exact, C-compatible) and ordinary variables/arrays
+(word-normalized like every other narrow integer) — are in the
+type-system and memory-model documents.
+
 ## Functions and control flow
 
 Functions are declared with `fn`, a name, typed parameters, and an

@@ -20,6 +20,8 @@ typedef struct {
     size_t pool_count;
     size_t pool_end;
     size_t pool_base;
+    size_t *string_offsets;
+    size_t string_base;
     size_t pos;
     int count_only;
     X86EmitStatus status;
@@ -398,6 +400,24 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
     case X86_LEA: {
         if (instruction->operand_count != 2 || op0->kind != X86_OPERAND_REGISTER || op1->kind != X86_OPERAND_MEMORY)
             return X86_EMIT_INVALID_OPERAND;
+        if (op1->has_string){
+            if (op1->string_index < 0 || (size_t)op1->string_index >= ctx->module->string_count)
+                return X86_EMIT_INVALID_OPERAND;
+            X86EmitStatus status = emit_rex(ctx, op0->width_bits == 64, op0->reg, NULL, 0);
+            if (status == X86_EMIT_OK)
+                status = emit_byte(ctx, 0x8D);
+            if (status == X86_EMIT_OK)
+                status = emit_modrm(ctx, 0, reg_encoding(op0->reg), 5);
+            size_t disp_offset = ctx->pos;
+            int32_t disp = 0;
+            if (!ctx->count_only)
+                disp = (int32_t)((int64_t)(ctx->pool_base + ctx->string_base + ctx->string_offsets[op1->string_index]) - (int64_t)(instr_offset + instr_size));
+            if (status == X86_EMIT_OK)
+                status = emit_u32(ctx, (uint32_t)disp);
+            if (status == X86_EMIT_OK)
+                status = record_reloc(ctx, X86_RELOC_STR_PC32, disp_offset, -1, NULL, ctx->string_base + ctx->string_offsets[op1->string_index]);
+            return status;
+        }
         if (op1->function_address){
             X86EmitStatus status = emit_rex(ctx, op0->width_bits == 64, op0->reg, NULL, 0);
             if (status == X86_EMIT_OK)
@@ -838,6 +858,16 @@ X86EmitStatus x86_emit_module(const X86MachineModule *module, X86EmittedModule *
         (total_blocks && !ctx.block_offsets) ||
         (module->function_count && !ctx.function_offsets))
         status = X86_EMIT_OUT_OF_MEMORY;
+    if (module->string_count){
+        ctx.string_offsets = calloc(module->string_count, sizeof(*ctx.string_offsets));
+        if (!ctx.string_offsets)
+            status = X86_EMIT_OUT_OF_MEMORY;
+        size_t cumulative = 0;
+        for (size_t i = 0; i < module->string_count && status == X86_EMIT_OK; i++){
+            ctx.string_offsets[i] = cumulative;
+            cumulative += module->string_lengths[i] + 1;
+        }
+    }
     for (size_t f = 0; f < module->function_count && status == X86_EMIT_OK; f++){
         const X86MachineFunction *function = &module->functions[f];
         for (size_t b = 0; b < function->block_count && status == X86_EMIT_OK; b++){
@@ -883,6 +913,7 @@ X86EmitStatus x86_emit_module(const X86MachineModule *module, X86EmittedModule *
             global_block_base += function->block_count;
         }
         ctx.pool_base = ctx.pos;
+        ctx.string_base = ctx.pool_end;
     }
     if (status == X86_EMIT_OK){
         ctx.count_only = 0;
@@ -920,6 +951,12 @@ X86EmitStatus x86_emit_module(const X86MachineModule *module, X86EmittedModule *
         }
         while (status == X86_EMIT_OK && ctx.pos < ctx.pool_base + ctx.pool_end)
             status = emit_byte(&ctx, 0);
+        for (size_t i = 0; i < module->string_count && status == X86_EMIT_OK; i++){
+            for (size_t j = 0; j < module->string_lengths[i] && status == X86_EMIT_OK; j++)
+                status = emit_byte(&ctx, (uint8_t)module->strings[i][j]);
+            if (status == X86_EMIT_OK)
+                status = emit_byte(&ctx, 0);
+        }
     }
     if (status == X86_EMIT_OK){
         if (ctx.pool_count){
@@ -938,6 +975,27 @@ X86EmitStatus x86_emit_module(const X86MachineModule *module, X86EmittedModule *
                 }
             }
         }
+        if (module->string_count){
+            out->string_offsets = malloc(module->string_count * sizeof(*out->string_offsets));
+            size_t total = 0;
+            for (size_t i = 0; i < module->string_count; i++)
+                total += module->string_lengths[i] + 1;
+            out->string_bytes = malloc(total ? total : 1);
+            if (!out->string_offsets || !out->string_bytes){
+                status = X86_EMIT_OUT_OF_MEMORY;
+            } else {
+                size_t at = 0;
+                for (size_t i = 0; i < module->string_count; i++){
+                    out->string_offsets[i] = ctx.string_base + ctx.string_offsets[i];
+                    memcpy(out->string_bytes + at, module->strings[i], module->string_lengths[i]);
+                    out->string_bytes[at + module->string_lengths[i]] = 0;
+                    at += module->string_lengths[i] + 1;
+                }
+                out->string_bytes_size = total;
+                out->string_count = module->string_count;
+                out->constant_pool_size = ctx.pool_end + total;
+            }
+        }
         for (size_t i = 0; i < out->relocation_count && status == X86_EMIT_OK; i++){
             if (out->relocations[i].offset + 4 > out->length)
                 status = X86_EMIT_INVALID_INSTRUCTION;
@@ -949,6 +1007,7 @@ X86EmitStatus x86_emit_module(const X86MachineModule *module, X86EmittedModule *
     free(ctx.function_offsets);
     free(ctx.pool_bits);
     free(ctx.pool_offsets);
+    free(ctx.string_offsets);
     if (status != X86_EMIT_OK){
         x86_emitted_free(out);
         return status;
@@ -967,6 +1026,8 @@ void x86_emitted_free(X86EmittedModule *module){
     }
     free(module->constants);
     free(module->constant_offsets);
+    free(module->string_bytes);
+    free(module->string_offsets);
     free(module->functions);
     free(module);
 }

@@ -1,0 +1,11 @@
+// Immutable string literals and the char type.
+fn second(s: *const char) -> char { return s[1]; }
+fn main() -> i32 {
+    let msg: *const char = "hello";
+    if (msg[0] != 'h' || msg[4] != 'o' || msg[5] != '\0') { return 1; }
+    if (second("hello") != 'e') { return 2; }
+    let c: char = 'A';
+    if (to_i64(c) != 65) { return 3; }
+    print(to_f64(second("world")));
+    return 0;
+}

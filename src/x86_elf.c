@@ -177,7 +177,7 @@ X86ElfStatus x86_elf_write_as(const X86EmittedModule *emitted, const X86MachineM
     /* section names string table built later */
     for (size_t i = 0; i < emitted->relocation_count && status == X86_ELF_OK; i++){
         const X86Relocation *reloc = &emitted->relocations[i];
-        if (reloc->type != X86_RELOC_CALL_PC32 && reloc->type != X86_RELOC_CONST_PC32 && reloc->type != X86_RELOC_FUNC_PC32){
+        if (reloc->type != X86_RELOC_CALL_PC32 && reloc->type != X86_RELOC_CONST_PC32 && reloc->type != X86_RELOC_FUNC_PC32 && reloc->type != X86_RELOC_STR_PC32){
             status = X86_ELF_INVALID_RELOCATION;
             break;
         }
@@ -318,6 +318,11 @@ X86ElfStatus x86_elf_write_as(const X86EmittedModule *emitted, const X86MachineM
                 out_reloc->sym_index = 2;
                 out_reloc->info = ((uint64_t)2 << 32) | R_X86_64_PC32;
                 out_reloc->addend = (int64_t)entry_offset - 4;
+            } else if (reloc->type == X86_RELOC_STR_PC32){
+                /* constant_index holds the absolute .rodata offset. */
+                out_reloc->sym_index = 2;
+                out_reloc->info = ((uint64_t)2 << 32) | R_X86_64_PC32;
+                out_reloc->addend = (int64_t)reloc->constant_index - 4;
             } else {
                 int sym_index = -1;
                 int elf_type = reloc->type == X86_RELOC_FUNC_PC32 ? R_X86_64_PC32 : R_X86_64_PLT32;
@@ -424,6 +429,10 @@ X86ElfStatus x86_elf_write_as(const X86EmittedModule *emitted, const X86MachineM
             size_t entry_offset = emitted->constant_offsets ? emitted->constant_offsets[i] : i * 8;
             for (int b = 0; b < 8; b++)
                 buffer[rodata_offset + entry_offset + (size_t)b] = (uint8_t)(bits_value >> (8 * b));
+        }
+        if (emitted->string_bytes && emitted->string_bytes_size){
+            size_t strings_at = emitted->constant_pool_size - emitted->string_bytes_size;
+            memcpy(buffer + rodata_offset + strings_at, emitted->string_bytes, emitted->string_bytes_size);
         }
         for (size_t i = 0; i < emitted->relocation_count; i++){
             size_t base = rela_offset + i * 24;

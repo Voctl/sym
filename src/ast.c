@@ -52,6 +52,29 @@ Expr *expr_null(void){
     expr->kind = EXPR_NULL;
     return expr;
 }
+Expr *expr_char(unsigned char value){
+    Expr *expr = calloc(1, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->kind = EXPR_CHAR;
+    expr->as.character.value = value;
+    return expr;
+}
+Expr *expr_string(const char *bytes, size_t length){
+    Expr *expr = calloc(1, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->kind = EXPR_STRING;
+    expr->as.str.bytes = malloc(length ? length : 1);
+    if (!expr->as.str.bytes){
+        free(expr);
+        return NULL;
+    }
+    if (length)
+        memcpy(expr->as.str.bytes, bytes, length);
+    expr->as.str.length = length;
+    return expr;
+}
 Expr *expr_index(Expr *base, Expr *index){
     Expr *expr = calloc(1, sizeof(*expr));
     if (!expr)
@@ -149,6 +172,11 @@ void expr_free(Expr *expr){
         free(expr->as.number.lexeme);
         break;
     case EXPR_BOOL:
+        break;
+    case EXPR_CHAR:
+        break;
+    case EXPR_STRING:
+        free(expr->as.str.bytes);
         break;
     case EXPR_NULL:
         break;

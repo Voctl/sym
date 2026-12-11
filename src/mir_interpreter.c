@@ -41,6 +41,7 @@ struct ExecCtx {
     unsigned char *memory;
     size_t memory_size;
     size_t memory_used;
+    size_t *string_addresses;
 };
 static int ctx_mem_ensure(ExecCtx *ctx, size_t needed_end){
     if (needed_end <= ctx->memory_size)
@@ -114,6 +115,7 @@ static int is_definition_op(MirOp op){
     case MIR_LOAD_MEM:
     case MIR_CALL:
     case MIR_FUNC_ADDR:
+    case MIR_STR_ADDR:
     case MIR_INDIRECT_CALL:
         return 1;
     default:
@@ -643,11 +645,26 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
             pc++;
             break;
         }
+        case MIR_STR_ADDR: {
+            if (instruction->int_value < 0 || (size_t)instruction->int_value >= ctx->module->string_count || !ctx->string_addresses)
+                status = MIR_INTERPRETER_RUNTIME_ERROR;
+            else
+                status = reg_set(&frame, instruction->destination, make_int((int64_t)ctx->string_addresses[instruction->int_value]));
+            pc++;
+            break;
+        }
         case MIR_LOAD_MEM: {
             MirValue address_value;
             status = reg_get(&frame, instruction->source1, &address_value);
             if (status == MIR_INTERPRETER_OK){
-                if (address_value.kind == MIR_VALUE_FLOAT || address_value.integer <= 0 ||
+                if (instruction->int_value == 1){
+                    if (address_value.kind == MIR_VALUE_FLOAT || address_value.integer <= 0 ||
+                        (size_t)address_value.integer + 1 > ctx->memory_used)
+                        status = MIR_INTERPRETER_RUNTIME_ERROR;
+                    else
+                        status = reg_set(&frame, instruction->destination,
+                            make_int((int64_t)(int8_t)ctx->memory[(size_t)address_value.integer]));
+                } else if (address_value.kind == MIR_VALUE_FLOAT || address_value.integer <= 0 ||
                     (size_t)address_value.integer + 8 > ctx->memory_used)
                     status = MIR_INTERPRETER_RUNTIME_ERROR;
                 else
@@ -664,7 +681,13 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
             if (status == MIR_INTERPRETER_OK)
                 status = reg_get(&frame, instruction->source1, &stored_value);
             if (status == MIR_INTERPRETER_OK){
-                if (address_value.kind == MIR_VALUE_FLOAT || address_value.integer <= 0 ||
+                if (instruction->int_value == 1){
+                    if (address_value.kind == MIR_VALUE_FLOAT || address_value.integer <= 0 ||
+                        (size_t)address_value.integer + 1 > ctx->memory_used || stored_value.kind != instruction->kind)
+                        status = MIR_INTERPRETER_RUNTIME_ERROR;
+                    else
+                        ctx->memory[(size_t)address_value.integer] = (unsigned char)stored_value.integer;
+                } else if (address_value.kind == MIR_VALUE_FLOAT || address_value.integer <= 0 ||
                     (size_t)address_value.integer + 8 > ctx->memory_used)
                     status = MIR_INTERPRETER_RUNTIME_ERROR;
                 else if (stored_value.kind != instruction->kind)
@@ -1028,8 +1051,26 @@ MirInterpreterStatus mir_interpret_diag(const MirModule *module, double *result,
             diagnostic->status = MIR_INTERPRETER_OUT_OF_MEMORY;
         return MIR_INTERPRETER_OUT_OF_MEMORY;
     }
+    if (module->string_count){
+        ctx.string_addresses = calloc(module->string_count, sizeof(*ctx.string_addresses));
+        if (!ctx.string_addresses){
+            free(ctx.memory);
+            if (diagnostic)
+                diagnostic->status = MIR_INTERPRETER_OUT_OF_MEMORY;
+            return MIR_INTERPRETER_OUT_OF_MEMORY;
+        }
+        for (size_t i = 0; i < module->string_count; i++){
+            size_t address = ctx_mem_alloc(&ctx, module->string_lengths[i] + 1);
+            if (!address)
+                break;
+            ctx.string_addresses[i] = address;
+            memcpy(ctx.memory + address, module->strings[i], module->string_lengths[i]);
+            ctx.memory[address + module->string_lengths[i]] = 0;
+        }
+    }
     MirValue value = make_float(0.0);
     MirInterpreterStatus status = execute_function(&ctx, main_function, main_index, NULL, 0, 0, &value);
+    free(ctx.string_addresses);
     free(ctx.memory);
     if (status == MIR_INTERPRETER_OK)
         *result = value.kind != MIR_VALUE_FLOAT ? (double)value.integer : value.floating;

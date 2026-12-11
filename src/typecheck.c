@@ -462,7 +462,7 @@ static TypecheckStatus check_call(Checker *checker, const Expr *expr, SymTypeRef
             static const struct { const char *name; SymType type; } conversions[] = {
                 {"to_i8", SYM_TYPE_I8}, {"to_i16", SYM_TYPE_I16},
                 {"to_u8", SYM_TYPE_U8}, {"to_u16", SYM_TYPE_U16},
-                {"to_u32", SYM_TYPE_U32}, {"to_u64", SYM_TYPE_U64}
+                {"to_u32", SYM_TYPE_U32}, {"to_u64", SYM_TYPE_U64}, {"to_char", SYM_TYPE_CHAR}
             };
             for (size_t ci = 0; ci < sizeof(conversions) / sizeof(conversions[0]); ci++){
                 if (strcmp(name, conversions[ci].name) == 0){
@@ -693,6 +693,13 @@ static TypecheckStatus check_binary(Checker *checker, const Expr *expr, SymTypeR
         *out_literal = left_literal && right_literal;
         return TYPECHECK_OK;
     }
+    /* Char arithmetic promotes to i64 (C-style integer promotion). */
+    if ((left == SYM_TYPE_CHAR || right == SYM_TYPE_CHAR) &&
+        (left == SYM_TYPE_CHAR || left == SYM_TYPE_I64) &&
+        (right == SYM_TYPE_CHAR || right == SYM_TYPE_I64)){
+        *out_type = scalar_ref(SYM_TYPE_I64);
+        return TYPECHECK_OK;
+    }
     if (left == SYM_TYPE_F64 && right == SYM_TYPE_F64){
         *out_type = scalar_ref(SYM_TYPE_F64);
         return TYPECHECK_OK;
@@ -903,6 +910,14 @@ static TypecheckStatus check_expr(Checker *checker, const Expr *expr, SymTypeRef
         *out_literal = literal;
         return TYPECHECK_OK;
     }
+    case EXPR_CHAR:
+        *out_type = scalar_ref(SYM_TYPE_CHAR);
+        *out_literal = 0;
+        return TYPECHECK_OK;
+    case EXPR_STRING:
+        *out_type = sym_type_ref_pointer(SYM_TYPE_CHAR, 1);
+        *out_literal = 0;
+        return TYPECHECK_OK;
     case EXPR_NULL: {
         SymTypeRef null_ref;
         null_ref.kind = SYM_TYPE_REF_NULL;

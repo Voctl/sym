@@ -243,7 +243,7 @@ static void binding_apply_ref(VarBinding *binding, SymTypeRef ref){
     if (ref.kind == SYM_TYPE_REF_POINTER){
         binding->kind = 1;
         binding->is_ptr = 1;
-        binding->ptr_kind = type_kind_of(sym_type_ref_scalar(ref.scalar));
+        binding->ptr_kind = (ref.pointee_nominal < 0 && ref.scalar == SYM_TYPE_CHAR) ? 3 : type_kind_of(sym_type_ref_scalar(ref.scalar));
     } else if (ref.kind == SYM_TYPE_REF_ARRAY){
         binding->kind = type_kind_of(sym_type_ref_scalar(ref.scalar));
         binding->array_length = ref.array_length;
@@ -589,8 +589,12 @@ static int type_kind_of(SymTypeRef type){
     return 0;
 }
 static void set_instr_kind(IrInstruction *instruction, int kind){
-    instruction->is_int = kind == 1;
+    /* Kind 3 is a byte (char) memory operation: is_int with the
+     * int_value == 1 byte marker. */
+    instruction->is_int = kind == 1 || kind == 3;
     instruction->is_bool = kind == 2;
+    if (kind == 3)
+        instruction->int_value = 1;
 }
 static void emit_const_kind(Lowerer *ctx, int destination, int kind){
     IrInstruction *instruction = make_instruction(IR_CONST);
@@ -862,6 +866,35 @@ static void lower_binary_expr(Lowerer *ctx, const Expr *expr, int *result){
     }
     *result = destination;
 }
+static int register_string(Lowerer *ctx, const char *bytes, size_t length){
+    IrModule *module = ctx->module;
+    for (size_t i = 0; i < module->string_count; i++){
+        if (module->string_lengths[i] == length && (length == 0 || memcmp(module->strings[i], bytes, length) == 0))
+            return (int)i;
+    }
+    char **strings = realloc(module->strings, (module->string_count + 1) * sizeof(*strings));
+    size_t *lengths = realloc(module->string_lengths, (module->string_count + 1) * sizeof(*lengths));
+    if (!strings || !lengths){
+        free(strings ? strings : module->strings);
+        free(lengths ? lengths : module->string_lengths);
+        module->strings = strings;
+        module->string_lengths = lengths;
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return -1;
+    }
+    module->strings = strings;
+    module->string_lengths = lengths;
+    char *copy = malloc(length ? length : 1);
+    if (!copy){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return -1;
+    }
+    if (length)
+        memcpy(copy, bytes, length);
+    module->strings[module->string_count] = copy;
+    module->string_lengths[module->string_count] = length;
+    return (int)module->string_count++;
+}
 static SymTypeRef func_ref_of_binding(Lowerer *ctx, const char *name){
     (void)ctx;
     const FuncBinding *binding = fscope_lookup(ctx, name);
@@ -1092,7 +1125,7 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
     }
     {
         static const struct { const char *name; int width; int is_unsigned; } trunc_conversions[] = {
-            {"to_i8", 8, 0}, {"to_i16", 16, 0}, {"to_u8", 8, 1}, {"to_u16", 16, 1}, {"to_u32", 32, 1}
+            {"to_i8", 8, 0}, {"to_i16", 16, 0}, {"to_u8", 8, 1}, {"to_u16", 16, 1}, {"to_u32", 32, 1}, {"to_char", 8, 0}
         };
         for (size_t ci = 0; ci < sizeof(trunc_conversions) / sizeof(trunc_conversions[0]); ci++){
             if (strcmp(expr->as.call.name, trunc_conversions[ci].name) == 0){
@@ -1471,7 +1504,14 @@ static int lower_index_address(Lowerer *ctx, const Expr *base_expr, const Expr *
     index_temp = emit_cast_to(ctx, index_temp, 1);
     if (ctx->status != IR_LOWER_OK)
         return -1;
-    int scale = emit_int_const(ctx, 8);
+    int stride = 8;
+    {
+        SymTypeRef base_ref = sym_type_ref_scalar(SYM_TYPE_INVALID);
+        if (expr_type_ref_of(ctx, base_expr, &base_ref) && base_ref.kind == SYM_TYPE_REF_POINTER &&
+            base_ref.pointee_nominal < 0 && base_ref.scalar == SYM_TYPE_CHAR)
+            stride = 1;
+    }
+    int scale = emit_int_const(ctx, stride);
     if (scale < 0)
         return -1;
     int offset = emit_int_binary(ctx, BINARY_MUL, index_temp, scale);
@@ -1532,6 +1572,44 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
         *result = destination;
         return;
     }
+    case EXPR_CHAR: {
+        int destination = new_temp(ctx);
+        if (destination < 0)
+            return;
+        temp_kind_set(ctx, destination, 1);
+        IrInstruction *instruction = make_instruction(IR_CONST);
+        if (!instruction){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return;
+        }
+        instruction->destination = destination;
+        set_instr_kind(instruction, 1);
+        instruction->int_value = (int64_t)(int8_t)expr->as.character.value;
+        instruction->constant_value = (double)(int8_t)expr->as.character.value;
+        emit(ctx, instruction);
+        *result = destination;
+        return;
+    }
+    case EXPR_STRING: {
+        int index = register_string(ctx, expr->as.str.bytes, expr->as.str.length);
+        if (index < 0)
+            return;
+        int destination = new_temp(ctx);
+        if (destination < 0)
+            return;
+        temp_kind_set(ctx, destination, 1);
+        IrInstruction *instruction = make_instruction(IR_STR_ADDR);
+        if (!instruction){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return;
+        }
+        instruction->destination = destination;
+        instruction->int_value = index;
+        set_instr_kind(instruction, 1);
+        emit(ctx, instruction);
+        *result = destination;
+        return;
+    }
     case EXPR_NULL: {
         int destination = new_temp(ctx);
         if (destination < 0)
@@ -1561,7 +1639,7 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
         int destination = new_temp(ctx);
         if (destination < 0)
             return;
-        temp_kind_set(ctx, destination, kind);
+        temp_kind_set(ctx, destination, kind == 3 ? 1 : kind);
         IrInstruction *instruction = make_instruction(IR_LOAD_MEM);
         if (!instruction){
             ctx->status = IR_LOWER_OUT_OF_MEMORY;
@@ -1795,7 +1873,7 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
             int destination = new_temp(ctx);
             if (destination < 0)
                 return;
-            temp_kind_set(ctx, destination, kind);
+            temp_kind_set(ctx, destination, kind == 3 ? 1 : kind);
             IrInstruction *instruction = make_instruction(IR_LOAD_MEM);
             if (!instruction){
                 ctx->status = IR_LOWER_OUT_OF_MEMORY;
@@ -1879,6 +1957,12 @@ static int expr_type_ref_of(Lowerer *ctx, const Expr *expr, SymTypeRef *out){
         return 1;
     case EXPR_BOOL:
         *out = sym_type_ref_scalar(SYM_TYPE_BOOL);
+        return 1;
+    case EXPR_CHAR:
+        *out = sym_type_ref_scalar(SYM_TYPE_CHAR);
+        return 1;
+    case EXPR_STRING:
+        *out = sym_type_ref_pointer(SYM_TYPE_CHAR, 1);
         return 1;
     case EXPR_NULL:
         return 0;
@@ -2026,7 +2110,7 @@ static int emit_load_mem(Lowerer *ctx, int address, int kind){
     int destination = new_temp(ctx);
     if (destination < 0)
         return -1;
-    temp_kind_set(ctx, destination, kind);
+    temp_kind_set(ctx, destination, kind == 3 ? 1 : kind);
     IrInstruction *instruction = make_instruction(IR_LOAD_MEM);
     if (!instruction){
         ctx->status = IR_LOWER_OUT_OF_MEMORY;
@@ -2034,12 +2118,16 @@ static int emit_load_mem(Lowerer *ctx, int address, int kind){
     }
     instruction->destination = destination;
     instruction->source1 = address;
-    set_instr_kind(instruction, kind);
+    set_instr_kind(instruction, kind == 3 ? 1 : kind);
+    if (kind == 3)
+        instruction->int_value = 1;
     emit(ctx, instruction);
     return destination;
 }
 static int lower_address_of(Lowerer *ctx, const Expr *expr);
 static int ref_category_kind_ir(SymTypeRef ref){
+    if (ref.kind == SYM_TYPE_REF_SCALAR && ref.scalar == SYM_TYPE_CHAR)
+        return 3;
     if (ref.kind == SYM_TYPE_REF_SCALAR)
         return type_kind_of(ref);
     if (ref.kind == SYM_TYPE_REF_NOMINAL){
@@ -2372,7 +2460,9 @@ static void emit_store_mem(Lowerer *ctx, int address, int value_temp, int kind){
     }
     instruction->source1 = value_temp;
     instruction->source2 = address;
-    set_instr_kind(instruction, kind);
+    set_instr_kind(instruction, kind == 3 ? 1 : kind);
+    if (kind == 3)
+        instruction->int_value = 1;
     emit(ctx, instruction);
 }
 static int lower_array_elements(Lowerer *ctx, const Expr *init, int base_address, int elem_kind){
@@ -2441,7 +2531,7 @@ static int lower_array_elements(Lowerer *ctx, const Expr *init, int base_address
         int loaded = new_temp(ctx);
         if (loaded < 0)
             return -1;
-        temp_kind_set(ctx, loaded, elem_kind);
+        temp_kind_set(ctx, loaded, elem_kind == 3 ? 1 : elem_kind);
         IrInstruction *load = make_instruction(IR_LOAD_MEM);
         if (!load){
             ctx->status = IR_LOWER_OUT_OF_MEMORY;

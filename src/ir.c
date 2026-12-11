@@ -106,6 +106,9 @@ static void print_instruction(FILE *stream, const IrInstruction *instruction){
         fputs(")\n", stream);
         break;
     }
+    case IR_STR_ADDR:
+        fprintf(stream, "    %%%d = str_addr %lld\n", instruction->destination, (long long)instruction->int_value);
+        break;
     case IR_CAST:
         fprintf(stream, "    %%%d = cast%s %%%d\n", instruction->destination,
                 instruction->is_int ? "_to_int" : "_to_float", instruction->source1);
@@ -157,5 +160,9 @@ void ir_module_free(IrModule *module){
     for (size_t i = 0; i < module->function_count; i++)
         function_free(&module->functions[i]);
     free(module->functions);
+    for (size_t i = 0; i < module->string_count; i++)
+        free(module->strings[i]);
+    free(module->strings);
+    free(module->string_lengths);
     free(module);
 }

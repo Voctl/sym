@@ -139,6 +139,8 @@ static MirValidateStatus validate_instruction_operands(const MirModule *module, 
         return MIR_VALID_OK;
     case MIR_FUNC_ADDR:
         return instruction->destination >= 0 && instruction->function_id >= -2 ? MIR_VALID_OK : MIR_VALID_INVALID_INSTRUCTION;
+    case MIR_STR_ADDR:
+        return instruction->destination >= 0 && instruction->int_value >= 0 && (size_t)instruction->int_value < module->string_count ? MIR_VALID_OK : MIR_VALID_INVALID_INSTRUCTION;
     case MIR_INDIRECT_CALL: {
         if (!instruction->name || !instruction->name[0] || instruction->destination < 0 || instruction->source1 < 0)
             return MIR_VALID_INVALID_CALL;
@@ -363,6 +365,7 @@ static int mir_instruction_definition(const MirInstruction *instruction){
     case MIR_LOAD_MEM:
     case MIR_CALL:
     case MIR_FUNC_ADDR:
+    case MIR_STR_ADDR:
     case MIR_INDIRECT_CALL:
         return instruction->destination;
     default:
@@ -427,6 +430,7 @@ static int expected_dest_kind(const MirModule *module, const MirFunction *functi
     case MIR_LOAD_MEM:
         return instruction->kind;
     case MIR_FUNC_ADDR:
+    case MIR_STR_ADDR:
         return MIR_VALUE_INT;
     case MIR_INDIRECT_CALL:
         return (int)instruction->kind;

@@ -355,6 +355,52 @@ static void test_function_pointers(void){
     snprintf(source, sizeof(source), "%sfn main() -> i32 { if (fp_apply_d(dbl, 21.0) != 42.0) { return 6; } let p: P = P { x: 20, y: 22 }; if (fp_sum_via(add, p) != 42) { return 7; } let r: P = fp_make_via(add, 20, 22); if (r.x != 42 || r.y != 21) { return 8; } return 0; }", decls);
     compile_extern_exit(compiler, lib_obj, "sym_driver_fp_agg.sym", source, 0);
 }
+static void test_strings(void){
+    const char *compiler = find_compiler();
+    assert(compiler != NULL);
+    compile_and_exit(compiler, "sym_driver_str_basic.sym",
+        "fn main() -> i32 { let s: *const char = \"hello\"; if (s[0] != 'h' || s[4] != 'o' || s[5] != '\\0') { return 1; } let e: *const char = \"\"; if (e[0] != '\\0') { return 2; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_str_escapes.sym",
+        "fn main() -> i32 { let s: *const char = \"a\\nb\\t\\\\\\\"\\x41\"; if (s[1] != '\\n' || s[2] != 'b' || s[3] != '\\t' || s[4] != '\\\\' || s[5] != '\"' || s[6] != 'A' || s[7] != '\\0') { return 1; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_str_embedded.sym",
+        "fn main() -> i32 { let s: *const char = \"a\\0b\"; if (s[0] != 'a' || s[1] != '\\0' || s[2] != 'b') { return 1; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_char_basic.sym",
+        "fn main() -> i32 { let c: char = 'A'; if (c != 65 || to_i64(c) != 65) { return 1; } let d: char = to_char(321); if (to_i64(d) != 65) { return 2; } let neg: char = '\\xff'; if (to_i64(neg) != -1) { return 3; } if ('a' < 'b' == false) { return 4; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_str_array.sym",
+        "fn main() -> i32 { let a: [char; 3] = ['x', 'y', 'z']; a[1] = 'q'; if (a[0] != 'x' || a[1] != 'q' || a[2] != 'z') { return 1; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_str_param.sym",
+        "fn second(s: *const char) -> char { return s[1]; } fn get_msg() -> *const char { return \"sym-msg\"; } fn main() -> i32 { if (second(\"hello\") != 'e') { return 1; } let m: *const char = get_msg(); if (m[3] != '-') { return 2; } return 0; }", 0);
+    /* C interop: puts/strlen/strcmp and char values both ways. */
+    const char *candidates[] = {"tests/c_lib/sym_str_lib.c", "./tests/c_lib/sym_str_lib.c", "../tests/c_lib/sym_str_lib.c"};
+    const char *lib_src = NULL;
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++){
+        if (access(candidates[i], R_OK) == 0){
+            lib_src = candidates[i];
+            break;
+        }
+    }
+    assert(lib_src != NULL);
+    char lib_obj[1024];
+    char cmd[4096];
+    tmp_path(lib_obj, sizeof(lib_obj), "sym_driver_strlib.o");
+    snprintf(cmd, sizeof(cmd), "cc -O2 -c %s -o %s", lib_src, lib_obj);
+    assert(run_command(cmd) == 0);
+    const char *decls =
+        "extern \"C\" fn str_len(s: *const char) -> i64;\n"
+        "extern \"C\" fn str_puts(s: *const char) -> i32;\n"
+        "extern \"C\" fn str_cmp(a: *const char, b: *const char) -> i32;\n"
+        "extern \"C\" fn str_up(c: char) -> char;\n"
+        "extern \"C\" fn str_code(c: char) -> i64;\n"
+        "extern \"C\" fn str_msg() -> *const char;\n"
+        "fn get_msg() -> *const char { return \"sym-msg\"; }\n";
+    char source[4096];
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { if (str_len(\"hello\") != 5) { return 1; } if (str_len(\"\") != 0) { return 2; } if (str_len(\"a\\0b\") != 1) { return 3; } if (str_len(get_msg()) != 7) { return 4; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_str_len.sym", source, 0);
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { if (str_cmp(\"abc\", \"abc\") != 0) { return 5; } if (str_cmp(\"abc\", \"abd\") >= 0) { return 6; } let m: *const char = str_msg(); if (str_cmp(m, \"from-c\") != 0) { return 7; } if (str_up('a') != 'A') { return 8; } if (str_code('\\xff') != -1) { return 9; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_str_cmp.sym", source, 0);
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { if (str_puts(\"via-puts\") < 0) { return 10; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_str_puts.sym", source, 0);
+}
 static void test_layout_matches_c(void){
     const char *compiler = find_compiler();
     assert(compiler != NULL);
@@ -508,6 +554,7 @@ int main(void){
     test_c_interop();
     test_aggregate_interop();
     test_function_pointers();
+    test_strings();
     test_layout_matches_c();
     test_object_only_and_dumps();
     test_io_program();

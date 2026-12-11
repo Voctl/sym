@@ -85,7 +85,8 @@ static const BuiltinFunction builtins[] = {
     {"to_u8", builtin_to_u8},
     {"to_u16", builtin_to_u16},
     {"to_u32", builtin_to_u32},
-    {"to_u64", builtin_to_u64}
+    {"to_u64", builtin_to_u64},
+    {"to_char", builtin_to_i8}
 };
 
 int eval_is_builtin_function(const char *name){
@@ -106,6 +107,8 @@ static int ref_is_scalar(SymTypeRef ref, SymType type){
     return ref.kind == SYM_TYPE_REF_SCALAR && ref.scalar == type;
 }
 static int scalar_kind_of(SymType type){
+    if (type == SYM_TYPE_CHAR)
+        return 3;
     if (type == SYM_TYPE_I64 || type == SYM_TYPE_I32)
         return 1;
     if (type == SYM_TYPE_BOOL)
@@ -277,6 +280,13 @@ static EvalStatus read_memory_value(Environment *env, size_t address, int kind, 
         *result = value;
         return EVAL_OK;
     }
+    if (kind == 3){
+        unsigned char byte = 0;
+        if (!environment_mem_read(env, address, &byte, sizeof(byte)))
+            return EVAL_INVALID_EXPRESSION;
+        *result = (double)(int8_t)byte;
+        return EVAL_OK;
+    }
     int64_t value = 0;
     if (!environment_mem_read(env, address, &value, sizeof(value)))
         return EVAL_INVALID_EXPRESSION;
@@ -288,6 +298,10 @@ static EvalStatus write_memory_value(Environment *env, size_t address, int kind,
         return EVAL_INVALID_EXPRESSION;
     if (kind == 0)
         return environment_mem_write(env, address, &value, sizeof(value)) ? EVAL_OK : EVAL_INVALID_EXPRESSION;
+    if (kind == 3){
+        unsigned char byte = (unsigned char)(int64_t)value;
+        return environment_mem_write(env, address, &byte, sizeof(byte)) ? EVAL_OK : EVAL_INVALID_EXPRESSION;
+    }
     int64_t stored = kind == 2 ? (value != 0.0) : (int64_t)value;
     return environment_mem_write(env, address, &stored, sizeof(stored)) ? EVAL_OK : EVAL_INVALID_EXPRESSION;
 }
@@ -334,7 +348,10 @@ static EvalStatus eval_index_address(const Expr *expr, Environment *env, size_t 
         return EVAL_INVALID_EXPRESSION;
     /* Signed offset computation with a bounds sanity check against
      * the shared registry is done by the memory read/write helpers. */
-    *address_out = (size_t)((int64_t)base_address + index * 8);
+    {
+        int64_t stride = (!base_is_array && kind == 3) ? 1 : 8;
+        *address_out = (size_t)((int64_t)base_address + index * stride);
+    }
     *kind_out = kind;
     return EVAL_OK;
 }
@@ -746,6 +763,8 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
             stored = environment_set_ptr(&local, function->parameters[i], (size_t)(int64_t)argument, scalar_kind_of(param_ref.scalar));
         else if (ref_is_scalar(param_ref, SYM_TYPE_BOOL))
             stored = environment_set_bool(&local, function->parameters[i], argument != 0.0);
+        else if (ref_is_scalar(param_ref, SYM_TYPE_CHAR))
+            stored = environment_set_int(&local, function->parameters[i], (int64_t)trunc_to_width(argument, 8, 0));
         else if (ref_is_scalar(param_ref, SYM_TYPE_I64) || ref_is_scalar(param_ref, SYM_TYPE_I32))
             stored = environment_set_int(&local, function->parameters[i], (int64_t)argument);
         else
@@ -758,7 +777,9 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
     EvalStatus status = eval_statement_node(function->body, &local, result, depth);
     environment_free(&local);
     if (status == EVAL_RETURN){
-        if (ref_is_scalar(function->return_type, SYM_TYPE_I64) || ref_is_scalar(function->return_type, SYM_TYPE_I32))
+        if (ref_is_scalar(function->return_type, SYM_TYPE_CHAR))
+            *result = trunc_to_width(*result, 8, 0);
+        else if (ref_is_scalar(function->return_type, SYM_TYPE_I64) || ref_is_scalar(function->return_type, SYM_TYPE_I32))
             *result = (double)(int64_t)*result;
         else if (ref_is_scalar(function->return_type, SYM_TYPE_BOOL))
             *result = *result != 0.0 ? 1.0 : 0.0;
@@ -788,6 +809,22 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
     case EXPR_NULL:
         *result = 0.0;
         return EVAL_OK;
+    case EXPR_CHAR:
+        *result = (double)(int8_t)expr->as.character.value;
+        return EVAL_OK;
+    case EXPR_STRING: {
+        size_t address = environment_alloc_bytes((Environment *)env, expr->as.str.length + 1);
+        if (!address)
+            return EVAL_OUT_OF_MEMORY;
+        if (expr->as.str.length &&
+            !environment_mem_write(env, address, expr->as.str.bytes, expr->as.str.length))
+            return EVAL_INVALID_EXPRESSION;
+        unsigned char terminator = 0;
+        if (!environment_mem_write(env, address + expr->as.str.length, &terminator, 1))
+            return EVAL_INVALID_EXPRESSION;
+        *result = (double)address;
+        return EVAL_OK;
+    }
     case EXPR_ARRAY_INIT:
         return EVAL_INVALID_EXPRESSION;
     case EXPR_INDEX: {
@@ -1168,6 +1205,13 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
             if (!environment_set_int(env, stmt->as.let.name, (int64_t)wrapped))
                 return EVAL_OUT_OF_MEMORY;
             *result = wrapped;
+            return EVAL_OK;
+        }
+        if (ref_is_scalar(declared, SYM_TYPE_CHAR)){
+            int64_t cvalue = (int64_t)trunc_to_width(value, 8, 0);
+            if (!environment_set_int(env, stmt->as.let.name, cvalue))
+                return EVAL_OUT_OF_MEMORY;
+            *result = (double)cvalue;
             return EVAL_OK;
         }
         if (declared.kind == SYM_TYPE_REF_FUNC){

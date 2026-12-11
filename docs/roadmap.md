@@ -160,6 +160,19 @@ four execution paths (AST, IR, MIR, native) implement indirect
 calls; native code uses a real `call *%r11` with the pointer
 parked across argument setup, never a direct-call rewrite.
 
+## Done: char type and string literals (Task 32)
+
+A real `char` type (signed 8-bit, C-`char`-compatible), character
+literals, and immutable NUL-terminated string literals in static
+`.rodata` storage with explicit byte lengths (embedded NULs
+included), usable everywhere `*const char` is. Byte-exact
+loads/stores through char pointers and struct fields, explicit
+`to_char` conversion, and C interop through `puts`/`strlen`/
+`strcmp`-shaped declarations in both directions. Sym-owned
+`char` variables and arrays keep the uniform word-slot model;
+mixing that view with byte pointer indexing into the same
+storage is documented as unsupported.
+
 ## Next: C library examples
 
 A sym program calling a libc function that takes a struct by

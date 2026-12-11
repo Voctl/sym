@@ -177,6 +177,22 @@ kinds are recorded explicitly on IR functions (`parameter_kinds`,
 format v8) so unused parameters keep their declared kind through
 MIR validation instead of being guessed from uses.
 
+String literals ride a module-level string table (bytes plus
+explicit lengths) that is copied at every layer — IR (format
+v9), MIR, allocated MIR, Machine IR — while `STR_ADDR`
+instructions carry only an index. The emitter appends the table
+after the constant pool in `.rodata` and records a dedicated
+`STR_PC32` relocation against the section symbol, so literals
+have correct addresses after linking with no runtime help.
+Single-byte memory operations (char loads/stores through
+pointers and struct fields) are a distinct marker on
+`LOAD_MEM`/`STORE_MEM` (`int_value == 1`) that survives IR, MIR,
+and rewriting; the selector lowers byte loads to `MOVSX` and
+byte stores to 8-bit stores, and both interpreters implement
+them with one-byte bounds checks. `char` variables and array
+elements keep the word-slot representation of every narrow
+integer type.
+
 ## Testing architecture
 
 Every stage has a unit test file under `tests/`, discovered by the

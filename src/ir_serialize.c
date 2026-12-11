@@ -7,7 +7,7 @@
 #include <string.h>
 #include "ir_serialize.h"
 #include "ir_validate.h"
-#define IR_FORMAT_VERSION 8u
+#define IR_FORMAT_VERSION 9u
 #define IR_FORMAT_NULL_STRING UINT32_MAX
 typedef struct {
     unsigned char *data;
@@ -181,6 +181,11 @@ IrSerializeStatus ir_serialize(const IrModule *module, unsigned char **out_data,
     writer_count(&writer, module->function_count);
     for (size_t i = 0; writer.status == IR_SER_OK && i < module->function_count; i++)
         writer_function(&writer, &module->functions[i]);
+    writer_count(&writer, module->string_count);
+    for (size_t i = 0; writer.status == IR_SER_OK && i < module->string_count; i++){
+        writer_u32(&writer, (uint32_t)module->string_lengths[i]);
+        writer_bytes(&writer, module->strings[i], module->string_lengths[i]);
+    }
     if (writer.status != IR_SER_OK){
         free(writer.data);
         return writer.status;
@@ -261,7 +266,7 @@ static char *reader_string(Reader *reader){
 }
 static void reader_instruction(Reader *reader, IrInstruction *instruction){
     unsigned char opcode = 0;
-    if (!reader_bytes(reader, &opcode, 1) || opcode > IR_INDIRECT_CALL){
+    if (!reader_bytes(reader, &opcode, 1) || opcode > IR_STR_ADDR){
         if (reader->status == IR_SER_OK)
             reader->status = IR_SER_INVALID_DATA;
         return;
@@ -478,6 +483,40 @@ IrSerializeStatus ir_deserialize(const unsigned char *data, size_t size, IrModul
         if (reader.status != IR_SER_OK){
             ir_module_free(module);
             return reader.status;
+        }
+    }
+    {
+        uint32_t string_count = reader_count(&reader, 100000u, 4);
+        if (reader.status != IR_SER_OK){
+            ir_module_free(module);
+            return reader.status;
+        }
+        if (string_count){
+            module->strings = calloc(string_count, sizeof(*module->strings));
+            module->string_lengths = calloc(string_count, sizeof(*module->string_lengths));
+            if (!module->strings || !module->string_lengths){
+                ir_module_free(module);
+                return IR_SER_OUT_OF_MEMORY;
+            }
+            module->string_count = string_count;
+            for (size_t i = 0; i < string_count; i++){
+                uint32_t length = reader_u32(&reader);
+                if (reader.status != IR_SER_OK || length > 1048576u){
+                    ir_module_free(module);
+                    return reader.status != IR_SER_OK ? reader.status : IR_SER_INVALID_DATA;
+                }
+                module->strings[i] = malloc((size_t)length + 1);
+                if (!module->strings[i]){
+                    ir_module_free(module);
+                    return IR_SER_OUT_OF_MEMORY;
+                }
+                if (!reader_bytes(&reader, module->strings[i], length)){
+                    ir_module_free(module);
+                    return reader.status;
+                }
+                module->strings[i][length] = '\0';
+                module->string_lengths[i] = length;
+            }
         }
     }
     if (reader.pos != reader.size){

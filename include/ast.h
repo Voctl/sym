@@ -18,7 +18,9 @@ typedef enum {
     EXPR_STRUCT_INIT,
     EXPR_SIZEOF,
     EXPR_ARRAY_INIT,
-    EXPR_CALL
+    EXPR_CALL,
+    EXPR_CHAR,
+    EXPR_STRING
 } ExprKind;
 typedef enum {
     UNARY_POSITIVE,
@@ -57,6 +59,8 @@ struct Expr {
         struct { SymTypeRef type; int mode; char *field_name; } type_size;
         struct { Expr **elements; size_t element_count; } array_init;
         struct { char *name; } symbol;
+        struct { unsigned char value; } character;
+        struct { char *bytes; size_t length; } str;
         struct { UnaryOp op; Expr *operand; } unary;
         struct { BinaryOp op; Expr *left; Expr *right; } binary;
         struct {
@@ -151,6 +155,8 @@ Expr *expr_unary(UnaryOp op, Expr *operand);
 Expr *expr_binary(BinaryOp op, Expr *left, Expr *right);
 Expr *expr_call(const char *name, size_t length, Expr **arguments, size_t argument_count);
 Expr *expr_null(void);
+Expr *expr_char(unsigned char value);
+Expr *expr_string(const char *bytes, size_t length);
 Expr *expr_index(Expr *base, Expr *index);
 Expr *expr_array_init(Expr **elements, size_t element_count);
 Expr *expr_field(Expr *base, const char *field, size_t field_length);

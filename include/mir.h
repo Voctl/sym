@@ -60,7 +60,11 @@ typedef enum {
     MIR_FUNC_ADDR,
     /* INDIRECT_CALL: like MIR_CALL, plus source1 (function
      * pointer vreg); function_id is -3 (internal) or -4 (extern). */
-    MIR_INDIRECT_CALL
+    MIR_INDIRECT_CALL,
+    /* STR_ADDR: destination (int) is the address of string table
+     * entry int_value; LOAD_MEM/STORE_MEM with int_value == 1 are
+     * byte operations (char), otherwise word operations. */
+    MIR_STR_ADDR
 } MirOp;
 typedef struct {
     MirOp op;
@@ -138,6 +142,9 @@ typedef struct {
 typedef struct {
     MirFunction *functions;
     size_t function_count;
+    char **strings;
+    size_t *string_lengths;
+    size_t string_count;
 } MirModule;
 void mir_module_free(MirModule *module);
 void mir_print(FILE *stream, const MirModule *module);

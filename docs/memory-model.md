@@ -157,6 +157,24 @@ semantics do. Passing a struct containing `bool` fields to C is
 not supported yet because bool fields are word-sized here but
 one byte in C, which would change every following offset.
 
+String literals live in the read-only `.rodata` section, each
+NUL-terminated, with no runtime allocation and no mutability:
+the checker gives them type `*const char`, assignment through
+them is a type error, and the bytes are shared only when the
+compiler deduplicates identical literals. A string literal's
+address is materialized by a RIP-relative LEA against the
+`.rodata` section symbol, so the pointer is correct after
+linking in both executables and `-c` objects. Embedded NUL
+bytes are preserved (the literal's length is tracked beside its
+bytes through every compiler layer); C functions see the usual
+NUL-terminated view and stop at the first embedded NUL. Char
+values loaded through a `*char`/`*const char` pointer are
+single bytes sign-extended to the working word; stores through
+such a pointer write exactly one byte. Ordinary `char`
+variables and `[char; N]` array elements keep the uniform
+word-sized slot representation used by every narrow integer
+type in sym-owned storage.
+
 ## Alignment and initialization
 
 Every object is aligned to its type's alignment. Stack slots are

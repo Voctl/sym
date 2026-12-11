@@ -60,7 +60,10 @@ typedef enum {
     IR_FUNC_ADDR,
     /* INDIRECT_CALL: like CALL, plus source1 (function pointer
      * temp); function_id is -3 (internal) or -4 (extern "C"). */
-    IR_INDIRECT_CALL
+    IR_INDIRECT_CALL,
+    /* STR_ADDR: destination (int) is the address of string table
+     * entry int_value (NUL-terminated bytes in the module table). */
+    IR_STR_ADDR
 } IrOp;
 typedef struct {
     IrOp op;
@@ -121,6 +124,9 @@ typedef struct {
 typedef struct {
     IrFunction *functions;
     size_t function_count;
+    char **strings;
+    size_t *string_lengths;
+    size_t string_count;
 } IrModule;
 IrModule *ir_module_new(void);
 void ir_module_free(IrModule *module);

@@ -24,6 +24,7 @@ typedef enum {
     TOKEN_UNION,      /* union */
     TOKEN_ENUM,       /* enum */
     TOKEN_STRING,     /* "..." */
+    TOKEN_CHARLIT,    /* '.' */
     TOKEN_LET,        /* let */
     TOKEN_RETURN,     /* return */
 

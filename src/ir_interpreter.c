@@ -47,6 +47,7 @@ struct ExecCtx {
     unsigned char *memory;
     size_t memory_size;
     size_t memory_used;
+    size_t *string_addresses;
 };
 static int ctx_mem_ensure(ExecCtx *ctx, size_t needed_end);
 static size_t ctx_mem_alloc(ExecCtx *ctx, size_t size);
@@ -93,6 +94,7 @@ static int instruction_definition(const IrInstruction *instruction){
     case IR_TRUNC:
     case IR_FUNC_ADDR:
     case IR_INDIRECT_CALL:
+    case IR_STR_ADDR:
         return instruction->destination;
     default:
         return -1;
@@ -791,7 +793,12 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
         }
         case IR_LOAD_MEM: {
             int64_t address_value = temp_get_int(&frame, instruction->source1);
-            if (address_value <= 0 || (size_t)address_value + 8 > ctx->memory_used){
+            if (instruction->is_int && instruction->int_value == 1){
+                if (address_value <= 0 || (size_t)address_value + 1 > ctx->memory_used)
+                    status = IR_INTERPRETER_RUNTIME_ERROR;
+                else
+                    temp_set_int(&frame, instruction->destination, (int64_t)(int8_t)ctx->memory[(size_t)address_value]);
+            } else if (address_value <= 0 || (size_t)address_value + 8 > ctx->memory_used){
                 status = IR_INTERPRETER_RUNTIME_ERROR;
             } else if (instruction->is_bool){
                 int64_t stored = 0;
@@ -809,9 +816,22 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
             pc++;
             break;
         }
+        case IR_STR_ADDR: {
+            if (instruction->int_value < 0 || (size_t)instruction->int_value >= ctx->module->string_count || !ctx->string_addresses)
+                status = IR_INTERPRETER_RUNTIME_ERROR;
+            else
+                temp_set_int(&frame, instruction->destination, (int64_t)ctx->string_addresses[instruction->int_value]);
+            pc++;
+            break;
+        }
         case IR_STORE_MEM: {
             int64_t address_value = temp_get_int(&frame, instruction->source2);
-            if (address_value <= 0 || (size_t)address_value + 8 > ctx->memory_used){
+            if (instruction->is_int && instruction->int_value == 1){
+                if (address_value <= 0 || (size_t)address_value + 1 > ctx->memory_used)
+                    status = IR_INTERPRETER_RUNTIME_ERROR;
+                else
+                    ctx->memory[(size_t)address_value] = (unsigned char)temp_get_int(&frame, instruction->source1);
+            } else if (address_value <= 0 || (size_t)address_value + 8 > ctx->memory_used){
                 status = IR_INTERPRETER_RUNTIME_ERROR;
             } else if (instruction->is_bool){
                 int64_t stored = temp_get_int(&frame, instruction->source1) ? 1 : 0;
@@ -1128,7 +1148,25 @@ IrInterpreterStatus ir_interpret_diag(const IrModule *module, double *result, Ir
             diagnostic->status = IR_INTERPRETER_OUT_OF_MEMORY;
         return IR_INTERPRETER_OUT_OF_MEMORY;
     }
+    if (module->string_count){
+        ctx.string_addresses = calloc(module->string_count, sizeof(*ctx.string_addresses));
+        if (!ctx.string_addresses){
+            free(ctx.memory);
+            if (diagnostic)
+                diagnostic->status = IR_INTERPRETER_OUT_OF_MEMORY;
+            return IR_INTERPRETER_OUT_OF_MEMORY;
+        }
+        for (size_t i = 0; i < module->string_count; i++){
+            size_t address = ctx_mem_alloc(&ctx, module->string_lengths[i] + 1);
+            if (!address)
+                break;
+            ctx.string_addresses[i] = address;
+            memcpy(ctx.memory + address, module->strings[i], module->string_lengths[i]);
+            ctx.memory[address + module->string_lengths[i]] = 0;
+        }
+    }
     IrInterpreterStatus status = execute_function(&ctx, main_function, main_index, NULL, NULL, NULL, 0, 0, result, NULL, NULL);
+    free(ctx.string_addresses);
     free(ctx.memory);
     if (diagnostic && diagnostic->status == IR_INTERPRETER_OK)
         diagnostic->status = status;

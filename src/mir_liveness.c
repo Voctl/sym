@@ -55,6 +55,7 @@ static int instruction_definition(const MirInstruction *instruction){
     case MIR_LOAD_MEM:
     case MIR_CALL:
     case MIR_FUNC_ADDR:
+    case MIR_STR_ADDR:
     case MIR_INDIRECT_CALL:
         return instruction->destination;
     default:

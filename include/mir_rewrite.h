@@ -64,6 +64,7 @@ typedef enum {
     MIR_ALLOC_RETURN,
     MIR_ALLOC_FUNC_ADDR,
     MIR_ALLOC_INDIRECT_CALL,
+    MIR_ALLOC_STR_ADDR,
     MIR_ALLOC_RELOAD,
     MIR_ALLOC_SPILL_STORE
 } MirAllocOp;
@@ -132,6 +133,9 @@ typedef struct {
 typedef struct {
     MirAllocatedFunction *functions;
     size_t function_count;
+    char **strings;
+    size_t *string_lengths;
+    size_t string_count;
 } MirAllocatedModule;
 typedef enum {
     MIR_REWRITE_OK,

@@ -157,6 +157,11 @@ static IrValidateStatus validate_instructions(const IrModule *module, const IrFu
             if (instruction->destination < 0 || instruction->source1 < 0 || instruction->source2 < 0 || !is_valid_binary_op(instruction->binary_op))
                 return IR_VALID_INVALID_INSTRUCTION;
             break;
+        case IR_STR_ADDR:
+            if (instruction->destination < 0 || instruction->int_value < 0 ||
+                (size_t)instruction->int_value >= module->string_count)
+                return IR_VALID_INVALID_INSTRUCTION;
+            break;
         case IR_FUNC_ADDR:
             if (instruction->destination < 0)
                 return IR_VALID_INVALID_INSTRUCTION;
@@ -473,6 +478,7 @@ static int instruction_definition(const IrInstruction *instruction){
     case IR_TRUNC:
     case IR_FUNC_ADDR:
     case IR_INDIRECT_CALL:
+    case IR_STR_ADDR:
         return instruction->destination;
     default:
         return -1;

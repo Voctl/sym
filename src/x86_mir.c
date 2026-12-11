@@ -121,6 +121,10 @@ void x86_machine_free(X86MachineModule *module){
         }
         free(module->functions);
     }
+    for (size_t i = 0; i < module->string_count; i++)
+        free(module->strings[i]);
+    free(module->strings);
+    free(module->string_lengths);
     free(module);
 }
 static void print_operand(FILE *stream, const X86Operand *operand){

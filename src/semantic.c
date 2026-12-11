@@ -55,6 +55,8 @@ static SemanticStatus analyze_expr(const Expr *expr, const Environment *scope, S
         return SEMANTIC_OK;
     case EXPR_BOOL:
     case EXPR_NULL:
+    case EXPR_CHAR:
+    case EXPR_STRING:
         return SEMANTIC_OK;
     case EXPR_INDEX: {
         SemanticStatus status = analyze_expr(expr->as.index.base, scope, diag, function_name);
@@ -95,7 +97,7 @@ static SemanticStatus analyze_expr(const Expr *expr, const Environment *scope, S
             diag_set_expr(diag, SEMANTIC_INVALID_EXPRESSION, expr, function_name);
             return SEMANTIC_INVALID_EXPRESSION;
         }
-        if (!scope_has_variable(scope, expr->as.symbol.name)){
+        if (!scope_has_variable(scope, expr->as.symbol.name) && !scope_has_function(scope, expr->as.symbol.name)){
             diag_set_expr(diag, SEMANTIC_UNDEFINED_VARIABLE, expr, function_name);
             return SEMANTIC_UNDEFINED_VARIABLE;
         }

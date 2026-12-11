@@ -178,6 +178,20 @@ sym expects its internal pointer convention. The checker rejects
 that conversion. Calling through a null function pointer is
 undefined behavior, as with data pointers.
 
+## Strings and characters
+
+A sym string literal is a `*const char` pointing at
+NUL-terminated bytes in `.rodata`, ready for ordinary C string
+functions. The test fixture (`tests/c_lib/sym_str_lib.c`)
+exercises `puts`/`strlen`/`strcmp`-shaped calls through
+`extern "C"` declarations; the declarations are written by hand
+(no header parsing exists), and the checker trusts them as
+usual. `char` parameters and returns follow the narrow-integer
+rules: a `char` argument is sign-extended into its eightbyte and
+a `char` result is read back as a signed byte, matching C
+`char` on x86-64 Linux. Embedded NULs are preserved in the
+literal internally; C callees observe the usual C view.
+
 ## Limits
 
 The supported surface today is fixed-arity scalar, pointer, and

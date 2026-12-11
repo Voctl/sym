@@ -47,6 +47,10 @@ typedef struct {
      * symbol): label_id is the internal function id (>= 0) or -1
      * for an extern symbol in `symbol`; base is ignored. */
     int function_address;
+    /* RIP-relative string-literal operand: string_index names a
+     * machine-module string table entry; base is ignored. */
+    int has_string;
+    int string_index;
     int label_id;
     int virtual_register;
     MirValueKind value_kind;
@@ -194,6 +198,9 @@ typedef struct {
 typedef struct {
     X86MachineFunction *functions;
     size_t function_count;
+    char **strings;
+    size_t *string_lengths;
+    size_t string_count;
 } X86MachineModule;
 typedef enum {
     X86_MACHINE_OK,

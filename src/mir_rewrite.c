@@ -77,6 +77,7 @@ static int is_definition_op(MirOp op){
     case MIR_CALL:
     case MIR_FUNC_ADDR:
     case MIR_INDIRECT_CALL:
+    case MIR_STR_ADDR:
         return 1;
     default:
         return 0;
@@ -170,6 +171,7 @@ static int alloc_op_for(MirOp op){
     case MIR_STORE_MEM: return MIR_ALLOC_STORE_MEM;
     case MIR_CALL: return MIR_ALLOC_CALL;
     case MIR_FUNC_ADDR: return MIR_ALLOC_FUNC_ADDR;
+    case MIR_STR_ADDR: return MIR_ALLOC_STR_ADDR;
     case MIR_INDIRECT_CALL: return MIR_ALLOC_INDIRECT_CALL;
     case MIR_JUMP: return MIR_ALLOC_JUMP;
     case MIR_BRANCH: return MIR_ALLOC_BRANCH;
@@ -638,6 +640,7 @@ static int instruction_is_defining_alloc(MirOp op){
     case MIR_CALL:
     case MIR_FUNC_ADDR:
     case MIR_INDIRECT_CALL:
+    case MIR_STR_ADDR:
         return 1;
     default:
         return 0;
@@ -828,6 +831,31 @@ MirRewriteStatus mir_rewrite_allocate(const MirModule *module, const MirRegister
         }
         result->function_count = module->function_count;
     }
+    if (module->string_count){
+        result->strings = calloc(module->string_count, sizeof(*result->strings));
+        result->string_lengths = malloc(module->string_count * sizeof(*result->string_lengths));
+        if (!result->strings || !result->string_lengths){
+            free(result->strings);
+            free(result->string_lengths);
+            result->strings = NULL;
+            result->string_lengths = NULL;
+            result->string_count = 0;
+            mir_allocated_free(result);
+            mir_liveness_free(live);
+            return MIR_REWRITE_OUT_OF_MEMORY;
+        }
+        result->string_count = module->string_count;
+        for (size_t i = 0; i < module->string_count; i++){
+            result->strings[i] = malloc(module->string_lengths[i] ? module->string_lengths[i] : 1);
+            if (!result->strings[i]){
+                mir_allocated_free(result);
+                mir_liveness_free(live);
+                return MIR_REWRITE_OUT_OF_MEMORY;
+            }
+            memcpy(result->strings[i], module->strings[i], module->string_lengths[i]);
+            result->string_lengths[i] = module->string_lengths[i];
+        }
+    }
     for (size_t i = 0; i < module->function_count; i++){
         MirRewriteStatus status = rewrite_function(&module->functions[i], &live->functions[i], &allocation->functions[i], pool, result->functions + i);
         if (status != MIR_REWRITE_OK){
@@ -872,6 +900,10 @@ void mir_allocated_free(MirAllocatedModule *module){
         }
         free(module->functions);
     }
+    for (size_t i = 0; i < module->string_count; i++)
+        free(module->strings[i]);
+    free(module->strings);
+    free(module->string_lengths);
     free(module);
 }
 const char *mir_rewrite_status_string(MirRewriteStatus status){
