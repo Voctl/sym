@@ -7,7 +7,7 @@
 #include <string.h>
 #include "ir_serialize.h"
 #include "ir_validate.h"
-#define IR_FORMAT_VERSION 6u
+#define IR_FORMAT_VERSION 8u
 #define IR_FORMAT_NULL_STRING UINT32_MAX
 typedef struct {
     unsigned char *data;
@@ -158,6 +158,8 @@ static void writer_function(Writer *writer, const IrFunction *function){
     writer_u8(writer, function->return_is_aggregate ? 1 : 0);
     for (size_t i = 0; i < function->parameter_count; i++)
         writer_u32(writer, (uint32_t)(function->parameter_sizes ? function->parameter_sizes[i] : 0));
+    for (size_t i = 0; i < function->parameter_count; i++)
+        writer_i32(writer, function->parameter_kinds ? function->parameter_kinds[i] : 0);
 }
 IrSerializeStatus ir_serialize(const IrModule *module, unsigned char **out_data, size_t *out_size){
     if (out_data)
@@ -259,7 +261,7 @@ static char *reader_string(Reader *reader){
 }
 static void reader_instruction(Reader *reader, IrInstruction *instruction){
     unsigned char opcode = 0;
-    if (!reader_bytes(reader, &opcode, 1) || opcode > IR_TRUNC){
+    if (!reader_bytes(reader, &opcode, 1) || opcode > IR_INDIRECT_CALL){
         if (reader->status == IR_SER_OK)
             reader->status = IR_SER_INVALID_DATA;
         return;
@@ -423,6 +425,16 @@ static void reader_function(Reader *reader, IrFunction *function){
         for (size_t i = 0; i < function->parameter_count; i++){
             function->parameter_sizes[i] = reader_u32(reader);
             if (function->parameter_sizes[i] > 1000000u)
+                reader->status = IR_SER_INVALID_DATA;
+        }
+        function->parameter_kinds = calloc(function->parameter_count, sizeof(*function->parameter_kinds));
+        if (!function->parameter_kinds){
+            reader->status = IR_SER_OUT_OF_MEMORY;
+            return;
+        }
+        for (size_t i = 0; i < function->parameter_count; i++){
+            function->parameter_kinds[i] = reader_i32(reader);
+            if (function->parameter_kinds[i] < 0 || function->parameter_kinds[i] > 2)
                 reader->status = IR_SER_INVALID_DATA;
         }
     }

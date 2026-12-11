@@ -153,6 +153,7 @@ int sym_type_ref_equal(SymTypeRef a, SymTypeRef b){
         return a.scalar == b.scalar && a.array_length == b.array_length &&
                a.elem_nominal == b.elem_nominal;
     case SYM_TYPE_REF_NOMINAL:
+    case SYM_TYPE_REF_FUNC:
         return a.nominal_id == b.nominal_id;
     }
     return 0;
@@ -200,8 +201,33 @@ void sym_type_ref_format(SymTypeRef type, char *buffer, size_t capacity){
     case SYM_TYPE_REF_NULL:
         snprintf(buffer, capacity, "null");
         return;
+    case SYM_TYPE_REF_FUNC: {
+        const SymFuncSig *sig = sym_types_func_signature(type.nominal_id);
+        if (!sig){
+            snprintf(buffer, capacity, "fn(?)");
+            return;
+        }
+        char params[256];
+        size_t used = 0;
+        params[0] = '\0';
+        for (size_t i = 0; i < sig->parameter_count; i++){
+            char piece[96];
+            sym_type_ref_format(sig->parameters[i], piece, sizeof(piece));
+            int written = snprintf(params + used, sizeof(params) - used, "%s%s", i ? ", " : "", piece);
+            if (written < 0 || (size_t)written >= sizeof(params) - used)
+                break;
+            used += (size_t)written;
+        }
+        char return_name[96];
+        sym_type_ref_format(sig->return_type, return_name, sizeof(return_name));
+        snprintf(buffer, capacity, "%sfn(%s) -> %s", sig->is_extern ? "extern \"C\" " : "", params, return_name);
+        return;
+    }
     }
 }
+static SymFuncSig *func_sigs = NULL;
+static size_t func_sig_count = 0;
+static size_t func_sig_capacity = 0;
 static SymNominal *nominal_registry = NULL;
 static size_t nominal_count = 0;
 static size_t nominal_capacity = 0;
@@ -214,6 +240,12 @@ static char *dup_name_range(const char *name, size_t length){
     return copy;
 }
 void sym_types_reset(void){
+    for (size_t i = 0; i < func_sig_count; i++)
+        free(func_sigs[i].parameters);
+    free(func_sigs);
+    func_sigs = NULL;
+    func_sig_count = 0;
+    func_sig_capacity = 0;
     for (size_t i = 0; i < nominal_count; i++){
         free(nominal_registry[i].name);
         for (size_t f = 0; f < nominal_registry[i].field_count; f++)
@@ -357,6 +389,10 @@ int sym_type_ref_size_align(SymTypeRef type, size_t *size, size_t *alignment){
         *size = 8;
         *alignment = 8;
         return 1;
+    case SYM_TYPE_REF_FUNC:
+        *size = 8;
+        *alignment = 8;
+        return 1;
     case SYM_TYPE_REF_NOMINAL: {
         if (!sym_types_layout(type.nominal_id))
             return 0;
@@ -410,6 +446,62 @@ SymTypeRef sym_type_ref_array_nominal(int nominal_id, size_t length){
     ref.elem_nominal = nominal_id;
     return ref;
 }
+SymTypeRef sym_type_ref_func(int signature_id){
+    SymTypeRef ref;
+    memset(&ref, 0, sizeof(ref));
+    ref.kind = SYM_TYPE_REF_FUNC;
+    ref.nominal_id = signature_id;
+    return ref;
+}
+static int func_sig_equal(const SymFuncSig *a, const SymFuncSig *b){
+    if (a->is_extern != b->is_extern || a->parameter_count != b->parameter_count)
+        return 0;
+    if (!sym_type_ref_equal(a->return_type, b->return_type))
+        return 0;
+    for (size_t i = 0; i < a->parameter_count; i++){
+        if (!sym_type_ref_equal(a->parameters[i], b->parameters[i]))
+            return 0;
+    }
+    return 1;
+}
+int sym_types_func_register(const SymTypeRef *parameters, size_t count, SymTypeRef return_type, int is_extern){
+    SymFuncSig candidate;
+    memset(&candidate, 0, sizeof(candidate));
+    candidate.parameters = parameters ? (SymTypeRef *)parameters : NULL;
+    candidate.parameter_count = count;
+    candidate.return_type = return_type;
+    candidate.is_extern = is_extern ? 1 : 0;
+    /* The caller may pass a stack array; compare before copying. */
+    for (size_t i = 0; i < func_sig_count; i++){
+        if (func_sig_equal(&func_sigs[i], &candidate))
+            return (int)i;
+    }
+    if (func_sig_count == func_sig_capacity){
+        size_t next = func_sig_capacity ? func_sig_capacity * 2 : 16;
+        SymFuncSig *items = realloc(func_sigs, next * sizeof(*items));
+        if (!items)
+            return -1;
+        func_sigs = items;
+        func_sig_capacity = next;
+    }
+    SymFuncSig *entry = &func_sigs[func_sig_count];
+    memset(entry, 0, sizeof(*entry));
+    if (count){
+        entry->parameters = malloc(count * sizeof(*entry->parameters));
+        if (!entry->parameters)
+            return -1;
+        memcpy(entry->parameters, parameters, count * sizeof(*entry->parameters));
+    }
+    entry->parameter_count = count;
+    entry->return_type = return_type;
+    entry->is_extern = is_extern ? 1 : 0;
+    return (int)func_sig_count++;
+}
+const SymFuncSig *sym_types_func_signature(int signature_id){
+    if (signature_id < 0 || (size_t)signature_id >= func_sig_count)
+        return NULL;
+    return &func_sigs[signature_id];
+}
 
 static int class_merge(int a, int b){
     if (a == b)
@@ -446,6 +538,7 @@ static int classify_at_offset(SymTypeRef type, size_t base_offset, int classes[2
     case SYM_TYPE_REF_POINTER:
         return classify_scalar_at(SYM_TYPE_I64, base_offset, 8, classes);
     case SYM_TYPE_REF_NULL:
+    case SYM_TYPE_REF_FUNC:
         return classify_scalar_at(SYM_TYPE_I64, base_offset, 8, classes);
     case SYM_TYPE_REF_ARRAY: {
         size_t elem_size = 0;

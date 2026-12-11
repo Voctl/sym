@@ -43,6 +43,10 @@ typedef struct {
     X86SlotKind slot_kind;
     int slot_id;
     char *symbol;
+    /* RIP-relative function-address operand (LEA of a function
+     * symbol): label_id is the internal function id (>= 0) or -1
+     * for an extern symbol in `symbol`; base is ignored. */
+    int function_address;
     int label_id;
     int virtual_register;
     MirValueKind value_kind;

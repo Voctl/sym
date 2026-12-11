@@ -47,7 +47,11 @@ typedef struct {
 } DeclEntry;
 typedef struct {
     int next_function_id;
+    char **extern_names;
+    size_t extern_count;
+    size_t extern_capacity;
 } SharedState;
+
 typedef struct {
     IrModule *module;
     size_t function_index;
@@ -292,6 +296,27 @@ static void fscope_exit(Lowerer *ctx){
     ctx->fscope = scope->parent;
     scope->parent = NULL;
     fscope_free_chain(scope);
+}
+static int extern_index_for(Lowerer *ctx, const char *name){
+    if (!ctx->shared || !name)
+        return -1;
+    for (size_t i = 0; i < ctx->shared->extern_count; i++){
+        if (strcmp(ctx->shared->extern_names[i], name) == 0)
+            return (int)i;
+    }
+    if (ctx->shared->extern_count == ctx->shared->extern_capacity){
+        size_t next = ctx->shared->extern_capacity ? ctx->shared->extern_capacity * 2 : 8;
+        char **items = realloc(ctx->shared->extern_names, next * sizeof(*items));
+        if (!items)
+            return -1;
+        ctx->shared->extern_names = items;
+        ctx->shared->extern_capacity = next;
+    }
+    char *copy = copy_string(name);
+    if (!copy)
+        return -1;
+    ctx->shared->extern_names[ctx->shared->extern_count] = copy;
+    return (int)ctx->shared->extern_count++;
 }
 static int fscope_resolve(const Lowerer *ctx, const char *name){
     for (FScope *scope = ctx->fscope; scope; scope = scope->parent){
@@ -553,7 +578,7 @@ static void emit_branch(Lowerer *ctx, int source, int label){
 }
 static int type_kind_of(SymTypeRef type){
     if (type.kind == SYM_TYPE_REF_POINTER || type.kind == SYM_TYPE_REF_ARRAY ||
-        type.kind == SYM_TYPE_REF_NOMINAL)
+        type.kind == SYM_TYPE_REF_NOMINAL || type.kind == SYM_TYPE_REF_FUNC)
         return 1;
     if (type.kind != SYM_TYPE_REF_SCALAR)
         return 0;
@@ -837,6 +862,62 @@ static void lower_binary_expr(Lowerer *ctx, const Expr *expr, int *result){
     }
     *result = destination;
 }
+static SymTypeRef func_ref_of_binding(Lowerer *ctx, const char *name){
+    (void)ctx;
+    const FuncBinding *binding = fscope_lookup(ctx, name);
+    if (!binding || !binding->decl)
+        return sym_type_ref_scalar(SYM_TYPE_INVALID);
+    int signature_id = sym_types_func_register(
+        binding->decl->as.function.parameter_types,
+        binding->decl->as.function.parameter_count,
+        binding->decl->as.function.return_type,
+        binding->decl->kind == STMT_EXTERN);
+    if (signature_id < 0)
+        return sym_type_ref_scalar(SYM_TYPE_INVALID);
+    return sym_type_ref_func(signature_id);
+}
+static int emit_func_addr(Lowerer *ctx, const char *name){
+    const FuncBinding *binding = fscope_lookup(ctx, name);
+    if (!binding || !binding->decl)
+        return -1;
+    int is_extern = binding->decl->kind == STMT_EXTERN;
+    int function_id = is_extern ? -2 : fscope_resolve(ctx, name);
+    if (function_id == -1 && !is_extern){
+        ctx->status = IR_LOWER_INVALID_AST;
+        return -1;
+    }
+    int destination = new_temp(ctx);
+    if (destination < 0)
+        return -1;
+    temp_kind_set(ctx, destination, 1);
+    IrInstruction *instruction = make_instruction(IR_FUNC_ADDR);
+    if (!instruction){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return -1;
+    }
+    instruction->destination = destination;
+    instruction->function_id = function_id;
+    if (is_extern){
+        int index = extern_index_for(ctx, name);
+        if (index < 0){
+            instruction_free(instruction);
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return -1;
+        }
+        instruction->int_value = -(int64_t)(index + 1);
+    } else {
+        instruction->int_value = (int64_t)(function_id + 1);
+    }
+    instruction->name = copy_string(name);
+    if (!instruction->name){
+        instruction_free(instruction);
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return -1;
+    }
+    set_instr_kind(instruction, 1);
+    emit(ctx, instruction);
+    return destination;
+}
 static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
     if (!expr->as.call.name || !expr->as.call.name[0] || (expr->as.call.argument_count && !expr->as.call.arguments)){
         ctx->status = IR_LOWER_INVALID_AST;
@@ -864,9 +945,19 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
             return;
         }
     }
+    const VarBinding *indirect_binding = scope_find_binding(ctx, expr->as.call.name);
+    int indirect = indirect_binding && indirect_binding->ref.kind == SYM_TYPE_REF_FUNC;
+    const SymFuncSig *indirect_sig = indirect ? sym_types_func_signature(indirect_binding->ref.nominal_id) : NULL;
+    if (indirect && !indirect_sig){
+        ctx->status = IR_LOWER_INVALID_AST;
+        return;
+    }
     int target_function_id = -1;
     int is_extern_call = 0;
-    if (!eval_is_builtin_function(expr->as.call.name)){
+    if (indirect){
+        is_extern_call = indirect_sig->is_extern;
+        target_function_id = is_extern_call ? -4 : -3;
+    } else if (!eval_is_builtin_function(expr->as.call.name)){
         const FuncBinding *binding = fscope_lookup(ctx, expr->as.call.name);
         if (binding && binding->decl && binding->decl->kind == STMT_EXTERN)
             is_extern_call = 1;
@@ -880,10 +971,11 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
     }
     size_t count = expr->as.call.argument_count;
     const FuncBinding *call_binding = fscope_lookup(ctx, expr->as.call.name);
-    SymTypeRef call_return_ref = call_binding && call_binding->decl
-        ? call_binding->decl->as.function.return_type : sym_type_ref_scalar(SYM_TYPE_INVALID);
+    SymTypeRef call_return_ref = indirect ? indirect_sig->return_type
+        : (call_binding && call_binding->decl
+        ? call_binding->decl->as.function.return_type : sym_type_ref_scalar(SYM_TYPE_INVALID));
     int return_is_agg = ref_is_aggregate(call_return_ref);
-    int hidden_internal = return_is_agg && target_function_id >= 0;
+    int hidden_internal = return_is_agg && !is_extern_call && (target_function_id >= 0 || indirect);
     size_t hidden_offset = hidden_internal ? 1 : 0;
     int result_addr_temp = -1;
     int *arguments = NULL;
@@ -932,9 +1024,27 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
         }
         arguments[0] = result_addr_temp;
     }
+    int fp_temp = -1;
+    if (indirect){
+        Expr symbol_view;
+        memset(&symbol_view, 0, sizeof(symbol_view));
+        symbol_view.kind = EXPR_SYMBOL;
+        symbol_view.as.symbol.name = expr->as.call.name;
+        lower_expr(ctx, &symbol_view, &fp_temp);
+        if (ctx->status != IR_LOWER_OK || fp_temp < 0){
+            free(arguments);
+            return;
+        }
+        fp_temp = emit_cast_to(ctx, fp_temp, 1);
+        if (ctx->status != IR_LOWER_OK || fp_temp < 0){
+            free(arguments);
+            return;
+        }
+    }
     for (size_t i = 0; i < count; i++){
-        SymTypeRef param_ref = call_binding && call_binding->decl && call_binding->decl->as.function.parameter_types
-            ? call_binding->decl->as.function.parameter_types[i] : sym_type_ref_scalar(SYM_TYPE_INVALID);
+        SymTypeRef param_ref = indirect ? indirect_sig->parameters[i]
+            : (call_binding && call_binding->decl && call_binding->decl->as.function.parameter_types
+            ? call_binding->decl->as.function.parameter_types[i] : sym_type_ref_scalar(SYM_TYPE_INVALID));
         if (ref_is_aggregate(param_ref)){
             if (expr->as.call.arguments[i]->kind == EXPR_STRUCT_INIT)
                 lower_expr(ctx, expr->as.call.arguments[i], &arguments[i + hidden_offset]);
@@ -1049,21 +1159,21 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
     {
         const FuncBinding *binding = fscope_lookup(ctx, expr->as.call.name);
         for (size_t i = 0; i < count; i++){
-            int arg_is_int = 0;
-            if (binding && binding->decl && binding->decl->as.function.parameter_types)
-                arg_is_int = type_kind_of(binding->decl->as.function.parameter_types[i]);
-            if (binding && binding->decl && binding->decl->as.function.parameter_types &&
-                ref_is_aggregate(binding->decl->as.function.parameter_types[i]))
+            SymTypeRef pref = indirect ? indirect_sig->parameters[i]
+                : (binding && binding->decl && binding->decl->as.function.parameter_types
+                   ? binding->decl->as.function.parameter_types[i] : sym_type_ref_scalar(SYM_TYPE_INVALID));
+            int arg_is_int = type_kind_of(pref);
+            if (ref_is_aggregate(pref))
                 continue;
             arguments[i + hidden_offset] = emit_cast_to(ctx, arguments[i + hidden_offset], arg_is_int);
             if (ctx->status != IR_LOWER_OK){
                 free(arguments);
                 return;
             }
-            if (binding && binding->decl && binding->decl->kind == STMT_EXTERN &&
-                binding->decl->as.function.parameter_types &&
-                binding->decl->as.function.parameter_types[i].kind == SYM_TYPE_REF_SCALAR)
-                arguments[i + hidden_offset] = emit_wrap_to(ctx, arguments[i + hidden_offset], binding->decl->as.function.parameter_types[i].scalar);
+            int wrap_extern = indirect ? indirect_sig->is_extern
+                : (binding && binding->decl && binding->decl->kind == STMT_EXTERN);
+            if (wrap_extern && pref.kind == SYM_TYPE_REF_SCALAR)
+                arguments[i + hidden_offset] = emit_wrap_to(ctx, arguments[i + hidden_offset], pref.scalar);
             if (ctx->status != IR_LOWER_OK){
                 free(arguments);
                 return;
@@ -1076,8 +1186,8 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
         return;
     }
     {
-        int dest_is_int = 0;
-        {
+        int dest_is_int = indirect ? type_kind_of(indirect_sig->return_type) : 0;
+        if (!indirect){
             const FuncBinding *binding = fscope_lookup(ctx, expr->as.call.name);
             if (binding && binding->decl)
                 dest_is_int = type_kind_of(binding->decl->as.function.return_type);
@@ -1118,13 +1228,15 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
         }
         destination = result_addr_temp;
     }
-    IrInstruction *instruction = make_instruction(IR_CALL);
+    IrInstruction *instruction = make_instruction(indirect ? IR_INDIRECT_CALL : IR_CALL);
     if (!instruction){
         free(arguments);
         ctx->status = IR_LOWER_OUT_OF_MEMORY;
         return;
     }
     instruction->destination = destination;
+    if (indirect)
+        instruction->source1 = fp_temp;
     set_instr_kind(instruction, temp_kind_of(ctx, destination));
     instruction->function_id = target_function_id;
     instruction->name = copy_string(expr->as.call.name);
@@ -1138,13 +1250,15 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
             ctx->status = IR_LOWER_OUT_OF_MEMORY;
             return;
         }
-        if (call_binding && call_binding->decl){
+        if (indirect || (call_binding && call_binding->decl)){
             for (size_t i = 0; i < count; i++){
-                if (!call_binding->decl->as.function.parameter_types ||
-                    !ref_is_aggregate(call_binding->decl->as.function.parameter_types[i]))
+                SymTypeRef pref = indirect ? indirect_sig->parameters[i]
+                    : (call_binding->decl->as.function.parameter_types
+                       ? call_binding->decl->as.function.parameter_types[i] : sym_type_ref_scalar(SYM_TYPE_INVALID));
+                if (!ref_is_aggregate(pref))
                     continue;
                 SymAggClass classification;
-                SymTypeRef param_ref = call_binding->decl->as.function.parameter_types[i];
+                SymTypeRef param_ref = pref;
                 if (!sym_types_classify(param_ref, &classification)){
                     instruction_free(instruction);
                     ctx->status = IR_LOWER_INVALID_AST;
@@ -1565,6 +1679,15 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
             ctx->status = IR_LOWER_INVALID_AST;
             return;
         }
+        if (!scope_find_binding(ctx, expr->as.symbol.name)){
+            int addr_temp = emit_func_addr(ctx, expr->as.symbol.name);
+            if (addr_temp >= 0){
+                *result = addr_temp;
+                return;
+            }
+            if (ctx->status != IR_LOWER_OK)
+                return;
+        }
         int symbol_is_int = 0;
         int variable_id = scope_resolve_kind(ctx, expr->as.symbol.name, &symbol_is_int);
         if (variable_id < 0){
@@ -1761,8 +1884,13 @@ static int expr_type_ref_of(Lowerer *ctx, const Expr *expr, SymTypeRef *out){
         return 0;
     case EXPR_SYMBOL: {
         const VarBinding *binding = scope_find_binding(ctx, expr->as.symbol.name);
-        if (!binding)
-            return 0;
+        if (!binding){
+            SymTypeRef func_ref = func_ref_of_binding(ctx, expr->as.symbol.name);
+            if (sym_type_ref_is_invalid(func_ref))
+                return 0;
+            *out = func_ref;
+            return 1;
+        }
         *out = binding->ref;
         return !sym_type_ref_is_invalid(*out);
     }
@@ -1869,6 +1997,14 @@ static int expr_type_ref_of(Lowerer *ctx, const Expr *expr, SymTypeRef *out){
         return 0;
     }
     case EXPR_CALL: {
+        const VarBinding *var_binding = scope_find_binding(ctx, expr->as.call.name);
+        if (var_binding && var_binding->ref.kind == SYM_TYPE_REF_FUNC){
+            const SymFuncSig *sig = sym_types_func_signature(var_binding->ref.nominal_id);
+            if (!sig)
+                return 0;
+            *out = sig->return_type;
+            return !sym_type_ref_is_invalid(*out);
+        }
         const FuncBinding *binding = fscope_lookup(ctx, expr->as.call.name);
         if (binding && binding->decl){
             *out = binding->decl->as.function.return_type;
@@ -2590,9 +2726,15 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         lower_expr(ctx, stmt->as.let.initializer, &value);
         if (ctx->status != IR_LOWER_OK)
             return;
+        SymTypeRef let_ref = stmt->as.let.type;
+        if (sym_type_ref_is_invalid(let_ref)){
+            SymTypeRef inferred = sym_type_ref_scalar(SYM_TYPE_INVALID);
+            if (expr_type_ref_of(ctx, stmt->as.let.initializer, &inferred) && inferred.kind == SYM_TYPE_REF_FUNC)
+                let_ref = inferred;
+        }
         int variable_id = -1;
         int created = 0;
-        declare_variable_ref(ctx, stmt->as.let.name, stmt->as.let.type, &variable_id, &created);
+        declare_variable_ref(ctx, stmt->as.let.name, let_ref, &variable_id, &created);
         if (ctx->status == IR_LOWER_OK){
             int binding_is_int = 0;
             scope_resolve_kind(ctx, stmt->as.let.name, &binding_is_int);
@@ -3110,14 +3252,22 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             if (child.status == IR_LOWER_OK){
                 size_t total_params = parameter_count + hidden_count;
                 size_t *sizes = calloc(total_params, sizeof(*sizes));
-                if (!sizes){
+                int *pkinds = calloc(total_params, sizeof(*pkinds));
+                if (!sizes || !pkinds){
+                    free(sizes);
+                    free(pkinds);
                     child.status = IR_LOWER_OUT_OF_MEMORY;
                 } else {
+                    if (hidden_count)
+                        pkinds[0] = 1;
                     for (size_t pi = 0; pi < parameter_count; pi++){
                         if (stmt->as.function.parameter_types && ref_is_aggregate(stmt->as.function.parameter_types[pi]))
                             sizes[pi + hidden_count] = ref_byte_size(stmt->as.function.parameter_types[pi]);
+                        pkinds[pi + hidden_count] = stmt->as.function.parameter_types
+                            ? type_kind_of(stmt->as.function.parameter_types[pi]) : 0;
                     }
                     ir_function->parameter_sizes = sizes;
+                    ir_function->parameter_kinds = pkinds;
                     ir_function->return_size = child.return_is_aggregate ? ref_byte_size(stmt->as.function.return_type) : 0;
                     ir_function->return_is_aggregate = child.return_is_aggregate;
                     ir_function->parameter_ids = parameter_ids;
@@ -3292,6 +3442,9 @@ IrLowerStatus ir_lower_statement_diag(const Stmt *statement, IrModule **result, 
     scope_free_chain(ctx.scope);
     fscope_free_chain(ctx.fscope);
     free(ctx.temp_kinds);
+    for (size_t i = 0; i < shared->extern_count; i++)
+        free(shared->extern_names[i]);
+    free(shared->extern_names);
     free(shared);
     if (ctx.status != IR_LOWER_OK){
         if (diagnostic){

@@ -165,6 +165,18 @@ rebuilds the same sequences through the same builder and compares
 instruction by instruction, so the aggregate path is checked
 exactly like the scalar one.
 
+Indirect calls reuse the direct-call machinery with two extra
+instructions (`FUNC_ADDR` materializes a code address — a
+RIP-relative LEA with its own relocation kind — and
+`INDIRECT_CALL` carries the pointer as an explicit operand
+through MIR and Machine IR). The ABI builder parks the pointer
+in R11 across argument setup (it is not an argument register,
+and its previous content is restored from the preserved set), so
+the emitter's `call *%r11` form needs no dispatch. Parameter
+kinds are recorded explicitly on IR functions (`parameter_kinds`,
+format v8) so unused parameters keep their declared kind through
+MIR validation instead of being guessed from uses.
+
 ## Testing architecture
 
 Every stage has a unit test file under `tests/`, discovered by the

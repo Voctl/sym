@@ -523,7 +523,70 @@ static int parse_scalar_type_name(Parser *parser, SymType *out){
     advance(parser);
     return 1;
 }
+static int parse_func_type(Parser *parser, int is_extern, SymTypeRef *out){
+    /* `fn` already consumed; parse `(T, ...) -> T`. */
+    if (!match(parser, TOKEN_LPAREN)){
+        set_error_expected(parser, "'(' in function type");
+        return 0;
+    }
+    SymTypeRef *parameters = NULL;
+    size_t count = 0;
+    if (!check(parser, TOKEN_RPAREN)){
+        while (1){
+            SymTypeRef param = sym_type_ref_scalar(SYM_TYPE_INVALID);
+            if (!parse_type_ref(parser, &param))
+                goto fail;
+            SymTypeRef *items = realloc(parameters, (count + 1) * sizeof(*items));
+            if (!items)
+                goto fail;
+            parameters = items;
+            parameters[count++] = param;
+            if (!match(parser, TOKEN_COMMA))
+                break;
+        }
+    }
+    if (!match(parser, TOKEN_RPAREN)){
+        set_error_expected(parser, "')' in function type");
+        goto fail;
+    }
+    {
+        SymTypeRef return_type = sym_type_ref_scalar(SYM_TYPE_VOID);
+        if (match(parser, TOKEN_ARROW) && !parse_type_ref(parser, &return_type))
+            goto fail;
+        int signature_id = sym_types_func_register(parameters, count, return_type, is_extern);
+        free(parameters);
+        if (signature_id < 0){
+            set_error_expected(parser, "function signature");
+            return 0;
+        }
+        *out = sym_type_ref_func(signature_id);
+        return 1;
+    }
+fail:
+    free(parameters);
+    return 0;
+}
 static int parse_type_ref(Parser *parser, SymTypeRef *out){
+    if (check(parser, TOKEN_EXTERN)){
+        advance(parser);
+        if (!check(parser, TOKEN_STRING)){
+            set_error_expected(parser, "string literal \"C\"");
+            return 0;
+        }
+        Token linkage = parser->current;
+        if (!(linkage.length == 3 && memcmp(linkage.start, "\"C\"", 3) == 0)){
+            set_error_expected(parser, "\"C\" linkage");
+            return 0;
+        }
+        advance(parser);
+        if (!match(parser, TOKEN_FN)){
+            set_error_expected(parser, "'fn'");
+            return 0;
+        }
+        return parse_func_type(parser, 1, out);
+    }
+    if (match(parser, TOKEN_FN))
+        return parse_func_type(parser, 0, out);
     if (match(parser, TOKEN_STAR)){
         int pointee_const = 0;
         if (check(parser, TOKEN_IDENT) && parser->current.length == 5 &&

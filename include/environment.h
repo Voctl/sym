@@ -35,6 +35,8 @@ typedef struct {
     SymTypeRef return_type;
     Stmt *body;
     const Environment *closure;
+    int serial_id;
+    int is_extern;
 } FunctionEntry;
 struct Environment {
     EnvEntry *entries;
@@ -45,6 +47,7 @@ struct Environment {
     size_t function_capacity;
     const Environment *parent;
     EnvMemory *memory;
+    int next_function_serial;
 };
 void environment_init(Environment *env);
 void environment_init_scope(Environment *env, const Environment *parent);
@@ -71,4 +74,7 @@ int environment_set_bool(Environment *env, const char *name, int value);
 int environment_assign_bool(Environment *env, const char *name, int value);
 int environment_is_bool_var(const Environment *env, const char *name);
 const FunctionEntry *environment_get_function(const Environment *env, const char *name);
+const FunctionEntry *environment_get_function_by_serial(const Environment *env, int serial_id);
+int environment_function_value(const Environment *env, const char *name, double *value_out);
+int environment_set_extern_function(Environment *env, const char *name, char *const *parameters, const SymTypeRef *parameter_types, size_t parameter_count, SymTypeRef return_type);
 #endif

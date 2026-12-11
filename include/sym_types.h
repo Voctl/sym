@@ -57,7 +57,8 @@ typedef enum {
     SYM_TYPE_REF_POINTER,
     SYM_TYPE_REF_ARRAY,
     SYM_TYPE_REF_NULL,
-    SYM_TYPE_REF_NOMINAL
+    SYM_TYPE_REF_NOMINAL,
+    SYM_TYPE_REF_FUNC
 } SymTypeRefKind;
 typedef struct {
     SymTypeRefKind kind;
@@ -79,6 +80,25 @@ void sym_type_ref_format(SymTypeRef type, char *buffer, size_t capacity);
 SymTypeRef sym_type_ref_nominal(int nominal_id);
 SymTypeRef sym_type_ref_pointer_nominal(int nominal_id, int pointee_const);
 SymTypeRef sym_type_ref_array_nominal(int nominal_id, size_t length);
+SymTypeRef sym_type_ref_func(int signature_id);
+/*
+ * Function signatures for function-pointer types. A function type
+ * names its parameter types, its return type, and its calling
+ * convention (`extern "C"` or internal sym). Signatures are
+ * interned: structurally equal signatures share one id, so type
+ * equality for function types is an integer comparison. A
+ * function pointer value is one machine word (a code address
+ * natively), exactly like a data pointer; the kind distinction
+ * exists so the checker can keep the two apart.
+ */
+typedef struct {
+    SymTypeRef *parameters;
+    size_t parameter_count;
+    SymTypeRef return_type;
+    int is_extern;
+} SymFuncSig;
+int sym_types_func_register(const SymTypeRef *parameters, size_t count, SymTypeRef return_type, int is_extern);
+const SymFuncSig *sym_types_func_signature(int signature_id);
 /*
  * Nominal type registry: struct, union, and enum declarations for
  * one program, keyed by stable integer ids assigned at parse time

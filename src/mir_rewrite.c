@@ -75,6 +75,8 @@ static int is_definition_op(MirOp op){
     case MIR_ADDR:
     case MIR_LOAD_MEM:
     case MIR_CALL:
+    case MIR_FUNC_ADDR:
+    case MIR_INDIRECT_CALL:
         return 1;
     default:
         return 0;
@@ -109,6 +111,8 @@ static size_t instruction_use_count(const MirInstruction *instruction){
         return 2;
     case MIR_CALL:
         return instruction->argument_count;
+    case MIR_INDIRECT_CALL:
+        return instruction->argument_count + 1;
     default:
         return 0;
     }
@@ -131,6 +135,8 @@ static int instruction_use_at(const MirInstruction *instruction, size_t index){
         return instruction->source1;
     case MIR_CALL:
         return instruction->arguments[index];
+    case MIR_INDIRECT_CALL:
+        return index == 0 ? instruction->source1 : instruction->arguments[index - 1];
     default:
         return index == 0 ? instruction->source1 : instruction->source2;
     }
@@ -163,6 +169,8 @@ static int alloc_op_for(MirOp op){
     case MIR_LOAD_MEM: return MIR_ALLOC_LOAD_MEM;
     case MIR_STORE_MEM: return MIR_ALLOC_STORE_MEM;
     case MIR_CALL: return MIR_ALLOC_CALL;
+    case MIR_FUNC_ADDR: return MIR_ALLOC_FUNC_ADDR;
+    case MIR_INDIRECT_CALL: return MIR_ALLOC_INDIRECT_CALL;
     case MIR_JUMP: return MIR_ALLOC_JUMP;
     case MIR_BRANCH: return MIR_ALLOC_BRANCH;
     case MIR_RETURN: return MIR_ALLOC_RETURN;
@@ -480,7 +488,7 @@ static MirRewriteStatus rewrite_function(const MirFunction *function, const MirF
                     status = append_instruction(out_block, &reload);
                 }
             }
-            if (status == MIR_REWRITE_OK && instruction->op == MIR_CALL){
+            if (status == MIR_REWRITE_OK && (instruction->op == MIR_CALL || instruction->op == MIR_INDIRECT_CALL)){
                 rebuilt.return_size = instruction->return_size;
                 rebuilt.return_classes[0] = instruction->return_classes[0];
                 rebuilt.return_classes[1] = instruction->return_classes[1];
@@ -517,7 +525,9 @@ static MirRewriteStatus rewrite_function(const MirFunction *function, const MirF
                     }
                     operand = operand_register(physical, vreg, assignment->kind);
                 }
-                if (instruction->op == MIR_CALL){
+                if (instruction->op == MIR_INDIRECT_CALL && u == 0){
+                    rebuilt.source1 = operand;
+                } else if (instruction->op == MIR_CALL || instruction->op == MIR_INDIRECT_CALL){
                     rebuilt.arguments = realloc(rebuilt.arguments, (rebuilt.argument_count + 1) * sizeof(*rebuilt.arguments));
                     if (!rebuilt.arguments){
                         status = MIR_REWRITE_OUT_OF_MEMORY;
@@ -626,6 +636,8 @@ static int instruction_is_defining_alloc(MirOp op){
     case MIR_ADDR:
     case MIR_LOAD_MEM:
     case MIR_CALL:
+    case MIR_FUNC_ADDR:
+    case MIR_INDIRECT_CALL:
         return 1;
     default:
         return 0;
@@ -676,12 +688,17 @@ MirRewriteStatus mir_promote_locals(MirModule *module){
                 case MIR_CALL:
                     uses = instruction->argument_count;
                     break;
+                case MIR_INDIRECT_CALL:
+                    uses = instruction->argument_count + 1;
+                    break;
                 default:
                     break;
                 }
                 for (size_t u = 0; u < uses; u++){
                     int vreg = -1;
-                    if (instruction->op == MIR_CALL)
+                    if (instruction->op == MIR_INDIRECT_CALL)
+                        vreg = u == 0 ? instruction->source1 : instruction->arguments[u - 1];
+                    else if (instruction->op == MIR_CALL)
                         vreg = instruction->arguments[u];
                     else if (u == 0)
                         vreg = instruction->source1;
@@ -918,6 +935,13 @@ static int alloc_is_definition(MirAllocOp op){
     }
 }
 static MirAllocatedOperand *use_operand(MirAllocatedInstruction *instruction, const MirInstruction *original, size_t index){
+    if (original->op == MIR_INDIRECT_CALL){
+        if (index == 0)
+            return &instruction->source1;
+        if (index - 1 >= instruction->argument_count)
+            return NULL;
+        return &instruction->arguments[index - 1];
+    }
     if (original->op == MIR_CALL){
         if (index >= instruction->argument_count)
             return NULL;
@@ -1098,13 +1122,13 @@ MirRewriteStatus mir_allocated_validate(const MirModule *module, const MirRegist
                     status = MIR_REWRITE_INVALID_ALLOCATION;
                 if ((original->op == MIR_JUMP || original->op == MIR_BRANCH) && instruction->label_id != original->label_id)
                     status = MIR_REWRITE_INVALID_ALLOCATION;
-                if (original->op == MIR_CALL &&
+                if ((original->op == MIR_CALL || original->op == MIR_INDIRECT_CALL) &&
                     (instruction->function_id != original->function_id || instruction->argument_count != original->argument_count ||
                      !instruction->name || !original->name || strcmp(instruction->name, original->name) != 0))
                     status = MIR_REWRITE_INVALID_ALLOCATION;
                 if (status != MIR_REWRITE_OK)
                     break;
-                if (original->op != MIR_CALL && instruction->argument_count)
+                if (original->op != MIR_CALL && original->op != MIR_INDIRECT_CALL && instruction->argument_count)
                     status = MIR_REWRITE_INVALID_ALLOCATION;
                 int definition = is_definition_op(original->op);
                 const MirVRegAssignment *dest_assignment = NULL;
@@ -1147,7 +1171,7 @@ MirRewriteStatus mir_allocated_validate(const MirModule *module, const MirRegist
                 }
                 if (status != MIR_REWRITE_OK)
                     break;
-                if (uses < 2 && original->op != MIR_CALL && instruction->source2.virtual_register != -1)
+                if (uses < 2 && original->op != MIR_CALL && original->op != MIR_INDIRECT_CALL && instruction->source2.virtual_register != -1)
                     status = MIR_REWRITE_INVALID_ALLOCATION;
                 if (uses == 0 && instruction->source1.virtual_register != -1)
                     status = MIR_REWRITE_INVALID_ALLOCATION;

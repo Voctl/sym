@@ -67,6 +67,8 @@ static int is_definition_op(MirOp op){
     case MIR_ADDR:
     case MIR_LOAD_MEM:
     case MIR_CALL:
+    case MIR_FUNC_ADDR:
+    case MIR_INDIRECT_CALL:
         return 1;
     default:
         return 0;
@@ -131,7 +133,10 @@ static int expected_dest_kind(const MirModule *module, const MirFunction *functi
     case MIR_TRUNC32:
     case MIR_TRUNC: return source1 == MIR_VALUE_INT ? MIR_VALUE_INT : (source1 < 0 ? -1 : -2);
     case MIR_ADDR: return MIR_VALUE_INT;
+    case MIR_FUNC_ADDR: return MIR_VALUE_INT;
     case MIR_LOAD_MEM: return (int)instruction->kind;
+    case MIR_INDIRECT_CALL:
+        return (int)instruction->kind;
     case MIR_CALL:
         if (instruction->function_id == -2){
             return (int)instruction->kind;
@@ -228,6 +233,8 @@ static void compute_hull(const MirFunction *function, const MirRegisterLiveness 
             case MIR_ITOB:
             case MIR_TRUNC32:
             case MIR_CALL:
+            case MIR_FUNC_ADDR:
+            case MIR_INDIRECT_CALL:
                 definition = instruction->destination;
                 break;
             default:

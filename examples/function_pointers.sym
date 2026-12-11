@@ -1,0 +1,16 @@
+// Function pointers: functions as values, passed and called indirectly.
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+fn mul(a: i64, b: i64) -> i64 { return a * b; }
+fn apply(f: fn(i64, i64) -> i64, x: i64, y: i64) -> i64 { return f(x, y); }
+fn pick(which: i64) -> fn(i64, i64) -> i64 {
+    if (which == 1) { return add; }
+    return mul;
+}
+fn main() -> i32 {
+    let f = add;
+    if (f(20, 22) != 42) { return 1; }
+    if (apply(mul, 6, 7) != 42) { return 2; }
+    let g = pick(1);
+    print(to_f64(g(20, 22)));
+    return 0;
+}

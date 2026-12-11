@@ -56,6 +56,8 @@ static int is_definition_op(MirOp op){
     case MIR_ADDR:
     case MIR_LOAD_MEM:
     case MIR_CALL:
+    case MIR_FUNC_ADDR:
+    case MIR_INDIRECT_CALL:
         return 1;
     default:
         return 0;

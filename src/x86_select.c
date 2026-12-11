@@ -1228,10 +1228,27 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
             return X86_SELECT_OK;
         return emit_binary_reg(out_block, input, X86_CVTSI2SD, destination, source1);
     }
+    case MIR_ALLOC_FUNC_ADDR: {
+        X86Instruction instruction = make_instruction(X86_LEA, input);
+        X86Operand addr = mem_operand(X86_SLOT_NONE, -1, 64, MIR_VALUE_INT,
+            input->function_id == -2 ? input->name : NULL);
+        addr.function_address = 1;
+        addr.label_id = input->function_id;
+        instruction.operands[0] = destination;
+        instruction.operands[1] = addr;
+        instruction.operand_count = 2;
+        instruction.width_bits = 64;
+        return emit(out_block, &instruction);
+    }
+    case MIR_ALLOC_INDIRECT_CALL:
     case MIR_ALLOC_CALL: {
         X86Instruction instruction = make_instruction(X86_CALL, input);
         instruction.operands[0] = destination;
         instruction.operand_count = 1;
+        if (input->op == MIR_ALLOC_INDIRECT_CALL){
+            instruction.operands[1] = source1;
+            instruction.operand_count = 2;
+        }
         instruction.function_id = input->function_id;
         instruction.is_helper = input->function_id == -1 && input->name && strcmp(input->name, "pow") == 0;
         if (input->function_id == -1 && input->name){
@@ -1468,7 +1485,7 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
                                 forward_map[sl] = -1;
                         }
                     }
-                    if (input->op == MIR_ALLOC_CALL){
+                    if (input->op == MIR_ALLOC_CALL || input->op == MIR_ALLOC_INDIRECT_CALL){
                         for (size_t sl = 0; sl < function->slot_count; sl++){
                             if (forward_map[sl] < 0)
                                 continue;

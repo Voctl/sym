@@ -272,6 +272,35 @@ pointers is fine. A struct or union containing `bool` fields
 cannot be passed to C yet: bool fields are word-sized in sym
 but one byte in C, which would shift every following field.
 
+## Function pointers
+
+A function type is written `fn(T, U) -> R` (and
+`extern "C" fn(T, U) -> R` for the C convention); parameters are
+types only, and the return arrow may be omitted for `void`.
+Signatures are interned in the type registry, so two spellings of
+the same signature are the same type. A function pointer is one
+word — a code address — distinct from a data pointer: the two
+never convert, a function pointer cannot be dereferenced or
+indexed, and `null` is the only non-function value assignable to
+the type. Compatibility is exact (parameter count, parameter
+types, return type), with one deliberate relaxation: between the
+internal and the `extern "C"` conventions, a signature with no
+aggregate parameters or return is compatible in both directions,
+because for scalars the two conventions are the same register
+assignment. Aggregate signatures must match their convention
+exactly, since the passing rules differ.
+
+A function name used as a value has its declared signature type.
+Only top-level (and block-level) functions may be used this way:
+a nested function can capture its defining frame, and a code
+address cannot carry that environment — closures do not exist in
+the language. Builtin names (`sin`, `print`, ...) are not values.
+An indirect call takes its argument and return types from the
+variable's signature; the same name called directly still means
+the declared function, so a scalar variable may shadow a function
+name for value uses while calls keep resolving to the function
+unless the variable itself has function type.
+
 ## Legacy typing
 
 Programs written before annotations existed type-check under one

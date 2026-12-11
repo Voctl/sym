@@ -186,6 +186,7 @@ static int reg_class_ok(X86Reg reg, X86RegisterClass reg_class){
     return info && info->reg_class == reg_class;
 }
 static X86MachineStatus validate_operand(const X86MachineModule *module, const X86MachineFunction *function, const MirRegisterPool *pool, const X86Operand *operand, int is_destination){
+    (void)0;
     (void)module;
     (void)function;
     switch (operand->kind){
@@ -262,6 +263,11 @@ static X86MachineStatus validate_instruction(const X86MachineModule *module, con
         }
         for (size_t a = 0; a < instruction->argument_count; a++){
             X86MachineStatus status = validate_operand(module, function, pool, &instruction->arguments[a], 0);
+            if (status != X86_MACHINE_OK)
+                return status;
+        }
+        if (instruction->operand_count > 1){
+            X86MachineStatus status = validate_operand(module, function, pool, &instruction->operands[1], 0);
             if (status != X86_MACHINE_OK)
                 return status;
         }

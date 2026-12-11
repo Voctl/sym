@@ -53,7 +53,14 @@ typedef enum {
     IR_ADDR,
     IR_LOAD_MEM,
     IR_STORE_MEM,
-    IR_TRUNC
+    IR_TRUNC,
+    /* FUNC_ADDR: destination (int), function_id (>= 0 internal,
+     * -2 extern by name), int_value is the interpreter encoding of
+     * the function pointer (id + 1 internal, negative for extern). */
+    IR_FUNC_ADDR,
+    /* INDIRECT_CALL: like CALL, plus source1 (function pointer
+     * temp); function_id is -3 (internal) or -4 (extern "C"). */
+    IR_INDIRECT_CALL
 } IrOp;
 typedef struct {
     IrOp op;
@@ -103,6 +110,7 @@ typedef struct {
     size_t parameter_count;
     int *parameter_ids;
     size_t *parameter_sizes;
+    int *parameter_kinds;
     size_t return_size;
     int return_is_aggregate;
     IrCapture *captures;

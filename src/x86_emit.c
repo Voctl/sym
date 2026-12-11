@@ -398,6 +398,28 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
     case X86_LEA: {
         if (instruction->operand_count != 2 || op0->kind != X86_OPERAND_REGISTER || op1->kind != X86_OPERAND_MEMORY)
             return X86_EMIT_INVALID_OPERAND;
+        if (op1->function_address){
+            X86EmitStatus status = emit_rex(ctx, op0->width_bits == 64, op0->reg, NULL, 0);
+            if (status == X86_EMIT_OK)
+                status = emit_byte(ctx, 0x8D);
+            if (status == X86_EMIT_OK)
+                status = emit_modrm(ctx, 0, reg_encoding(op0->reg), 5);
+            size_t disp_offset = ctx->pos;
+            int32_t disp = 0;
+            if (!ctx->count_only && op1->label_id >= 0){
+                for (size_t f = 0; f < ctx->module->function_count; f++){
+                    if (ctx->module->functions[f].id == op1->label_id){
+                        disp = (int32_t)((int64_t)ctx->function_offsets[f] - (int64_t)(instr_offset + instr_size));
+                        break;
+                    }
+                }
+            }
+            if (status == X86_EMIT_OK)
+                status = emit_u32(ctx, (uint32_t)disp);
+            if (status == X86_EMIT_OK)
+                status = record_reloc(ctx, X86_RELOC_FUNC_PC32, disp_offset, op1->label_id, op1->label_id >= 0 ? NULL : op1->symbol, 0);
+            return status;
+        }
         X86EmitStatus status = emit_rex(ctx, op0->width_bits == 64, op0->reg, op1, 0);
         if (status == X86_EMIT_OK)
             status = emit_byte(ctx, 0x8D);
@@ -697,6 +719,24 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
         return status;
     }
     case X86_CALL: {
+        if (instruction->operand_count == 2){
+            if (!op1 || op1->kind != X86_OPERAND_REGISTER || op1->reg < 0 || op1->reg >= X86_XMM0)
+                return X86_EMIT_INVALID_OPERAND;
+            X86Operand r11_op = *op1;
+            if (instruction->function_id == -3 || instruction->function_id == -4)
+                r11_op.reg = X86_R11;
+            X86EmitStatus status = emit_rex(ctx, 1, (X86Reg)-1, &r11_op, 0);
+            if (status == X86_EMIT_OK)
+                status = emit_byte(ctx, 0xFF);
+            if (status == X86_EMIT_OK){
+                /* The ABI builder parks the function pointer in R11
+                 * (operands[1] names the original register it was
+                 * saved from). */
+                X86Reg target_reg = instruction->function_id == -3 || instruction->function_id == -4 ? X86_R11 : op1->reg;
+                status = emit_modrm(ctx, 3, 2, reg_encoding(target_reg) & 7);
+            }
+            return status;
+        }
         X86EmitStatus status = emit_byte(ctx, 0xE8);
         size_t disp_offset = ctx->pos;
         int32_t disp = 0;

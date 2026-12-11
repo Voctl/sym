@@ -509,6 +509,7 @@ void environment_init(Environment *env){
     env->function_capacity = 0;
     env->parent = NULL;
     env->memory = env_memory_new();
+    env->next_function_serial = 0;
 }
 void environment_init_scope(Environment *env, const Environment *parent){
     environment_init(env);
@@ -989,6 +990,12 @@ int environment_set_function(Environment *env, const char *name, char *const *pa
     if (!function.body)
         goto fail;
     function.closure = env;
+    {
+        Environment *root = env;
+        while (root->parent)
+            root = (Environment *)root->parent;
+        function.serial_id = root->next_function_serial++;
+    }
     for (size_t i = 0; i < env->function_count; i++){
         if (strcmp(env->functions[i].name, name) == 0){
             function_entry_free(&env->functions[i]);
@@ -1011,6 +1018,88 @@ int environment_set_function(Environment *env, const char *name, char *const *pa
 fail:
     function_entry_free(&function);
     return 0;
+}
+const FunctionEntry *environment_get_function_by_serial(const Environment *env, int serial_id){
+    if (!env || serial_id < 0)
+        return NULL;
+    for (const Environment *scope = env; scope; scope = scope->parent){
+        for (size_t i = 0; i < scope->function_count; i++){
+            if (scope->functions[i].serial_id == serial_id)
+                return &scope->functions[i];
+        }
+    }
+    return NULL;
+}
+int environment_function_value(const Environment *env, const char *name, double *value_out){
+    const FunctionEntry *function = environment_get_function(env, name);
+    if (!function || !value_out)
+        return 0;
+    *value_out = function->is_extern ? -(double)(function->serial_id + 1) : (double)(function->serial_id + 1);
+    return 1;
+}
+int environment_set_extern_function(Environment *env, const char *name, char *const *parameters, const SymTypeRef *parameter_types, size_t parameter_count, SymTypeRef return_type){
+    if (!env || !name || (parameter_count && !parameters))
+        return 0;
+    FunctionEntry function = {0};
+    function.name = copy_string(name);
+    if (!function.name)
+        return 0;
+    function.is_extern = 1;
+    {
+        Environment *root = env;
+        while (root->parent)
+            root = (Environment *)root->parent;
+        function.serial_id = root->next_function_serial++;
+    }
+    if (parameter_count){
+        if (parameter_count > SIZE_MAX / sizeof(*function.parameters)){
+            free(function.name);
+            return 0;
+        }
+        function.parameters = calloc(parameter_count, sizeof(*function.parameters));
+        function.parameter_types = malloc(parameter_count * sizeof(*function.parameter_types));
+        if (!function.parameters || !function.parameter_types){
+            free(function.parameters);
+            free(function.parameter_types);
+            free(function.name);
+            return 0;
+        }
+        for (size_t i = 0; i < parameter_count; i++){
+            function.parameters[i] = copy_string(parameters[i]);
+            if (!function.parameters[i]){
+                function.parameter_count = i;
+                function_entry_free(&function);
+                return 0;
+            }
+            function.parameter_types[i] = parameter_types ? parameter_types[i] : sym_type_ref_scalar(SYM_TYPE_INVALID);
+        }
+        function.parameter_count = parameter_count;
+    }
+    function.return_type = return_type;
+    function.closure = env;
+    for (size_t i = 0; i < env->function_count; i++){
+        if (strcmp(env->functions[i].name, name) == 0){
+            function_entry_free(&env->functions[i]);
+            env->functions[i] = function;
+            return 1;
+        }
+    }
+    if (env->function_count == env->function_capacity){
+        size_t capacity = env->function_capacity ? env->function_capacity * 2 : 8;
+        if (capacity < env->function_capacity || capacity > SIZE_MAX / sizeof(*env->functions)){
+            function_entry_free(&function);
+            return 0;
+        }
+        FunctionEntry *items = realloc(env->functions, capacity * sizeof(*items));
+        if (!items){
+            function_entry_free(&function);
+            return 0;
+        }
+        env->functions = items;
+        env->function_capacity = capacity;
+    }
+    env->functions[env->function_count++] = function;
+    return 1;
 }
 const FunctionEntry *environment_get_function(const Environment *env, const char *name){
     if (!env || !name)

@@ -25,7 +25,8 @@ typedef enum {
 } X86EmitStatus;
 typedef enum {
     X86_RELOC_CALL_PC32 = 1,
-    X86_RELOC_CONST_PC32 = 2
+    X86_RELOC_CONST_PC32 = 2,
+    X86_RELOC_FUNC_PC32 = 3
 } X86RelocationType;
 typedef struct {
     int type;

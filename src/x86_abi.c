@@ -214,7 +214,7 @@ static int instruction_skipped_for_liveness(const X86Instruction *instruction, i
         return 0;
     if (instruction->source_alloc_op == -2)
         return 1;
-    return (instruction->source_alloc_op == MIR_ALLOC_CALL || instruction->source_alloc_op == MIR_ALLOC_POW) &&
+    return (instruction->source_alloc_op == MIR_ALLOC_CALL || instruction->source_alloc_op == MIR_ALLOC_INDIRECT_CALL || instruction->source_alloc_op == MIR_ALLOC_POW) &&
         instruction->op != X86_CALL;
 }
 static void instruction_use_def(const X86Instruction *instruction, int lowered, uint64_t *use, uint64_t *def){
@@ -223,6 +223,8 @@ static void instruction_use_def(const X86Instruction *instruction, int lowered, 
     if (instruction->op == X86_CALL){
         for (size_t a = 0; a < instruction->argument_count; a++)
             operand_use_regs(&instruction->arguments[a], use, lowered);
+        if (instruction->operand_count > 1)
+            operand_use_regs(&instruction->operands[1], use, lowered);
         if (instruction->operand_count)
             operand_def_reg(&instruction->operands[0], def);
         return;
@@ -635,6 +637,11 @@ static X86AbiStatus build_call_setup_agg(const X86MachineFunction *caller, const
                 status = emit_push(setup, call, reg_op(X86_RAX, 64, addr->virtual_register, MIR_VALUE_INT));
         }
     }
+    if (status == X86_ABI_OK && (call->function_id == -3 || call->function_id == -4) && call->operand_count > 1){
+        status = emit_push(setup, call, call->operands[1]);
+        if (status == X86_ABI_OK)
+            status = emit_pop(setup, call, reg_op(X86_R11, 64, -1, MIR_VALUE_INT));
+    }
     if (status == X86_ABI_OK && combined)
         status = emit_rsp_imm(setup, call, X86_SUB, (int64_t)combined);
     for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
@@ -735,7 +742,7 @@ static X86AbiStatus build_call_setup_agg(const X86MachineFunction *caller, const
 }
 
 static X86AbiStatus build_call_setup(const X86MachineModule *module, const X86MachineFunction *caller, const X86MachineFunction *callee, const X86Instruction *call, const X86Reg *preserved, size_t preserved_count, InstrList *setup, InstrList *teardown){
-    if (call->function_id == -2 && call->argument_sizes){
+    if ((call->function_id == -2 || call->function_id == -4) && call->argument_sizes){
         int any_agg = call->return_size > 0;
         for (size_t ai = 0; ai < call->argument_count && !any_agg; ai++)
             any_agg = call->argument_sizes[ai] > 0;
@@ -808,6 +815,15 @@ static X86AbiStatus build_call_setup(const X86MachineModule *module, const X86Ma
     for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
         if (!classes[i].is_stack && kinds[i] != MIR_VALUE_FLOAT)
             status = emit_push(setup, call, call->arguments[i]);
+    }
+    if (status == X86_ABI_OK && (call->function_id == -3 || call->function_id == -4) && call->operand_count > 1){
+        /* Park the function pointer in R11 where the argument
+         * setup below cannot clobber it; R11 is not an argument
+         * register and any live value in it is restored from the
+         * preserved set in the teardown. */
+        status = emit_push(setup, call, call->operands[1]);
+        if (status == X86_ABI_OK)
+            status = emit_pop(setup, call, reg_op(X86_R11, 64, -1, MIR_VALUE_INT));
     }
     if (status == X86_ABI_OK && combined)
         status = emit_rsp_imm(setup, call, X86_SUB, (int64_t)combined);
@@ -1032,7 +1048,7 @@ static X86AbiStatus build_entry_moves(const X86MachineFunction *function, InstrL
                     const X86MachineParameter *param = &function->parameters[i];
                     if (param->location.reg == classes[i].reg)
                         continue;
-                    X86Operand source = reg_op(classes[i].reg, param->location.width_bits, param->vreg, param->kind);
+                    X86Operand source = reg_op(classes[i].reg, param->location.width_bits, -1, param->kind);
                     status = emit_mov2(out, NULL, param->location, source);
                 }
                 free(remaining);
@@ -1051,7 +1067,7 @@ static X86AbiStatus build_entry_moves(const X86MachineFunction *function, InstrL
      * a reserved area below rsp. */
     for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
         if (!classes[i].is_stack && kinds[i] != MIR_VALUE_FLOAT)
-            status = emit_push(out, NULL, reg_op(classes[i].reg, 64, function->parameters[i].vreg, MIR_VALUE_INT));
+            status = emit_push(out, NULL, reg_op(classes[i].reg, 64, -1, MIR_VALUE_INT));
     }
     if (status == X86_ABI_OK && float_stage_bytes)
         status = emit_rsp_imm(out, NULL, X86_SUB, (int64_t)float_stage_bytes);
@@ -1060,7 +1076,7 @@ static X86AbiStatus build_entry_moves(const X86MachineFunction *function, InstrL
         for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
             if (!classes[i].is_stack && kinds[i] == MIR_VALUE_FLOAT){
                 X86Operand memory = rsp_mem_op((int64_t)stage_index * 8, 128, function->parameters[i].vreg, MIR_VALUE_FLOAT);
-                status = emit_mov2(out, NULL, memory, reg_op(classes[i].reg, 128, function->parameters[i].vreg, MIR_VALUE_FLOAT));
+                status = emit_mov2(out, NULL, memory, reg_op(classes[i].reg, 128, -1, MIR_VALUE_FLOAT));
                 stage_index++;
             }
         }
@@ -1281,7 +1297,7 @@ X86AbiStatus x86_abi_apply(X86MachineModule *module){
                 }
                 const X86MachineFunction *callee_fn = NULL;
                 if (instruction->op == X86_CALL){
-                    if (instruction->function_id == -2){
+                    if (instruction->function_id == -2 || instruction->function_id == -3 || instruction->function_id == -4){
                         /* External C call: name and arity were checked
                          * by the typechecker; nothing to verify here. */
                     } else if (instruction->function_id < 0){
@@ -1467,7 +1483,7 @@ X86AbiStatus x86_abi_validate(const X86MachineModule *module){
                         call_preserved_free(&call_preserved);
                         return X86_ABI_INVALID_MIR;
                     }
-                    if (instruction->function_id == -2){
+                    if (instruction->function_id == -2 || instruction->function_id == -3 || instruction->function_id == -4){
                         /* External C call: name and arity were checked
                          * by the typechecker; nothing to verify here. */
                     } else if (instruction->function_id < 0){
@@ -1514,6 +1530,7 @@ X86AbiStatus x86_abi_validate(const X86MachineModule *module){
                     }
                     for (size_t s = 0; s < teardown.count; s++){
                         if (!instruction_equal(&block->instructions[i + 1 + s], &teardown.items[s])){
+                            
                             list_free(&setup);
                             list_free(&teardown);
                             call_preserved_free(&call_preserved);
@@ -1544,7 +1561,7 @@ X86AbiStatus x86_abi_validate(const X86MachineModule *module){
                             }
                         }
                     }
-                    if (instruction->function_id == -2){
+                    if (instruction->function_id == -2 || instruction->function_id == -3 || instruction->function_id == -4){
                         /* External C call: name and arity were checked
                          * by the typechecker; nothing to verify here. */
                     } else if (instruction->function_id < 0){

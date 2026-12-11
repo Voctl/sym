@@ -91,6 +91,8 @@ static int instruction_definition(const IrInstruction *instruction){
     case IR_ADDR:
     case IR_LOAD_MEM:
     case IR_TRUNC:
+    case IR_FUNC_ADDR:
+    case IR_INDIRECT_CALL:
         return instruction->destination;
     default:
         return -1;
@@ -127,6 +129,12 @@ static IrInterpreterStatus collect_temps(const IrFunction *function, int **ids_o
                 status = push_temp(&ids, &count, &capacity, instruction->source2);
             break;
         case IR_CALL:
+            for (size_t a = 0; a < instruction->argument_count && status == IR_INTERPRETER_OK; a++)
+                status = push_temp(&ids, &count, &capacity, instruction->arguments[a]);
+            break;
+        case IR_INDIRECT_CALL:
+            if (status == IR_INTERPRETER_OK)
+                status = push_temp(&ids, &count, &capacity, instruction->source1);
             for (size_t a = 0; a < instruction->argument_count && status == IR_INTERPRETER_OK; a++)
                 status = push_temp(&ids, &count, &capacity, instruction->arguments[a]);
             break;
@@ -977,6 +985,12 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
             pc++;
             break;
         }
+        case IR_FUNC_ADDR: {
+            temp_set_int(&frame, instruction->destination, instruction->int_value);
+            pc++;
+            break;
+        }
+        case IR_INDIRECT_CALL:
         case IR_CALL: {
             double *values = NULL;
             int64_t *ivalue_args = NULL;
@@ -1005,7 +1019,15 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
             double value = 0.0;
             int64_t ivalue = 0;
             int value_is_int = 0;
-            status = call_function(ctx, instruction->function_id, instruction->name, values, ivalue_args, arg_kinds, instruction->argument_count, depth, &value, &ivalue, &value_is_int);
+            if (instruction->op == IR_INDIRECT_CALL){
+                int64_t fp_value = temp_get_int(&frame, instruction->source1);
+                if (fp_value <= 0)
+                    status = IR_INTERPRETER_RUNTIME_ERROR;
+                else
+                    status = call_function(ctx, (int)(fp_value - 1), instruction->name, values, ivalue_args, arg_kinds, instruction->argument_count, depth, &value, &ivalue, &value_is_int);
+            } else {
+                status = call_function(ctx, instruction->function_id, instruction->name, values, ivalue_args, arg_kinds, instruction->argument_count, depth, &value, &ivalue, &value_is_int);
+            }
             free(values);
             free(ivalue_args);
             free(arg_kinds);

@@ -23,6 +23,7 @@ typedef struct {
     size_t parameter_count;
     SymTypeRef return_type;
     int is_extern;
+    int is_top_level;
 } FuncBinding;
 typedef struct FuncScope {
     FuncBinding *bindings;
@@ -232,6 +233,7 @@ static int func_declare(Checker *checker, const Stmt *function_stmt){
         scope->bindings[slot].parameter_types = NULL;
         scope->bindings[slot].parameter_count = count;
         scope->bindings[slot].is_extern = 0;
+        scope->bindings[slot].is_top_level = 0;
     }
     SymTypeRef *types = NULL;
     if (count){
@@ -247,6 +249,7 @@ static int func_declare(Checker *checker, const Stmt *function_stmt){
     scope->bindings[slot].return_type = !sym_type_ref_is_invalid(function_stmt->as.function.return_type)
         ? function_stmt->as.function.return_type : scalar_ref(SYM_TYPE_F64);
     scope->bindings[slot].is_extern = function_stmt->kind == STMT_EXTERN;
+    scope->bindings[slot].is_top_level = checker->function_depth == 0;
     return 1;
 }
 static int compatible(const Checker *checker, SymTypeRef expected, SymTypeRef actual, int actual_is_literal){
@@ -254,7 +257,7 @@ static int compatible(const Checker *checker, SymTypeRef expected, SymTypeRef ac
         return actual.kind == SYM_TYPE_REF_SCALAR &&
                (actual.scalar == SYM_TYPE_F64 || actual.scalar == SYM_TYPE_I64 || actual.scalar == SYM_TYPE_BOOL);
     if (actual.kind == SYM_TYPE_REF_NULL)
-        return expected.kind == SYM_TYPE_REF_POINTER;
+        return expected.kind == SYM_TYPE_REF_POINTER || expected.kind == SYM_TYPE_REF_FUNC;
     if (expected.kind == SYM_TYPE_REF_NULL)
         return 0;
     if (expected.kind == SYM_TYPE_REF_NOMINAL){
@@ -275,6 +278,44 @@ static int compatible(const Checker *checker, SymTypeRef expected, SymTypeRef ac
     }
     if (expected.kind == SYM_TYPE_REF_ARRAY)
         return sym_type_ref_equal(expected, actual);
+    if (expected.kind == SYM_TYPE_REF_FUNC || actual.kind == SYM_TYPE_REF_FUNC){
+        if (expected.kind != SYM_TYPE_REF_FUNC || actual.kind != SYM_TYPE_REF_FUNC)
+            return 0;
+        if (sym_type_ref_equal(expected, actual))
+            return 1;
+        /* A convention mismatch is allowed only when the scalar
+         * conventions coincide: no aggregate parameters or return
+         * (those are passed differently internal vs extern). */
+        const SymFuncSig *esig = sym_types_func_signature(expected.nominal_id);
+        const SymFuncSig *asig = sym_types_func_signature(actual.nominal_id);
+        if (!esig || !asig || esig->parameter_count != asig->parameter_count)
+            return 0;
+        if (!sym_type_ref_equal(esig->return_type, asig->return_type))
+            return 0;
+        for (size_t i = 0; i < esig->parameter_count; i++){
+            if (!sym_type_ref_equal(esig->parameters[i], asig->parameters[i]))
+                return 0;
+        }
+        SymTypeRef all[2];
+        all[0] = esig->return_type;
+        (void)all;
+        SymTypeRef agg_check[65];
+        size_t n = 0;
+        agg_check[n++] = esig->return_type;
+        for (size_t i = 0; i < esig->parameter_count && n < 65; i++)
+            agg_check[n++] = esig->parameters[i];
+        for (size_t i = 0; i < n; i++){
+            SymTypeRef t = agg_check[i];
+            if (t.kind == SYM_TYPE_REF_ARRAY)
+                return 0;
+            if (t.kind == SYM_TYPE_REF_NOMINAL){
+                const SymNominal *entry = sym_types_nominal(t.nominal_id);
+                if (!entry || !entry->is_enum)
+                    return 0;
+            }
+        }
+        return 1;
+    }
     if (actual.kind != SYM_TYPE_REF_SCALAR)
         return 0;
     if (expected.scalar == actual.scalar)
@@ -300,32 +341,45 @@ static int compatible(const Checker *checker, SymTypeRef expected, SymTypeRef ac
 static int scalar_compatible(const Checker *checker, SymType expected, SymTypeRef actual, int actual_is_literal){
     return compatible(checker, scalar_ref(expected), actual, actual_is_literal);
 }
-static TypecheckStatus check_annotation(Checker *checker, const Stmt *stmt, SymTypeRef type){
-    int supported = 0;
+static int annotation_supported(SymTypeRef type, unsigned depth){
+    if (depth > 32)
+        return 0;
     if (sym_type_ref_is_invalid(type))
-        return TYPECHECK_OK;
+        return 1;
     if (type.kind == SYM_TYPE_REF_SCALAR)
-        supported = sym_type_lowering_supported(type.scalar);
-    else if (type.kind == SYM_TYPE_REF_POINTER){
+        return type.scalar == SYM_TYPE_VOID || sym_type_lowering_supported(type.scalar);
+    if (type.kind == SYM_TYPE_REF_FUNC){
+        const SymFuncSig *sig = sym_types_func_signature(type.nominal_id);
+        if (!sig)
+            return 0;
+        for (size_t i = 0; i < sig->parameter_count; i++){
+            if (!annotation_supported(sig->parameters[i], depth + 1))
+                return 0;
+        }
+        return annotation_supported(sig->return_type, depth + 1);
+    }
+    if (type.kind == SYM_TYPE_REF_POINTER){
         if (type.pointee_nominal >= 0){
             const SymNominal *entry = sym_types_nominal(type.pointee_nominal);
-            supported = entry && entry->defined;
-        } else {
-            supported = sym_type_lowering_supported(type.scalar);
+            return entry && entry->defined;
         }
+        return sym_type_lowering_supported(type.scalar);
     }
-    else if (type.kind == SYM_TYPE_REF_ARRAY){
+    if (type.kind == SYM_TYPE_REF_ARRAY){
         if (type.elem_nominal >= 0){
             const SymNominal *entry = sym_types_nominal(type.elem_nominal);
-            supported = type.array_length > 0 && entry && entry->defined && sym_types_layout(type.elem_nominal);
-        } else {
-            supported = type.array_length > 0 && sym_type_lowering_supported(type.scalar);
+            return type.array_length > 0 && entry && entry->defined && sym_types_layout(type.elem_nominal);
         }
+        return type.array_length > 0 && sym_type_lowering_supported(type.scalar);
     }
-    else if (type.kind == SYM_TYPE_REF_NOMINAL){
+    if (type.kind == SYM_TYPE_REF_NOMINAL){
         const SymNominal *entry = sym_types_nominal(type.nominal_id);
-        supported = entry && entry->defined && sym_types_layout(type.nominal_id);
+        return entry && entry->defined && sym_types_layout(type.nominal_id);
     }
+    return 0;
+}
+static TypecheckStatus check_annotation(Checker *checker, const Stmt *stmt, SymTypeRef type){
+    int supported = annotation_supported(type, 0);
     if (!supported){
         diag_stmt(checker, TYPECHECK_UNSUPPORTED_TYPE, stmt, invalid_ref(), type.kind == SYM_TYPE_REF_SCALAR ? type : scalar_ref(type.scalar));
         return TYPECHECK_UNSUPPORTED_TYPE;
@@ -361,6 +415,46 @@ static TypecheckStatus check_call(Checker *checker, const Expr *expr, SymTypeRef
             }
             *out_type = sym_type_ref_nominal(nominal_id);
             return TYPECHECK_OK;
+        }
+    }
+    {
+        const VarBinding *var_binding = var_lookup_binding(checker, name);
+        if (var_binding && var_binding->type.kind == SYM_TYPE_REF_FUNC){
+            const SymFuncSig *sig = sym_types_func_signature(var_binding->type.nominal_id);
+            if (!sig){
+                diag_expr(checker, TYPECHECK_UNSUPPORTED_TYPE, expr, invalid_ref(), var_binding->type);
+                return TYPECHECK_UNSUPPORTED_TYPE;
+            }
+            if (count != sig->parameter_count){
+                diag_expr(checker, TYPECHECK_WRONG_ARGUMENT_COUNT, expr, invalid_ref(), invalid_ref());
+                return TYPECHECK_WRONG_ARGUMENT_COUNT;
+            }
+            for (size_t i = 0; i < count; i++){
+                SymTypeRef arg = invalid_ref();
+                int literal = 0;
+                if (sig->parameters[i].kind == SYM_TYPE_REF_ARRAY &&
+                    expr->as.call.arguments[i]->kind == EXPR_ARRAY_INIT){
+                    TypecheckStatus astatus = check_array_init_elements(checker, expr->as.call.arguments[i], sig->parameters[i]);
+                    if (astatus != TYPECHECK_OK)
+                        return astatus;
+                    continue;
+                }
+                TypecheckStatus astatus = check_expr(checker, expr->as.call.arguments[i], &arg, &literal);
+                if (astatus != TYPECHECK_OK)
+                    return astatus;
+                if (!compatible(checker, sig->parameters[i], arg, literal)){
+                    diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, sig->parameters[i], arg);
+                    return TYPECHECK_TYPE_MISMATCH;
+                }
+            }
+            *out_type = sig->return_type;
+            return TYPECHECK_OK;
+        }
+        if (var_binding && var_binding->depth >= 0 && !func_lookup(checker, name) && checker->typed){
+            /* A typed local shadows any function of this name, and
+             * it is not callable. */
+            diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, invalid_ref(), var_binding->type);
+            return TYPECHECK_TYPE_MISMATCH;
         }
     }
     if (eval_is_builtin_function(name)){
@@ -526,6 +620,23 @@ static TypecheckStatus check_binary(Checker *checker, const Expr *expr, SymTypeR
         diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, left_ref, right_ref);
         return TYPECHECK_TYPE_MISMATCH;
     }
+    if (left_ref.kind == SYM_TYPE_REF_FUNC || right_ref.kind == SYM_TYPE_REF_FUNC ||
+        (left_ref.kind == SYM_TYPE_REF_NULL && right_ref.kind == SYM_TYPE_REF_FUNC) ||
+        (right_ref.kind == SYM_TYPE_REF_NULL && left_ref.kind == SYM_TYPE_REF_FUNC)){
+        int equality = op == BINARY_EQ || op == BINARY_NE;
+        if (equality && left_ref.kind == SYM_TYPE_REF_FUNC && right_ref.kind == SYM_TYPE_REF_FUNC &&
+            compatible(checker, left_ref, right_ref, 0)){
+            *out_type = scalar_ref(SYM_TYPE_BOOL);
+            return TYPECHECK_OK;
+        }
+        if (equality && ((left_ref.kind == SYM_TYPE_REF_FUNC && right_ref.kind == SYM_TYPE_REF_NULL) ||
+                         (right_ref.kind == SYM_TYPE_REF_FUNC && left_ref.kind == SYM_TYPE_REF_NULL))){
+            *out_type = scalar_ref(SYM_TYPE_BOOL);
+            return TYPECHECK_OK;
+        }
+        diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, left_ref, right_ref);
+        return TYPECHECK_TYPE_MISMATCH;
+    }
     SymType left = left_ref.kind == SYM_TYPE_REF_SCALAR ? left_ref.scalar : SYM_TYPE_INVALID;
     SymType right = right_ref.kind == SYM_TYPE_REF_SCALAR ? right_ref.scalar : SYM_TYPE_INVALID;
     if (op == BINARY_AND || op == BINARY_OR){
@@ -644,8 +755,26 @@ static TypecheckStatus check_expr(Checker *checker, const Expr *expr, SymTypeRef
         {
             const VarBinding *binding = var_lookup_binding(checker, expr->as.symbol.name);
             if (!binding){
-                diag_expr(checker, TYPECHECK_UNDEFINED_VARIABLE, expr, invalid_ref(), invalid_ref());
-                return TYPECHECK_UNDEFINED_VARIABLE;
+                const FuncBinding *target = func_lookup(checker, expr->as.symbol.name);
+                if (!target){
+                    diag_expr(checker, TYPECHECK_UNDEFINED_VARIABLE, expr, invalid_ref(), invalid_ref());
+                    return TYPECHECK_UNDEFINED_VARIABLE;
+                }
+                if (!target->is_extern && !target->is_top_level){
+                    /* A nested function may capture its defining
+                     * frame; a plain code address cannot carry that,
+                     * and closures are not part of the language. */
+                    diag_expr(checker, TYPECHECK_UNSUPPORTED_TYPE, expr, invalid_ref(), invalid_ref());
+                    return TYPECHECK_UNSUPPORTED_TYPE;
+                }
+                int signature_id = target->parameter_count || 1
+                    ? sym_types_func_register(target->parameter_types, target->parameter_count, target->return_type, target->is_extern) : -1;
+                if (signature_id < 0){
+                    diag_expr(checker, TYPECHECK_OUT_OF_MEMORY, expr, invalid_ref(), invalid_ref());
+                    return TYPECHECK_OUT_OF_MEMORY;
+                }
+                *out_type = sym_type_ref_func(signature_id);
+                return TYPECHECK_OK;
             }
             if (binding->type.kind == SYM_TYPE_REF_ARRAY && binding->depth < checker->function_depth){
                 diag_expr(checker, TYPECHECK_UNSUPPORTED_TYPE, expr, invalid_ref(), binding->type);
@@ -1042,7 +1171,7 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
                 return TYPECHECK_TYPE_MISMATCH;
             }
             if (!has_annotation)
-                declared = scalar_ref(SYM_TYPE_F64);
+                declared = type.kind == SYM_TYPE_REF_FUNC ? type : scalar_ref(SYM_TYPE_F64);
         }
         if (!var_declare(checker, stmt->as.let.name, declared)){
             diag_stmt(checker, TYPECHECK_OUT_OF_MEMORY, stmt, invalid_ref(), invalid_ref());

@@ -581,6 +581,21 @@ static EvalStatus eval_object_address(const Expr *expr, Environment *env, size_t
 static EvalStatus eval_call(const Expr *expr, const Environment *env, double *result, unsigned depth){
     const char *name = expr->as.call.name;
     size_t count = expr->as.call.argument_count;
+    const FunctionEntry *indirect_function = NULL;
+    if (environment_entry_info(env, name, &(int){0}, &(int){0}, &(size_t){0}, &(size_t){0}, &(int){0}) >= 0){
+        /* A variable with this name may shadow a function (legacy
+         * sub: `let f = 10; fn f() ...; f()` calls the function).
+         * Only treat the variable as a function pointer when its
+         * value decodes to a registered function that is not the
+         * directly named one under a different identity. */
+        double fp_value = 0.0;
+        if (environment_get(env, name, &fp_value) && fp_value > 0.0){
+            const FunctionEntry *decoded = environment_get_function_by_serial(env, (int)fp_value - 1);
+            const FunctionEntry *direct = environment_get_function(env, name);
+            if (decoded && !decoded->is_extern && decoded->body && (!direct || direct == decoded))
+                indirect_function = decoded;
+        }
+    }
     if (strcmp(name, "input") == 0){
         if (count != 0)
             return EVAL_ARGUMENT_COUNT;
@@ -625,9 +640,11 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
             return EVAL_OK;
         }
     }
-    const FunctionEntry *function = environment_get_function(env, name);
+    const FunctionEntry *function = indirect_function ? indirect_function : environment_get_function(env, name);
     if (!function)
         return EVAL_UNKNOWN_FUNCTION;
+    if (function->is_extern || !function->body)
+        return EVAL_INVALID_EXPRESSION;
     if (count != function->parameter_count)
         return EVAL_ARGUMENT_COUNT;
     Environment local;
@@ -856,8 +873,11 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
         size_t address = 0;
         int elem_kind = 0;
         int found = environment_entry_info(env, expr->as.symbol.name, &kind, &ptr_kind, &array_length, &address, &elem_kind);
-        if (found < 0)
+        if (found < 0){
+            if (environment_function_value(env, expr->as.symbol.name, result))
+                return EVAL_OK;
             return EVAL_UNDEFINED_SYMBOL;
+        }
         if (array_length)
             return EVAL_INVALID_EXPRESSION;
         if (!environment_get(env, expr->as.symbol.name, result))
@@ -1150,6 +1170,12 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
             *result = wrapped;
             return EVAL_OK;
         }
+        if (declared.kind == SYM_TYPE_REF_FUNC){
+            if (!environment_set_int(env, stmt->as.let.name, (int64_t)value))
+                return EVAL_OUT_OF_MEMORY;
+            *result = value;
+            return EVAL_OK;
+        }
         if (!sym_type_ref_is_invalid(declared) && !ref_is_scalar(declared, SYM_TYPE_F64))
             return EVAL_INVALID_EXPRESSION;
         if (!environment_set(env, stmt->as.let.name, value))
@@ -1157,6 +1183,11 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         *result = value;
         return EVAL_OK;
     }
+    case STMT_EXTERN:
+        if (!environment_set_extern_function(env, stmt->as.function.name, stmt->as.function.parameters, stmt->as.function.parameter_types, stmt->as.function.parameter_count, stmt->as.function.return_type))
+            return EVAL_OUT_OF_MEMORY;
+        *result = 0.0;
+        return EVAL_OK;
     case STMT_FUNCTION:
         if (!environment_set_function_typed(env, stmt->as.function.name, stmt->as.function.parameters, stmt->as.function.parameter_types, stmt->as.function.parameter_count, stmt->as.function.return_type, stmt->as.function.body))
             return EVAL_OUT_OF_MEMORY;

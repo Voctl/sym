@@ -130,15 +130,29 @@ captures resolved through the lexical chain at compile time.
 The current implementation realizes captures with a static link
 register, in the classic style: calling a nested function passes a
 pointer to the defining activation, and captured accesses walk the
-chain. Captures do not escape — a function is not a value and
-cannot be stored — so a capture is valid exactly as long as the
-defining activation is alive, which is precisely the call's
-lifetime. This is a deliberate, small semantics. Whether nested
-functions survive into the final language is an open design
-question recorded in the roadmap; first-class closures with heap
-allocation are explicitly out of scope, and function pointers (a
-flat address plus the System V calling convention, no environment)
-are the planned mechanism for indirect calls.
+chain. Captures do not escape — a nested function that captures
+variables is not a value and cannot be stored — so a capture is
+valid exactly as long as the defining activation is alive, which
+is precisely the call's lifetime. This is a deliberate, small
+semantics. Whether nested functions survive into the final
+language is an open design question recorded in the roadmap;
+first-class closures with heap allocation are explicitly out of
+scope.
+
+Function pointers are the language's indirect-call mechanism: a
+flat code address plus an explicit signature type
+(`fn(i64, i64) -> i64`), with no environment attached. A top-level
+(or block-level) function name used as a value denotes its
+address; it can be stored, assigned, passed, returned, compared
+against `null` and other pointers of the same signature, and
+called indirectly. Nested functions are not values (they may
+capture), and there is no `&` form for taking a function address —
+the name itself is the value. Calling through `null` is undefined
+behavior, exactly like dereferencing a null data pointer. At
+`extern "C"` boundaries the signature carries the C convention,
+and a scalar-signature sym function may be passed to C (the
+conventions coincide for scalars); aggregate signatures must
+match their convention exactly.
 
 Control flow consists of `if` with an optional `else` (including
 `else if` chains), `while`, and `return`. There is no `for` loop

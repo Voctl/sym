@@ -305,6 +305,56 @@ static void test_aggregate_interop(void){
     compile_and_exit(compiler, "sym_driver_agg_internal.sym",
         "struct P { x: i64, y: i64 } fn make(a: i64) -> P { return P { x: a, y: 2 }; } fn getx(p: P) -> i64 { return p.x; } fn main() -> i32 { let p: P = make(40); if (getx(p) != 40 || p.x + p.y != 42) { return 1; } return 0; }", 0);
 }
+static void test_function_pointers(void){
+    const char *compiler = find_compiler();
+    assert(compiler != NULL);
+    compile_and_exit(compiler, "sym_driver_fp_basic.sym",
+        "fn add(a: i64, b: i64) -> i64 { return a + b; } fn apply(f: fn(i64, i64) -> i64, x: i64, y: i64) -> i64 { return f(x, y); } fn main() -> i32 { let f = add; if (f(20, 22) != 42) { return 1; } if (apply(f, 10, 32) != 42) { return 2; } if (apply(add, 1, 41) != 42) { return 3; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_fp_return.sym",
+        "fn add(a: i64, b: i64) -> i64 { return a + b; } fn mul(a: i64, b: i64) -> i64 { return a * b; } fn pick(w: i64) -> fn(i64, i64) -> i64 { if (w == 1) { return add; } return mul; } fn main() -> i32 { let p1 = pick(1); if (p1(20, 22) != 42) { return 1; } let p2 = pick(0); if (p2(6, 7) != 42) { return 2; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_fp_args.sym",
+        "fn sum8(a: i64, b: i64, c: i64, d: i64, e: i64, g: i64, h: i64, i: i64) -> i64 { return a + b + c + d + e + g + h + i; } fn mixf(a: f64, b: i64, c: f64) -> f64 { return a + to_f64(b) + c; } fn main() -> i32 { let s8 = sum8; if (s8(1, 2, 3, 4, 5, 6, 7, 14) != 42) { return 4; } let mf = mixf; if (mf(1.5, 40, 0.5) != 42.0) { return 5; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_fp_null.sym",
+        "fn add(a: i64, b: i64) -> i64 { return a + b; } fn main() -> i32 { let f = add; f = null; if (f != null) { return 8; } if (f == add) { return 9; } let held: fn(i64, i64) -> i64 = add; if (held == f) { return 10; } if (held != add) { return 11; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_fp_live.sym",
+        "fn add(a: i64, b: i64) -> i64 { return a + b; } fn main() -> i32 { let live: i64 = 20; let livef: f64 = 22.0; let f = add; if (f(live, 22) != 42 || live != 20 || livef != 22.0) { return 6; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_fp_nested_type.sym",
+        "fn add(a: i64, b: i64) -> i64 { return a + b; } fn twice(f: fn(i64, i64) -> i64, x: i64, y: i64) -> fn(i64, i64) -> i64 { return f; } fn main() -> i32 { let p = twice(add, 0, 0); if (p(40, 2) != 42) { return 3; } return 0; }", 0);
+    /* Extern "C" callbacks in both directions. */
+    const char *candidates[] = {"tests/c_lib/sym_fp_lib.c", "./tests/c_lib/sym_fp_lib.c", "../tests/c_lib/sym_fp_lib.c"};
+    const char *lib_src = NULL;
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++){
+        if (access(candidates[i], R_OK) == 0){
+            lib_src = candidates[i];
+            break;
+        }
+    }
+    assert(lib_src != NULL);
+    char lib_obj[1024];
+    char cmd[4096];
+    tmp_path(lib_obj, sizeof(lib_obj), "sym_driver_fplib.o");
+    snprintf(cmd, sizeof(cmd), "cc -O2 -c %s -o %s", lib_src, lib_obj);
+    assert(run_command(cmd) == 0);
+    const char *decls =
+        "struct P { x: i64, y: i64 }\n"
+        "fn add(a: i64, b: i64) -> i64 { return a + b; }\n"
+        "fn mul(a: i64, b: i64) -> i64 { return a * b; }\n"
+        "fn dbl(x: f64) -> f64 { return x * 2.0; }\n"
+        "extern \"C\" fn fp_apply(f: extern \"C\" fn(i64, i64) -> i64, x: i64, y: i64) -> i64;\n"
+        "extern \"C\" fn fp_get_c_add() -> extern \"C\" fn(i64, i64) -> i64;\n"
+        "extern \"C\" fn fp_get_c_mul() -> extern \"C\" fn(i64, i64) -> i64;\n"
+        "extern \"C\" fn fp_apply_d(f: extern \"C\" fn(f64) -> f64, x: f64) -> f64;\n"
+        "extern \"C\" fn fp_get_c_dbl() -> extern \"C\" fn(f64) -> f64;\n"
+        "extern \"C\" fn fp_sum_via(f: extern \"C\" fn(i64, i64) -> i64, p: P) -> i64;\n"
+        "extern \"C\" fn fp_make_via(f: extern \"C\" fn(i64, i64) -> i64, x: i64, y: i64) -> P;\n";
+    char source[8192];
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { if (fp_apply(add, 20, 22) != 42) { return 1; } if (fp_apply(mul, 6, 7) != 42) { return 2; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_fp_to_c.sym", source, 0);
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { let ca = fp_get_c_add(); if (ca(20, 22) != 42) { return 3; } let cm = fp_get_c_mul(); if (cm(6, 7) != 42) { return 4; } let cd = fp_get_c_dbl(); if (cd(21.0) != 42.0) { return 5; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_fp_from_c.sym", source, 0);
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { if (fp_apply_d(dbl, 21.0) != 42.0) { return 6; } let p: P = P { x: 20, y: 22 }; if (fp_sum_via(add, p) != 42) { return 7; } let r: P = fp_make_via(add, 20, 22); if (r.x != 42 || r.y != 21) { return 8; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_fp_agg.sym", source, 0);
+}
 static void test_layout_matches_c(void){
     const char *compiler = find_compiler();
     assert(compiler != NULL);
@@ -457,6 +507,7 @@ int main(void){
     test_compile_and_run();
     test_c_interop();
     test_aggregate_interop();
+    test_function_pointers();
     test_layout_matches_c();
     test_object_only_and_dumps();
     test_io_program();

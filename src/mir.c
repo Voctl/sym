@@ -136,6 +136,16 @@ static void print_instruction(FILE *stream, const MirInstruction *instruction){
         fputs(")\n", stream);
         break;
     }
+    case MIR_FUNC_ADDR:
+        fprintf(stream, "    %%%d = func_addr %s#%d\n", instruction->destination, name, instruction->function_id);
+        break;
+    case MIR_INDIRECT_CALL: {
+        fprintf(stream, "    %%%d = indirect_call %%%d(", instruction->destination, instruction->source1);
+        for (size_t i = 0; i < instruction->argument_count; i++)
+            fprintf(stream, "%s%%%d", i ? ", " : "", instruction->arguments ? instruction->arguments[i] : -1);
+        fputs(")\n", stream);
+        break;
+    }
     case MIR_JUMP:
         fprintf(stream, "    jump b%d\n", instruction->label_id);
         break;

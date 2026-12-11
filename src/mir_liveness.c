@@ -54,6 +54,8 @@ static int instruction_definition(const MirInstruction *instruction){
     case MIR_ADDR:
     case MIR_LOAD_MEM:
     case MIR_CALL:
+    case MIR_FUNC_ADDR:
+    case MIR_INDIRECT_CALL:
         return instruction->destination;
     default:
         return -1;
@@ -88,6 +90,8 @@ static size_t instruction_use_count(const MirInstruction *instruction){
         return 2;
     case MIR_CALL:
         return instruction->argument_count;
+    case MIR_INDIRECT_CALL:
+        return instruction->argument_count + 1;
     default:
         return 0;
     }
@@ -110,6 +114,8 @@ static int instruction_use_at(const MirInstruction *instruction, size_t index){
         return instruction->source1;
     case MIR_CALL:
         return instruction->arguments[index];
+    case MIR_INDIRECT_CALL:
+        return index == 0 ? instruction->source1 : instruction->arguments[index - 1];
     default:
         return index == 0 ? instruction->source1 : instruction->source2;
     }

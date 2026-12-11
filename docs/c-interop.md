@@ -102,8 +102,9 @@ preserves the ones sym relies on.
 Variadic functions are not supported: there is no declaration
 syntax for them, the AL register is never set up, and calling one
 through a fixed-arity declaration would be a lie the compiler
-refuses to tell. Function pointers, `long double`, and C++
-symbols are rejected rather than approximated.
+refuses to tell. `long double` and C++ symbols are rejected
+rather than approximated. Function pointers are supported in
+both directions (see below).
 
 Aggregate arguments and returns follow the System V AMD64
 classification. Each aggregate is split into eightbytes; every
@@ -161,6 +162,22 @@ are global symbols, ready to link into a C program; a sym
 `main` and will collide with a C `main` if both are linked, which
 is the linker correctly telling you to pick one entry point.
 
+## Function pointers
+
+A function-pointer type names its signature and convention:
+`fn(i64, i64) -> i64` internally, `extern "C" fn(i64, i64) -> i64`
+at the C boundary. Both directions are tested against real
+C-compiled objects (`tests/c_lib/sym_fp_lib.c`): sym passes its
+own functions to C callbacks, C returns function pointers that
+sym calls indirectly, and aggregates travel through callbacks
+under the classification rules above. Passing a sym function to
+C requires a scalar-only signature (the conventions coincide
+there); an aggregate-signature sym function must not be handed
+to C, because C would classify the arguments by eightbytes while
+sym expects its internal pointer convention. The checker rejects
+that conversion. Calling through a null function pointer is
+undefined behavior, as with data pointers.
+
 ## Limits
 
 The supported surface today is fixed-arity scalar, pointer, and
@@ -171,7 +188,7 @@ structs, mixed integer/float eightbytes, nested structs, arrays in
 structs, padding-heavy layouts, unions, register-exhaustion
 rollback for both register classes, MEMORY-class returns through
 the hidden pointer, and multiple aggregate arguments). Variadics
-(`printf` and friends), function pointers, and thread-local or
+(`printf` and friends) and thread-local or
 floating-point-environment details are out of scope. A sym program must not call a C function through a
 signature that lies about the argument types: the ABI will
 happily pass the wrong thing, and the fault will be the program's,

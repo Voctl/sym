@@ -113,6 +113,8 @@ static int is_definition_op(MirOp op){
     case MIR_ADDR:
     case MIR_LOAD_MEM:
     case MIR_CALL:
+    case MIR_FUNC_ADDR:
+    case MIR_INDIRECT_CALL:
         return 1;
     default:
         return 0;
@@ -164,6 +166,12 @@ static MirInterpreterStatus collect_regs(const MirFunction *function, int **ids_
                     status = push_id(&ids, &count, &capacity, instruction->source2);
                 break;
             case MIR_CALL:
+                for (size_t a = 0; a < instruction->argument_count && status == MIR_INTERPRETER_OK; a++)
+                    status = push_id(&ids, &count, &capacity, instruction->arguments[a]);
+                break;
+            case MIR_INDIRECT_CALL:
+                if (status == MIR_INTERPRETER_OK)
+                    status = push_id(&ids, &count, &capacity, instruction->source1);
                 for (size_t a = 0; a < instruction->argument_count && status == MIR_INTERPRETER_OK; a++)
                     status = push_id(&ids, &count, &capacity, instruction->arguments[a]);
                 break;
@@ -867,6 +875,12 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
             pc++;
             break;
         }
+        case MIR_FUNC_ADDR: {
+            status = reg_set(&frame, instruction->destination, make_int(instruction->int_value));
+            pc++;
+            break;
+        }
+        case MIR_INDIRECT_CALL:
         case MIR_CALL: {
             MirValue *values = NULL;
             if (instruction->argument_count){
@@ -883,7 +897,16 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
                     status = reg_get(&frame, instruction->arguments[a], &values[a]);
             }
             MirValue value = make_float(0.0);
-            if (status == MIR_INTERPRETER_OK)
+            if (status == MIR_INTERPRETER_OK && instruction->op == MIR_INDIRECT_CALL){
+                MirValue fp_value;
+                status = reg_get(&frame, instruction->source1, &fp_value);
+                if (status == MIR_INTERPRETER_OK){
+                    if (fp_value.kind != MIR_VALUE_INT || fp_value.integer <= 0)
+                        status = MIR_INTERPRETER_RUNTIME_ERROR;
+                    else
+                        status = call_function(ctx, (int)(fp_value.integer - 1), instruction->name, values, instruction->argument_count, depth, &value);
+                }
+            } else if (status == MIR_INTERPRETER_OK)
                 status = call_function(ctx, instruction->function_id, instruction->name, values, instruction->argument_count, depth, &value);
             free(values);
             if (status == MIR_INTERPRETER_OK)

@@ -177,7 +177,7 @@ X86ElfStatus x86_elf_write_as(const X86EmittedModule *emitted, const X86MachineM
     /* section names string table built later */
     for (size_t i = 0; i < emitted->relocation_count && status == X86_ELF_OK; i++){
         const X86Relocation *reloc = &emitted->relocations[i];
-        if (reloc->type != X86_RELOC_CALL_PC32 && reloc->type != X86_RELOC_CONST_PC32){
+        if (reloc->type != X86_RELOC_CALL_PC32 && reloc->type != X86_RELOC_CONST_PC32 && reloc->type != X86_RELOC_FUNC_PC32){
             status = X86_ELF_INVALID_RELOCATION;
             break;
         }
@@ -259,7 +259,7 @@ X86ElfStatus x86_elf_write_as(const X86EmittedModule *emitted, const X86MachineM
     if (status == X86_ELF_OK){
         for (size_t i = 0; i < emitted->relocation_count; i++){
             const X86Relocation *reloc = &emitted->relocations[i];
-            if (reloc->type == X86_RELOC_CALL_PC32 && reloc->function_id < 0){
+            if ((reloc->type == X86_RELOC_CALL_PC32 || reloc->type == X86_RELOC_FUNC_PC32) && reloc->function_id < 0){
                 if (!reloc->symbol || !reloc->symbol[0]){
                     status = X86_ELF_INVALID_RELOCATION;
                     break;
@@ -320,7 +320,7 @@ X86ElfStatus x86_elf_write_as(const X86EmittedModule *emitted, const X86MachineM
                 out_reloc->addend = (int64_t)entry_offset - 4;
             } else {
                 int sym_index = -1;
-                int elf_type = R_X86_64_PLT32;
+                int elf_type = reloc->type == X86_RELOC_FUNC_PC32 ? R_X86_64_PC32 : R_X86_64_PLT32;
                 if (reloc->function_id >= 0){
                     sym_index = symbol_index_for_function(symbols, symbol_count, reloc->function_id);
                     if (sym_index < 0){
@@ -328,7 +328,8 @@ X86ElfStatus x86_elf_write_as(const X86EmittedModule *emitted, const X86MachineM
                         break;
                     }
                     int is_global = (symbols[sym_index].info >> 4) == STB_GLOBAL;
-                    elf_type = is_global ? R_X86_64_PLT32 : R_X86_64_PC32;
+                    if (reloc->type != X86_RELOC_FUNC_PC32)
+                        elf_type = is_global ? R_X86_64_PLT32 : R_X86_64_PC32;
                 } else {
                     for (size_t s = 0; s < symbol_count; s++){
                         if (symbols[s].name && reloc->symbol && strcmp(symbols[s].name, reloc->symbol) == 0 && symbols[s].shndx == SHN_UNDEF){

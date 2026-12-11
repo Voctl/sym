@@ -53,7 +53,14 @@ typedef enum {
     MIR_CALL,
     MIR_JUMP,
     MIR_BRANCH,
-    MIR_RETURN
+    MIR_RETURN,
+    /* FUNC_ADDR: destination (int) is a function pointer word;
+     * function_id >= 0 internal, -2 extern by name; int_value is
+     * the interpreter encoding (id + 1, negative for extern). */
+    MIR_FUNC_ADDR,
+    /* INDIRECT_CALL: like MIR_CALL, plus source1 (function
+     * pointer vreg); function_id is -3 (internal) or -4 (extern). */
+    MIR_INDIRECT_CALL
 } MirOp;
 typedef struct {
     MirOp op;

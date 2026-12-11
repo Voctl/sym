@@ -113,7 +113,7 @@ static int append_temp_id(int **ids, size_t *count, size_t *capacity, int id){
     return 1;
 }
 static int is_definition_op(IrOp op){
-    return op == IR_CONST || op == IR_LOAD || op == IR_UNARY || op == IR_BINARY || op == IR_CALL || op == IR_MOV || op == IR_CAST || op == IR_ADDR || op == IR_LOAD_MEM || op == IR_TRUNC32 || op == IR_TRUNC;
+    return op == IR_CONST || op == IR_LOAD || op == IR_UNARY || op == IR_BINARY || op == IR_CALL || op == IR_MOV || op == IR_CAST || op == IR_ADDR || op == IR_LOAD_MEM || op == IR_TRUNC32 || op == IR_TRUNC || op == IR_FUNC_ADDR || op == IR_INDIRECT_CALL;
 }
 static int variable_kind_of(const IrFunction *function, int variable_id){
     for (size_t i = 0; i < function->capture_count; i++){
@@ -262,6 +262,10 @@ static MirLowerStatus build_slots(const IrFunction *function, MirFunction *out){
                         slot->array_length = (function->parameter_sizes[pi] + 7) / 8;
                 }
             }
+            for (size_t pi = 0; pi < function->parameter_count; pi++){
+                if (function->parameter_ids && function->parameter_ids[pi] == variables[i] && function->parameter_kinds)
+                    slot->kind = kind_of(function->parameter_kinds[pi]);
+            }
             slot->name = copy_string(name);
             if (!slot->name){
                 status = MIR_LOWER_OUT_OF_MEMORY;
@@ -321,7 +325,8 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
             MirParameter *param = &out->parameters[i];
             param->vreg = (int)i;
             param->variable_id = function->parameter_ids[i];
-            param->kind = kind_of(variable_kind_of(function, function->parameter_ids[i]));
+            param->kind = function->parameter_kinds ? kind_of(function->parameter_kinds[i])
+                : kind_of(variable_kind_of(function, function->parameter_ids[i]));
             param->size_bytes = function->parameter_sizes ? function->parameter_sizes[i] : 0;
             param->is_aggregate = param->size_bytes > 0;
             param->name = copy_string(function->parameters[i]);
@@ -454,6 +459,17 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                 if (instruction->name && !out_instruction.name)
                     status = MIR_LOWER_OUT_OF_MEMORY;
                 break;
+            case IR_FUNC_ADDR:
+                destination = def_temp(&map, instruction->destination);
+                out_instruction.op = MIR_FUNC_ADDR;
+                out_instruction.kind = MIR_VALUE_INT;
+                out_instruction.destination = destination;
+                out_instruction.function_id = instruction->function_id;
+                out_instruction.int_value = instruction->int_value;
+                out_instruction.name = copy_string(instruction->name);
+                if (instruction->name && !out_instruction.name)
+                    status = MIR_LOWER_OUT_OF_MEMORY;
+                break;
             case IR_LOAD_MEM:
                 source1 = use_temp(&map, instruction->source1);
                 destination = def_temp(&map, instruction->destination);
@@ -564,6 +580,7 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                     break;
                 }
                 break;
+            case IR_INDIRECT_CALL:
             case IR_CALL: {
                 int *arguments = NULL;
                 if (instruction->argument_count){
@@ -594,7 +611,9 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                 out_instruction.return_classes[0] = instruction->return_classes[0];
                 out_instruction.return_classes[1] = instruction->return_classes[1];
                 out_instruction.return_memory = instruction->return_memory;
-                out_instruction.op = MIR_CALL;
+                out_instruction.op = instruction->op == IR_INDIRECT_CALL ? MIR_INDIRECT_CALL : MIR_CALL;
+                if (instruction->op == IR_INDIRECT_CALL)
+                    out_instruction.source1 = use_temp(&map, instruction->source1);
                 out_instruction.kind = kind_of(ir_kind_of(instruction));
                 out_instruction.destination = destination;
                 out_instruction.function_id = instruction->function_id;

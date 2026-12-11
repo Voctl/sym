@@ -96,6 +96,16 @@ static void print_instruction(FILE *stream, const IrInstruction *instruction){
     case IR_TRUNC32:
         fprintf(stream, "    %%%d = trunc32 %%%d\n", instruction->destination, instruction->source1);
         break;
+    case IR_FUNC_ADDR:
+        fprintf(stream, "    %%%d = func_addr %s#%d\n", instruction->destination, instruction->name ? instruction->name : "?", instruction->function_id);
+        break;
+    case IR_INDIRECT_CALL: {
+        fprintf(stream, "    %%%d = indirect_call %%%d(", instruction->destination, instruction->source1);
+        for (size_t i = 0; i < instruction->argument_count; i++)
+            fprintf(stream, "%s%%%d", i ? ", " : "", instruction->arguments ? instruction->arguments[i] : -1);
+        fputs(")\n", stream);
+        break;
+    }
     case IR_CAST:
         fprintf(stream, "    %%%d = cast%s %%%d\n", instruction->destination,
                 instruction->is_int ? "_to_int" : "_to_float", instruction->source1);
@@ -127,6 +137,7 @@ static void function_free(IrFunction *function){
     free(function->name);
     free(function->parameter_ids);
     free(function->parameter_sizes);
+    free(function->parameter_kinds);
     free(function->captures);
     if (function->parameters){
         for (size_t i = 0; i < function->parameter_count; i++)

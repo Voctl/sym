@@ -77,6 +77,7 @@ static void free_function_contents(IrFunction *function){
     }
     free(function->parameter_ids);
     free(function->parameter_sizes);
+    free(function->parameter_kinds);
     free(function->captures);
     for (size_t i = 0; i < function->instruction_count; i++){
         free(function->instructions[i].name);
@@ -92,6 +93,20 @@ static IrFunction *clone_function(const IrFunction *input){
         return NULL;
     copy->id = input->id;
     copy->lexical_parent_id = input->lexical_parent_id;
+    copy->return_size = input->return_size;
+    copy->return_is_aggregate = input->return_is_aggregate;
+    if (input->parameter_sizes){
+        copy->parameter_sizes = malloc(input->parameter_count * sizeof(*copy->parameter_sizes));
+        if (!copy->parameter_sizes)
+            goto fail;
+        memcpy(copy->parameter_sizes, input->parameter_sizes, input->parameter_count * sizeof(*copy->parameter_sizes));
+    }
+    if (input->parameter_kinds){
+        copy->parameter_kinds = malloc(input->parameter_count * sizeof(*copy->parameter_kinds));
+        if (!copy->parameter_kinds)
+            goto fail;
+        memcpy(copy->parameter_kinds, input->parameter_kinds, input->parameter_count * sizeof(*copy->parameter_kinds));
+    }
     copy->name = copy_string(input->name);
     copy->parameter_count = input->parameter_count;
     copy->capture_count = input->capture_count;
@@ -195,6 +210,8 @@ static int instruction_definition_opt(const IrInstruction *instruction){
     case IR_ADDR:
     case IR_LOAD_MEM:
     case IR_TRUNC:
+    case IR_FUNC_ADDR:
+    case IR_INDIRECT_CALL:
         return instruction->destination;
     default:
         return -1;
@@ -232,6 +249,12 @@ static IrOptStatus collect_temp_ids(const IrFunction *function, int **ids_out, s
                 status = push_id(&ids, &count, &capacity, instruction->source2);
             break;
         case IR_CALL:
+            for (size_t a = 0; a < instruction->argument_count && status == IR_OPT_OK; a++)
+                status = push_id(&ids, &count, &capacity, instruction->arguments[a]);
+            break;
+        case IR_INDIRECT_CALL:
+            if (status == IR_OPT_OK)
+                status = push_id(&ids, &count, &capacity, instruction->source1);
             for (size_t a = 0; a < instruction->argument_count && status == IR_OPT_OK; a++)
                 status = push_id(&ids, &count, &capacity, instruction->arguments[a]);
             break;
@@ -455,6 +478,11 @@ static IrOptStatus propagate_pass(IrFunction *function){
             for (size_t a = 0; a < instruction->argument_count; a++)
                 replace_const_use(&instruction->arguments[a], ids, id_count, is_const, values);
             break;
+        case IR_INDIRECT_CALL:
+            replace_const_use(&instruction->source1, ids, id_count, is_const, values);
+            for (size_t a = 0; a < instruction->argument_count; a++)
+                replace_const_use(&instruction->arguments[a], ids, id_count, is_const, values);
+            break;
         default:
             break;
         }
@@ -525,6 +553,11 @@ static IrOptStatus copy_pass(IrFunction *function){
             replace_copy_use(&instruction->source2, ids, id_count, copy_source, copy_valid);
             break;
         case IR_CALL:
+            for (size_t a = 0; a < instruction->argument_count; a++)
+                replace_copy_use(&instruction->arguments[a], ids, id_count, copy_source, copy_valid);
+            break;
+        case IR_INDIRECT_CALL:
+            replace_copy_use(&instruction->source1, ids, id_count, copy_source, copy_valid);
             for (size_t a = 0; a < instruction->argument_count; a++)
                 replace_copy_use(&instruction->arguments[a], ids, id_count, copy_source, copy_valid);
             break;
@@ -732,6 +765,14 @@ static int instruction_uses_temp(const IrInstruction *instruction, int id){
         return instruction->source1 == id || instruction->source2 == id;
     case IR_BINARY:
         return instruction->source1 == id || instruction->source2 == id;
+    case IR_INDIRECT_CALL:
+        if (instruction->source1 == id)
+            return 1;
+        for (size_t i = 0; i < instruction->argument_count; i++){
+            if (instruction->arguments[i] == id)
+                return 1;
+        }
+        return 0;
     case IR_CALL:
         for (size_t i = 0; i < instruction->argument_count; i++){
             if (instruction->arguments[i] == id)

@@ -144,13 +144,27 @@ so SSEUP is implemented but never produced; structs containing
 `bool` fields are not yet passable to C (word-sized here,
 one byte in C).
 
-## Next: function pointers and C library examples
+## Done: function pointers and indirect calls (Task 31)
 
-Function-pointer types and calls, then a sym program calling a
-libc function that takes a struct by value through a real
-header-shaped declaration. Acceptance: the struct-taking libc
-call working end to end, plus a C program calling a sym-exported
-function through a function pointer.
+First-class function pointers with explicit signatures
+(interned in the type registry), function names as values for
+top-level functions, indirect calls through variables,
+parameters, and returns, exact signature checking with the
+documented scalar-only convention relaxation, `extern "C"`
+function pointers in both directions (sym functions handed to C
+callbacks and C function pointers called from sym, aggregates
+included), and null function pointers compared against `null`.
+Nested capturing functions are not values — a code address
+carries no environment, and closures remain out of scope. All
+four execution paths (AST, IR, MIR, native) implement indirect
+calls; native code uses a real `call *%r11` with the pointer
+parked across argument setup, never a direct-call rewrite.
+
+## Next: C library examples
+
+A sym program calling a libc function that takes a struct by
+value through a real header-shaped declaration. Acceptance: the
+struct-taking libc call working end to end.
 
 ## Then: modules, separate compilation, and the library
 

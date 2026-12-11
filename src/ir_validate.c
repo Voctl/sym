@@ -157,6 +157,23 @@ static IrValidateStatus validate_instructions(const IrModule *module, const IrFu
             if (instruction->destination < 0 || instruction->source1 < 0 || instruction->source2 < 0 || !is_valid_binary_op(instruction->binary_op))
                 return IR_VALID_INVALID_INSTRUCTION;
             break;
+        case IR_FUNC_ADDR:
+            if (instruction->destination < 0)
+                return IR_VALID_INVALID_INSTRUCTION;
+            if (instruction->function_id == -2){
+                if (!instruction->name || !instruction->name[0])
+                    return IR_VALID_INVALID_CALL;
+            } else if (instruction->function_id < 0)
+                return IR_VALID_INVALID_CALL;
+            break;
+        case IR_INDIRECT_CALL:
+            if (!instruction->name || !instruction->name[0])
+                return IR_VALID_INVALID_CALL;
+            if (instruction->destination < 0 || instruction->source1 < 0)
+                return IR_VALID_INVALID_INSTRUCTION;
+            if (instruction->function_id != -3 && instruction->function_id != -4)
+                return IR_VALID_INVALID_CALL;
+            break;
         case IR_CALL:
             if (!instruction->name || !instruction->name[0])
                 return IR_VALID_INVALID_CALL;
@@ -454,6 +471,8 @@ static int instruction_definition(const IrInstruction *instruction){
     case IR_ADDR:
     case IR_LOAD_MEM:
     case IR_TRUNC:
+    case IR_FUNC_ADDR:
+    case IR_INDIRECT_CALL:
         return instruction->destination;
     default:
         return -1;
@@ -496,6 +515,12 @@ static IrValidateStatus collect_temps(const IrFunction *function, int **ids_out,
                 status = push_temp(&ids, &count, &capacity, instruction->source2);
             break;
         case IR_CALL:
+            for (size_t a = 0; a < instruction->argument_count && status == IR_VALID_OK; a++)
+                status = push_temp(&ids, &count, &capacity, instruction->arguments[a]);
+            break;
+        case IR_INDIRECT_CALL:
+            if (status == IR_VALID_OK)
+                status = push_temp(&ids, &count, &capacity, instruction->source1);
             for (size_t a = 0; a < instruction->argument_count && status == IR_VALID_OK; a++)
                 status = push_temp(&ids, &count, &capacity, instruction->arguments[a]);
             break;
@@ -554,6 +579,14 @@ static int all_uses_defined(const IrInstruction *instruction, const int *ids, si
         return use_is_defined_in(ids, id_count, in_bits, instruction->source1) &&
                use_is_defined_in(ids, id_count, in_bits, instruction->source2);
     case IR_CALL:
+        for (size_t i = 0; i < instruction->argument_count; i++){
+            if (!use_is_defined_in(ids, id_count, in_bits, instruction->arguments[i]))
+                return 0;
+        }
+        return 1;
+    case IR_INDIRECT_CALL:
+        if (!use_is_defined_in(ids, id_count, in_bits, instruction->source1))
+            return 0;
         for (size_t i = 0; i < instruction->argument_count; i++){
             if (!use_is_defined_in(ids, id_count, in_bits, instruction->arguments[i]))
                 return 0;
