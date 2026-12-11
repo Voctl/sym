@@ -234,6 +234,77 @@ static void test_c_interop(void){
     compile_extern_exit(compiler, lib_obj, "sym_driver_ext_live.sym",
         "extern \"C\" fn add2_i32(a: i32, b: i32) -> i32;\nfn main() -> i32 { let a: i32 = 20; let b: i32 = 22; let keep: i32 = add2_i32(a, b); if (a == 20 && b == 22) { return keep; } return 3; }", 42);
 }
+static void test_aggregate_interop(void){
+    const char *compiler = find_compiler();
+    assert(compiler != NULL);
+    const char *candidates[] = {"tests/c_lib/sym_agg_lib.c", "./tests/c_lib/sym_agg_lib.c", "../tests/c_lib/sym_agg_lib.c"};
+    const char *lib_src = NULL;
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++){
+        if (access(candidates[i], R_OK) == 0){
+            lib_src = candidates[i];
+            break;
+        }
+    }
+    assert(lib_src != NULL);
+    char lib_obj[1024];
+    char cmd[4096];
+    tmp_path(lib_obj, sizeof(lib_obj), "sym_driver_agglib.o");
+    snprintf(cmd, sizeof(cmd), "cc -O2 -c %s -o %s", lib_src, lib_obj);
+    assert(run_command(cmd) == 0);
+    const char *decls =
+        "struct P { x: i64, y: i64 }\n"
+        "struct D { a: f64, b: f64 }\n"
+        "struct M { i: i64, d: f64 }\n"
+        "struct MD { d: f64, i: i64 }\n"
+        "struct Big { a: i64, b: i64, c: i64 }\n"
+        "union U { i: i64, d: f64 }\n"
+        "struct P3 { a: i32, b: i8, c: i64 }\n"
+        "struct Inner { v: i64 }\n"
+        "struct Outer { inn: Inner, d: f64 }\n"
+        "struct Arr { v: [i64; 3] }\n"
+        "extern \"C\" fn agg_sum_p(p: P) -> i64;\n"
+        "extern \"C\" fn agg_sum_d(d: D) -> f64;\n"
+        "extern \"C\" fn agg_sum_m(m: M) -> f64;\n"
+        "extern \"C\" fn agg_make_p(a: i64, b: i64) -> P;\n"
+        "extern \"C\" fn agg_make_d(a: f64, b: f64) -> D;\n"
+        "extern \"C\" fn agg_make_md(a: f64, b: i64) -> MD;\n"
+        "extern \"C\" fn agg_sum_big(b: Big) -> i64;\n"
+        "extern \"C\" fn agg_make_big(a: i64) -> Big;\n"
+        "extern \"C\" fn agg_get_u_d(u: U) -> f64;\n"
+        "extern \"C\" fn agg_get_u_i(u: U) -> i64;\n"
+        "extern \"C\" fn agg_sum_p3(p: P3) -> i64;\n"
+        "extern \"C\" fn agg_ret_p3_b(p: P3) -> i64;\n"
+        "extern \"C\" fn agg_sum_outer(o: Outer) -> f64;\n"
+        "extern \"C\" fn agg_sum_arr(a: Arr) -> i64;\n"
+        "extern \"C\" fn agg_sum_scalars_p(a: i64, b: i64, c: i64, d: i64, e: i64, p: P) -> i64;\n"
+        "extern \"C\" fn agg_sum_scalars_d(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, dd: D) -> f64;\n"
+        "extern \"C\" fn agg_sum_two_p(a: P, b: P) -> i64;\n"
+        "extern \"C\" fn agg_add_p(a: P, b: P) -> P;\n";
+    char source[8192];
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { let p: P = P { x: 10, y: 32 }; if (agg_sum_p(p) != 42) { return 1; } let d: D = D { a: 1.5, b: 2.5 }; if (agg_sum_d(d) != 4.0) { return 2; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_agg_basic.sym", source, 0);
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { let m: M = M { i: 40, d: 2.0 }; if (agg_sum_m(m) != 42.0) { return 3; } let p: P = agg_make_p(20, 22); if (agg_sum_p(p) != 42) { return 4; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_agg_mixed.sym", source, 0);
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { let d: D = agg_make_d(20.5, 21.5); if (agg_sum_d(d) != 42.0) { return 5; } let md: MD = agg_make_md(40.0, 2); if (md.d != 40.0 || md.i != 2) { return 6; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_agg_ret.sym", source, 0);
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { let big: Big = Big { a: 1, b: 2, c: 39 }; if (agg_sum_big(big) != 42) { return 7; } let big2: Big = agg_make_big(40); if (agg_sum_big(big2) != 123) { return 8; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_agg_big.sym", source, 0);
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { let u: U = U { i: 42 }; if (agg_get_u_i(u) != 42) { return 9; } let u2: U = U { d: 42.0 }; if (agg_get_u_d(u2) != 42.0) { return 10; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_agg_union.sym", source, 0);
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { let p3: P3 = P3 { a: 40, b: 1, c: 1 }; if (agg_sum_p3(p3) != 42) { return 11; } let p3n: P3 = P3 { a: 0, b: -1, c: 0 }; if (agg_ret_p3_b(p3n) != -1) { return 12; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_agg_p3.sym", source, 0);
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { let inn: Inner = Inner { v: 40 }; let outer: Outer = Outer { inn: inn, d: 2.0 }; if (agg_sum_outer(outer) != 42.0) { return 13; } let arr: Arr = Arr { v: [10, 20, 12] }; if (agg_sum_arr(arr) != 42) { return 14; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_agg_nested.sym", source, 0);
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { let p: P = P { x: 1, y: 2 }; if (agg_sum_scalars_p(10, 10, 10, 5, 4, p) != 42) { return 15; } let d: D = D { a: 1.0, b: 1.0 }; if (agg_sum_scalars_d(10.0, 10.0, 10.0, 5.0, 3.0, 1.0, 1.0, d) != 42.0) { return 16; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_agg_exhaust.sym", source, 0);
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { let a: P = P { x: 1, y: 2 }; let b: P = P { x: 20, y: 19 }; if (agg_sum_two_p(a, b) != 42) { return 17; } let r: P = agg_add_p(a, b); if (r.x != 21 || r.y != 21) { return 18; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_agg_two.sym", source, 0);
+    snprintf(source, sizeof(source), "%sfn main() -> i32 { let live: i64 = 20; let s: i64 = agg_sum_p(P { x: live, y: 22 }); if (s != 42 || live != 20) { return 19; } return 0; }", decls);
+    compile_extern_exit(compiler, lib_obj, "sym_driver_agg_live.sym", source, 0);
+    /* Internal aggregate parameters and returns (pointer convention). */
+    compile_and_exit(compiler, "sym_driver_agg_internal.sym",
+        "struct P { x: i64, y: i64 } fn make(a: i64) -> P { return P { x: a, y: 2 }; } fn getx(p: P) -> i64 { return p.x; } fn main() -> i32 { let p: P = make(40); if (getx(p) != 40 || p.x + p.y != 42) { return 1; } return 0; }", 0);
+}
 static void test_layout_matches_c(void){
     const char *compiler = find_compiler();
     assert(compiler != NULL);
@@ -385,6 +456,7 @@ int main(void){
     test_help_version_and_invalid();
     test_compile_and_run();
     test_c_interop();
+    test_aggregate_interop();
     test_layout_matches_c();
     test_object_only_and_dumps();
     test_io_program();

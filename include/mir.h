@@ -72,6 +72,11 @@ typedef struct {
     MirValueKind kind;
     int *arguments;
     size_t argument_count;
+    size_t *argument_sizes;
+    int *argument_classes;
+    size_t return_size;
+    int return_classes[2];
+    int return_memory;
 } MirInstruction;
 typedef struct {
     int id;
@@ -104,6 +109,8 @@ typedef struct {
     int vreg;
     int variable_id;
     MirValueKind kind;
+    size_t size_bytes;
+    int is_aggregate;
 } MirParameter;
 typedef struct {
     int id;
@@ -118,6 +125,8 @@ typedef struct {
     MirBasicBlock *blocks;
     size_t block_count;
     MirValueKind return_kind;
+    size_t return_size;
+    int return_is_aggregate;
 } MirFunction;
 typedef struct {
     MirFunction *functions;

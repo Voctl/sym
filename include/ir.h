@@ -77,6 +77,11 @@ typedef struct {
     BinaryOp binary_op;
     int *arguments;
     size_t argument_count;
+    size_t *argument_sizes;
+    int *argument_classes;
+    size_t return_size;
+    int return_classes[2];
+    int return_memory;
 } IrInstruction;
 /*
  * A capture binds a local variable id in the capturing function to a
@@ -97,6 +102,9 @@ typedef struct {
     char **parameters;
     size_t parameter_count;
     int *parameter_ids;
+    size_t *parameter_sizes;
+    size_t return_size;
+    int return_is_aggregate;
     IrCapture *captures;
     size_t capture_count;
     IrInstruction *instructions;

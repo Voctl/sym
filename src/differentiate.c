@@ -41,6 +41,9 @@ static Expr *clone_expr(const Expr *expr, DiffStatus *status, unsigned depth){
         break;
     case EXPR_INDEX: result = NULL; *status = DIFF_INVALID_EXPRESSION; return NULL;
     case EXPR_ARRAY_INIT: result = NULL; *status = DIFF_INVALID_EXPRESSION; return NULL;
+    case EXPR_FIELD: result = NULL; *status = DIFF_INVALID_EXPRESSION; return NULL;
+    case EXPR_STRUCT_INIT: result = NULL; *status = DIFF_INVALID_EXPRESSION; return NULL;
+    case EXPR_SIZEOF: result = NULL; *status = DIFF_INVALID_EXPRESSION; return NULL;
     case EXPR_BOOL:
         result = expr_bool(expr->as.boolean.value);
         break;
@@ -139,6 +142,17 @@ static int depends_on(const Expr *expr, const char *variable, unsigned depth){
         return 0;
     case EXPR_INDEX:
         return depends_on(expr->as.index.base, variable, depth + 1) || depends_on(expr->as.index.index, variable, depth + 1);
+    case EXPR_FIELD:
+        return depends_on(expr->as.field.base, variable, depth + 1);
+    case EXPR_STRUCT_INIT: {
+        for (size_t i = 0; i < expr->as.struct_init.field_count; i++){
+            if (depends_on(expr->as.struct_init.values[i], variable, depth + 1))
+                return 1;
+        }
+        return 0;
+    }
+    case EXPR_SIZEOF:
+        return 0;
     case EXPR_ARRAY_INIT: {
         for (size_t i = 0; i < expr->as.array_init.element_count; i++){
             if (depends_on(expr->as.array_init.elements[i], variable, depth + 1))

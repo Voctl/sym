@@ -48,6 +48,66 @@ static Expr *clone_expr(const Expr *expr){
         }
         break;
     }
+    case EXPR_FIELD: {
+        Expr *base = clone_expr(expr->as.field.base);
+        if (!base)
+            return NULL;
+        copy = expr_field(base, expr->as.field.field, strlen(expr->as.field.field));
+        if (!copy)
+            expr_free(base);
+        break;
+    }
+    case EXPR_STRUCT_INIT: {
+        size_t count = expr->as.struct_init.field_count;
+        char **names = NULL;
+        Expr **values = NULL;
+        if (count){
+            if (count > SIZE_MAX / sizeof(*names) || count > SIZE_MAX / sizeof(*values))
+                return NULL;
+            names = calloc(count, sizeof(*names));
+            values = calloc(count, sizeof(*values));
+            if (!names || !values){
+                free(names); free(values);
+                return NULL;
+            }
+        }
+        size_t done = 0;
+        while (done < count){
+            names[done] = copy_string(expr->as.struct_init.field_names[done]);
+            if (!names[done])
+                break;
+            values[done] = clone_expr(expr->as.struct_init.values[done]);
+            if (!values[done])
+                break;
+            done++;
+        }
+        if (done < count){
+            for (size_t i = 0; i < done; i++){
+                free(names[i]);
+                expr_free(values[i]);
+            }
+            if (done < count && names[done] && !values[done])
+                free(names[done]);
+            free(names);
+            free(values);
+            return NULL;
+        }
+        copy = expr_struct_init(expr->as.struct_init.nominal_id, names, values, count);
+        if (!copy){
+            for (size_t i = 0; i < count; i++){
+                free(names[i]);
+                expr_free(values[i]);
+            }
+            free(names);
+            free(values);
+        }
+        break;
+    }
+    case EXPR_SIZEOF:
+        copy = expr_type_size(expr->as.type_size.type, expr->as.type_size.mode,
+            expr->as.type_size.field_name ? expr->as.type_size.field_name : "",
+            expr->as.type_size.field_name ? strlen(expr->as.type_size.field_name) : 0);
+        break;
     case EXPR_ARRAY_INIT: {
         size_t count = expr->as.array_init.element_count;
         Expr **elements = NULL;
@@ -345,6 +405,22 @@ static Stmt *clone_stmt(const Stmt *stmt){
         if (!copy){
             expr_free(base);
             expr_free(index);
+            expr_free(value);
+        }
+        break;
+    }
+    case STMT_ASSIGN_FIELD: {
+        Expr *base = clone_expr(stmt->as.assign_field.base);
+        if (!base)
+            return NULL;
+        Expr *value = clone_expr(stmt->as.assign_field.value);
+        if (!value){
+            expr_free(base);
+            return NULL;
+        }
+        copy = stmt_assign_field(base, stmt->as.assign_field.field, strlen(stmt->as.assign_field.field), value);
+        if (!copy){
+            expr_free(base);
             expr_free(value);
         }
         break;

@@ -410,3 +410,109 @@ SymTypeRef sym_type_ref_array_nominal(int nominal_id, size_t length){
     ref.elem_nominal = nominal_id;
     return ref;
 }
+
+static int class_merge(int a, int b){
+    if (a == b)
+        return a;
+    if (a == SYM_CLASS_NO_CLASS)
+        return b;
+    if (b == SYM_CLASS_NO_CLASS)
+        return a;
+    if (a == SYM_CLASS_MEMORY || b == SYM_CLASS_MEMORY)
+        return SYM_CLASS_MEMORY;
+    if (a == SYM_CLASS_INTEGER || b == SYM_CLASS_INTEGER)
+        return SYM_CLASS_INTEGER;
+    if (a == SYM_CLASS_SSEUP || b == SYM_CLASS_SSEUP)
+        return SYM_CLASS_SSEUP;
+    return SYM_CLASS_SSE;
+}
+static int classify_at_offset(SymTypeRef type, size_t base_offset, int classes[2], size_t size_hint);
+static int classify_scalar_at(SymType scalar, size_t offset, size_t size, int classes[2]){
+    int cls = sym_type_is_float(scalar) ? SYM_CLASS_SSE : SYM_CLASS_INTEGER;
+    size_t first = offset / 8;
+    size_t last = (offset + size - 1) / 8;
+    if (first > 1)
+        return 0;
+    classes[first] = class_merge(classes[first], cls);
+    if (last != first && last <= 1)
+        classes[last] = class_merge(classes[last], cls);
+    return 1;
+}
+static int classify_at_offset(SymTypeRef type, size_t base_offset, int classes[2], size_t size_hint){
+    (void)size_hint;
+    switch (type.kind){
+    case SYM_TYPE_REF_SCALAR:
+        return classify_scalar_at(type.scalar, base_offset, sym_type_size(type.scalar), classes);
+    case SYM_TYPE_REF_POINTER:
+        return classify_scalar_at(SYM_TYPE_I64, base_offset, 8, classes);
+    case SYM_TYPE_REF_NULL:
+        return classify_scalar_at(SYM_TYPE_I64, base_offset, 8, classes);
+    case SYM_TYPE_REF_ARRAY: {
+        size_t elem_size = 0;
+        size_t elem_align = 1;
+        SymTypeRef elem = type.elem_nominal >= 0
+            ? sym_type_ref_nominal(type.elem_nominal)
+            : sym_type_ref_scalar(type.scalar);
+        if (!sym_type_ref_size_align(elem, &elem_size, &elem_align) || !elem_size)
+            return 0;
+        size_t elem_stride = elem_size;
+        /* Stride is the element size rounded up to its alignment
+         * (types here have size == alignment except arrays). */
+        elem_stride = (elem_size + elem_align - 1) & ~(elem_align - 1);
+        for (size_t i = 0; i < type.array_length; i++){
+            if (!classify_at_offset(elem, base_offset + i * elem_stride, classes, elem_size))
+                return 0;
+        }
+        return 1;
+    }
+    case SYM_TYPE_REF_NOMINAL: {
+        const SymNominal *entry = sym_types_nominal(type.nominal_id);
+        if (!entry || !sym_types_layout(type.nominal_id))
+            return 0;
+        if (entry->is_enum)
+            return classify_scalar_at(entry->underlying, base_offset, sym_type_size(entry->underlying), classes);
+        for (size_t i = 0; i < entry->field_count; i++){
+            if (!classify_at_offset(entry->fields[i].type, base_offset + entry->fields[i].offset, classes, 0))
+                return 0;
+        }
+        return 1;
+    }
+    }
+    return 0;
+}
+int sym_types_classify(SymTypeRef type, SymAggClass *out){
+    size_t size = 0;
+    size_t alignment = 0;
+    out->memory = 1;
+    out->classes[0] = SYM_CLASS_MEMORY;
+    out->classes[1] = SYM_CLASS_MEMORY;
+    if (!sym_type_ref_size_align(type, &size, &alignment))
+        return 0;
+    /* Scalar and pointer types are not aggregates; callers only
+     * classify aggregate refs (nominal/array). */
+    if (size > 16)
+        return 1;
+    int classes[2] = {SYM_CLASS_NO_CLASS, SYM_CLASS_NO_CLASS};
+    if (!classify_at_offset(type, 0, classes, size))
+        return 0;
+    /* Post-merger cleanup (System V AMD64 ABI, classification step):
+     * any MEMORY eightbyte makes the whole argument MEMORY; an
+     * SSEUP eightbyte not preceded by SSE does the same. */
+    for (int i = 0; i < 2; i++){
+        if (classes[i] == SYM_CLASS_MEMORY)
+            return 1;
+    }
+    if (classes[1] == SYM_CLASS_SSEUP && classes[0] != SYM_CLASS_SSE)
+        return 1;
+    if (classes[0] == SYM_CLASS_SSEUP)
+        return 1;
+    /* An SSEUP second eightbyte after a non-SSE first eightbyte is
+     * demoted to SSE (only reachable with vector types, which this
+     * language does not have; kept for algorithm completeness). */
+    if (classes[1] == SYM_CLASS_SSEUP && classes[0] != SYM_CLASS_SSE)
+        classes[1] = SYM_CLASS_SSE;
+    out->memory = 0;
+    out->classes[0] = classes[0];
+    out->classes[1] = classes[1];
+    return 1;
+}

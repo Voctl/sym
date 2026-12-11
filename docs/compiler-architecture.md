@@ -140,6 +140,31 @@ coalescing carry the performance load until then, and the
 benchmarks in `benchmarks/RESULTS.md` are the record of what that
 buys against C `-O2`.
 
+## Aggregate ABI lowering
+
+Layout and classification live in one place, `sym_types_layout`
+and `sym_types_classify` in `src/sym_types.c`: nominal registry
+entries carry field offsets, sizes, and alignments, and
+classification recursively merges field classes at their real
+offsets into at most two eightbytes (plus the MEMORY verdict).
+The metadata then travels with call instructions through every
+layer — IR (serialized in format v6), MIR, allocated MIR, and
+Machine IR all carry per-argument sizes/classes and return
+metadata — while internal calls ignore it, because internal
+aggregate parameters and results are pointer-based at the IR
+level (a hidden result pointer as the first parameter, aggregate
+parameters as the address of a caller copy, copied field-wise at
+entry). Only `extern "C"` calls consume the classification:
+`build_call_setup_agg` in `src/x86_abi.c` allocates eightbytes to
+GP/XMM argument registers with whole-aggregate rollback to the
+stack, stages SSE eightbytes through the stack like scalar
+floats, places MEMORY-class results behind a hidden
+structure-return pointer in RDI, and unpacks register returns
+from RAX/RDX/XMM0/XMM1 into the result slot. The ABI validator
+rebuilds the same sequences through the same builder and compares
+instruction by instruction, so the aggregate path is checked
+exactly like the scalar one.
+
 ## Testing architecture
 
 Every stage has a unit test file under `tests/`, discovered by the

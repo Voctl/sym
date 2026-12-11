@@ -436,8 +436,17 @@ static EvalStatus eval_struct_init_into(Environment *env, size_t address, int no
     if (!sym_types_layout(nominal_id))
         return EVAL_INVALID_EXPRESSION;
     entry = sym_types_nominal(nominal_id);
-    if (init->kind != EXPR_STRUCT_INIT)
-        return EVAL_INVALID_EXPRESSION;
+    if (init->kind != EXPR_STRUCT_INIT){
+        double address_value = 0.0;
+        EvalStatus status = eval_node(init, env, &address_value, depth + 1);
+        if (status != EVAL_OK)
+            return status;
+        size_t source_address = (size_t)(int64_t)address_value;
+        if (!source_address || source_address + entry->size > env->memory->used || address + entry->size > env->memory->used)
+            return EVAL_INVALID_EXPRESSION;
+        memcpy(env->memory->bytes + address, env->memory->bytes + source_address, entry->size);
+        return EVAL_OK;
+    }
     for (size_t i = 0; i < init->as.struct_init.field_count; i++){
         const char *fname = init->as.struct_init.field_names[i];
         const SymField *field = sym_types_field(nominal_id, fname, strlen(fname));
@@ -624,13 +633,97 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
     Environment local;
     environment_init_scope(&local, function->closure);
     for (size_t i = 0; i < count; i++){
+        SymTypeRef param_ref = function->parameter_types ? function->parameter_types[i] : sym_type_ref_scalar(SYM_TYPE_INVALID);
+        int param_is_agg = param_ref.kind == SYM_TYPE_REF_ARRAY ||
+            (param_ref.kind == SYM_TYPE_REF_NOMINAL && sym_types_nominal(param_ref.nominal_id) && !sym_types_nominal(param_ref.nominal_id)->is_enum);
+        if (param_is_agg){
+            const Expr *arg_expr = expr->as.call.arguments[i];
+            size_t source_address = 0;
+            EvalStatus status;
+            if (arg_expr->kind == EXPR_ARRAY_INIT){
+                size_t psize = 0, palign = 0;
+                if (!sym_type_ref_size_align(param_ref, &psize, &palign)){
+                    environment_free(&local);
+                    return EVAL_INVALID_EXPRESSION;
+                }
+                size_t alloc_size = (psize + 7) & ~(size_t)7;
+                if (!alloc_size) alloc_size = 8;
+                source_address = environment_alloc_bytes((Environment *)env, alloc_size);
+                if (!source_address){
+                    environment_free(&local);
+                    return EVAL_OUT_OF_MEMORY;
+                }
+                memset(env->memory->bytes + source_address, 0, alloc_size);
+                SymTypeRef elem_ref = param_ref.elem_nominal >= 0
+                    ? sym_type_ref_nominal(param_ref.elem_nominal)
+                    : sym_type_ref_scalar(param_ref.scalar);
+                int elem_kind = ref_category_kind(elem_ref);
+                size_t elem_size = 0, elem_align = 0;
+                sym_type_ref_size_align(elem_ref, &elem_size, &elem_align);
+                size_t stride = elem_size ? ((elem_size + 7) & ~(size_t)7) : 8;
+                if (param_ref.elem_nominal < 0) stride = 8;
+                for (size_t e = 0; e < arg_expr->as.array_init.element_count; e++){
+                    const Expr *elem_expr = arg_expr->as.array_init.elements[e];
+                    if (elem_ref.kind == SYM_TYPE_REF_NOMINAL && !sym_types_nominal(elem_ref.nominal_id)->is_enum){
+                        status = eval_struct_init_into((Environment *)env, source_address + e * stride, elem_ref.nominal_id, elem_expr, depth + 1);
+                    } else {
+                        double element = 0.0;
+                        status = eval_node(elem_expr, env, &element, depth + 1);
+                        if (status == EVAL_OK)
+                            status = write_memory_value((Environment *)env, source_address + e * stride, elem_kind, element);
+                    }
+                    if (status != EVAL_OK){
+                        environment_free(&local);
+                        return status;
+                    }
+                }
+            } else if (arg_expr->kind == EXPR_STRUCT_INIT || arg_expr->kind == EXPR_CALL){
+                double address_value = 0.0;
+                status = eval_node(arg_expr, env, &address_value, depth + 1);
+                if (status == EVAL_OK)
+                    source_address = (size_t)(int64_t)address_value;
+            } else {
+                status = eval_object_address(arg_expr, (Environment *)env, &source_address, depth + 1);
+            }
+            if (status != EVAL_OK || !source_address){
+                environment_free(&local);
+                return status != EVAL_OK ? status : EVAL_INVALID_EXPRESSION;
+            }
+            size_t param_size = 0, param_align = 0;
+            if (!sym_type_ref_size_align(param_ref, &param_size, &param_align) ||
+                source_address + param_size > env->memory->used){
+                environment_free(&local);
+                return EVAL_INVALID_EXPRESSION;
+            }
+            size_t dst_address = 0;
+            int stored;
+            if (param_ref.kind == SYM_TYPE_REF_NOMINAL){
+                size_t units = (param_size + 7) / 8;
+                if (!units) units = 1;
+                stored = environment_set_object(&local, function->parameters[i], param_ref.nominal_id, units);
+            } else {
+                SymTypeRef elem_ref = param_ref.elem_nominal >= 0
+                    ? sym_type_ref_nominal(param_ref.elem_nominal)
+                    : sym_type_ref_scalar(param_ref.scalar);
+                stored = environment_set_array(&local, function->parameters[i], ref_category_kind(elem_ref), param_ref.array_length);
+            }
+            if (!stored){
+                environment_free(&local);
+                return EVAL_OUT_OF_MEMORY;
+            }
+            if (environment_entry_info(&local, function->parameters[i], &(int){0}, &(int){0}, &(size_t){0}, &dst_address, &(int){0}) < 0 || !dst_address){
+                environment_free(&local);
+                return EVAL_INVALID_EXPRESSION;
+            }
+            memcpy(local.memory->bytes + dst_address, env->memory->bytes + source_address, param_size);
+            continue;
+        }
         double argument;
         EvalStatus status = eval_node(expr->as.call.arguments[i], env, &argument, depth + 1);
         if (status != EVAL_OK){
             environment_free(&local);
             return status;
         }
-        SymTypeRef param_ref = function->parameter_types ? function->parameter_types[i] : sym_type_ref_scalar(SYM_TYPE_INVALID);
         int stored;
         if (param_ref.kind == SYM_TYPE_REF_POINTER)
             stored = environment_set_ptr(&local, function->parameters[i], (size_t)(int64_t)argument, scalar_kind_of(param_ref.scalar));

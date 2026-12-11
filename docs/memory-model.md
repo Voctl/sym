@@ -138,14 +138,24 @@ the size and alignment of its largest member; reading a member
 other than the one last written is outside the defined semantics.
 
 Aggregate arguments and results follow the System V AMD64
-classification of aggregates into eightbytes of integer or float
-class, with memory-class aggregates passed on the stack. The
-backend already implements this classification for scalars; the
-aggregate increment extends it to struct shapes and is gated on
-the struct implementation, per the roadmap. Until then, aggregate
-annotations are rejected by the checker rather than lowered
-incorrectly, in keeping with the project's rule that an
-unsupported feature is an error, never an approximation.
+classification, implemented centrally in `sym_types_classify`:
+each field contributes its class at its real offset (integer and
+pointer fields INTEGER, `f64` fields SSE), eightbytes merge per
+the ABI (INTEGER dominates SSE; any MEMORY eightbyte or a size
+over sixteen bytes makes the argument MEMORY), and the
+post-merger cleanup rules demote invalid SSEUP sequences to
+MEMORY. There are no vector types yet, so SSEUP is implemented
+for algorithm completeness but never produced. At `extern "C"`
+call sites the ABI lowering allocates eightbytes to GP/XMM
+argument registers with whole-aggregate rollback to the stack on
+exhaustion, and MEMORY-class results come back through a hidden
+structure-return pointer. Internal calls use a separate,
+simpler convention — aggregate parameters are the address of a
+caller copy and results are written through a hidden result
+pointer — so internal layout never has to match C, only value
+semantics do. Passing a struct containing `bool` fields to C is
+not supported yet because bool fields are word-sized here but
+one byte in C, which would change every following offset.
 
 ## Alignment and initialization
 

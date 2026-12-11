@@ -82,6 +82,11 @@ typedef struct {
     MirValueKind kind;
     MirAllocatedOperand *arguments;
     size_t argument_count;
+    size_t *argument_sizes;
+    int *argument_classes;
+    size_t return_size;
+    int return_classes[2];
+    int return_memory;
 } MirAllocatedInstruction;
 typedef struct {
     int id;
@@ -103,6 +108,8 @@ typedef struct {
     int variable_id;
     MirValueKind kind;
     MirAllocatedOperand location;
+    size_t size_bytes;
+    int is_aggregate;
 } MirAllocatedParameter;
 typedef struct {
     int id;
@@ -117,6 +124,8 @@ typedef struct {
     MirAllocatedBlock *blocks;
     size_t block_count;
     MirValueKind return_kind;
+    size_t return_size;
+    int return_is_aggregate;
 } MirAllocatedFunction;
 typedef struct {
     MirAllocatedFunction *functions;

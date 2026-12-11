@@ -122,6 +122,11 @@ typedef struct {
     int source_alloc_op;
     X86Operand *arguments;
     size_t argument_count;
+    size_t *argument_sizes;
+    int *argument_classes;
+    size_t return_size;
+    int return_classes[2];
+    int return_memory;
 } X86Instruction;
 typedef struct {
     int id;
@@ -162,6 +167,8 @@ typedef struct {
     int variable_id;
     MirValueKind kind;
     X86Operand location;
+    size_t size_bytes;
+    int is_aggregate;
 } X86MachineParameter;
 typedef struct {
     int id;
@@ -176,6 +183,8 @@ typedef struct {
     X86BasicBlock *blocks;
     size_t block_count;
     MirValueKind return_kind;
+    size_t return_size;
+    int return_is_aggregate;
     struct X86StackFrame *frame;
 } X86MachineFunction;
 typedef struct {

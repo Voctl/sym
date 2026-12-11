@@ -476,6 +476,13 @@ static TypecheckStatus check_call(Checker *checker, const Expr *expr, SymTypeRef
     for (size_t i = 0; i < count; i++){
         SymTypeRef arg = invalid_ref();
         int literal = 0;
+        if (target->parameter_types && target->parameter_types[i].kind == SYM_TYPE_REF_ARRAY &&
+            expr->as.call.arguments[i]->kind == EXPR_ARRAY_INIT){
+            TypecheckStatus status = check_array_init_elements(checker, expr->as.call.arguments[i], target->parameter_types[i]);
+            if (status != TYPECHECK_OK)
+                return status;
+            continue;
+        }
         TypecheckStatus status = check_expr(checker, expr->as.call.arguments[i], &arg, &literal);
         if (status != TYPECHECK_OK)
             return status;
@@ -1068,8 +1075,7 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
                     return TYPECHECK_INVALID_EXPRESSION;
                 }
             }
-            if (!stmt->as.function.parameter_types || sym_type_ref_is_invalid(stmt->as.function.parameter_types[i]) ||
-                stmt->as.function.parameter_types[i].kind == SYM_TYPE_REF_ARRAY){
+            if (!stmt->as.function.parameter_types || sym_type_ref_is_invalid(stmt->as.function.parameter_types[i]) ){
                 diag_stmt(checker, TYPECHECK_UNSUPPORTED_TYPE, stmt, invalid_ref(),
                           stmt->as.function.parameter_types ? stmt->as.function.parameter_types[i] : invalid_ref());
                 return TYPECHECK_UNSUPPORTED_TYPE;
@@ -1078,8 +1084,7 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
             if (status != TYPECHECK_OK)
                 return status;
         }
-        if (sym_type_ref_is_invalid(stmt->as.function.return_type) ||
-            stmt->as.function.return_type.kind == SYM_TYPE_REF_ARRAY){
+        if (sym_type_ref_is_invalid(stmt->as.function.return_type) ){
             diag_stmt(checker, TYPECHECK_UNSUPPORTED_TYPE, stmt, invalid_ref(), stmt->as.function.return_type);
             return TYPECHECK_UNSUPPORTED_TYPE;
         }
@@ -1155,34 +1160,12 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
                 }
             }
             if (stmt->as.function.parameter_types){
-                if (stmt->as.function.parameter_types[i].kind == SYM_TYPE_REF_NOMINAL){
-                    const SymNominal *param_entry = sym_types_nominal(stmt->as.function.parameter_types[i].nominal_id);
-                    if (!param_entry || !param_entry->is_enum){
-                        diag_stmt(checker, TYPECHECK_UNSUPPORTED_TYPE, stmt, invalid_ref(), stmt->as.function.parameter_types[i]);
-                        return TYPECHECK_UNSUPPORTED_TYPE;
-                    }
-                }
-                if (stmt->as.function.parameter_types[i].kind == SYM_TYPE_REF_ARRAY){
-                    diag_stmt(checker, TYPECHECK_UNSUPPORTED_TYPE, stmt, invalid_ref(), stmt->as.function.parameter_types[i]);
-                    return TYPECHECK_UNSUPPORTED_TYPE;
-                }
                 TypecheckStatus status = check_annotation(checker, stmt, stmt->as.function.parameter_types[i]);
                 if (status != TYPECHECK_OK)
                     return status;
             }
         }
         TypecheckStatus status;
-        if (stmt->as.function.return_type.kind == SYM_TYPE_REF_NOMINAL){
-            const SymNominal *return_entry = sym_types_nominal(stmt->as.function.return_type.nominal_id);
-            if (!return_entry || !return_entry->is_enum){
-                diag_stmt(checker, TYPECHECK_UNSUPPORTED_TYPE, stmt, invalid_ref(), stmt->as.function.return_type);
-                return TYPECHECK_UNSUPPORTED_TYPE;
-            }
-        }
-        if (stmt->as.function.return_type.kind == SYM_TYPE_REF_ARRAY){
-            diag_stmt(checker, TYPECHECK_UNSUPPORTED_TYPE, stmt, invalid_ref(), stmt->as.function.return_type);
-            return TYPECHECK_UNSUPPORTED_TYPE;
-        }
         if (ref_is(stmt->as.function.return_type, SYM_TYPE_I32) &&
             strcmp(stmt->as.function.name, "main") == 0 && !checker->in_function && count != 0){
             diag_stmt(checker, TYPECHECK_UNSUPPORTED_TYPE, stmt, invalid_ref(), scalar_ref(SYM_TYPE_I32));

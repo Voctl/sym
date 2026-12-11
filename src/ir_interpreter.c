@@ -727,6 +727,14 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
                 if (candidate->op == IR_DECLARE && candidate->variable_id == frame.variable_ids[vi] && candidate->array_length > elements)
                     elements = candidate->array_length;
             }
+            for (size_t pi = 0; pi < function->parameter_count; pi++){
+                if (function->parameter_ids && function->parameter_ids[pi] == frame.variable_ids[vi] &&
+                    function->parameter_sizes && function->parameter_sizes[pi]){
+                    size_t units = (function->parameter_sizes[pi] + 7) / 8;
+                    if (units > elements)
+                        elements = units;
+                }
+            }
             frame.var_addresses[vi] = ctx_mem_alloc(ctx, elements * 8);
             if (!frame.var_addresses[vi])
                 status = IR_INTERPRETER_OUT_OF_MEMORY;

@@ -75,6 +75,8 @@ static void instruction_free(X86Instruction *instruction){
         for (size_t a = 0; a < instruction->argument_count; a++)
             free(instruction->arguments[a].symbol);
         free(instruction->arguments);
+        free(instruction->argument_sizes);
+        free(instruction->argument_classes);
     }
 }
 void x86_frame_free(X86StackFrame *frame){

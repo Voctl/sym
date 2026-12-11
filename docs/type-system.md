@@ -238,17 +238,39 @@ An array type `[T; N]` requires a compile-time length `N > 0`
 (a zero length is rejected as an unsupported type) and a supported
 scalar element type. Arrays are values only in storage: they can
 be declared, initialized, indexed, assigned element-wise or
-wholesale, and addressed; they cannot be passed or returned by
-value yet, and they cannot be captured by a nested function (the
-checker rejects both with an unsupported-type diagnostic), and
-using an array variable as a value (in arithmetic, as a call
-argument, or compared) is a type error — there is no decay.
+wholesale, addressed, and (since the aggregate increment) passed
+and returned by value; they cannot be captured by a nested
+function (the checker rejects capture with an unsupported-type
+diagnostic), and using an array variable as a value in arithmetic
+or a comparison is a type error — there is no decay, so a call
+argument always names the whole array.
 Pointer-to-pointer and array-of-pointer types are likewise
 rejected in this increment. Pointer equality (`==`/`!=`) between
 pointers of the same pointee type, and against `null`, is defined
 and produces `bool`; ordering pointers and doing arithmetic on
 them is a type error (indexing is the one sanctioned computation,
 defined in the memory-model document).
+
+## Aggregates
+
+Structs, unions, and enums are nominal types: two aggregates
+with identical fields are different types, and a value is
+assignable only to its own nominal type (plus the explicitly
+permitted conversions: an enum converts to and from its
+underlying integer type with the `to_*` builtins or a
+`Type(expr)` call, and nothing converts implicitly in either
+direction). Struct and union values can be declared,
+initialized field by field, copied by whole-value assignment,
+and passed and returned by value. Internal calls use a
+pointer-based convention (see the memory-model document); at
+`extern "C"` boundaries the System V eightbyte classification
+applies, with whole-aggregate rollback to the stack when the
+registers run out and MEMORY-class results returned through a
+hidden pointer. Recursive aggregates by value are rejected
+(the layout computation detects the cycle); recursion through
+pointers is fine. A struct or union containing `bool` fields
+cannot be passed to C yet: bool fields are word-sized in sym
+but one byte in C, which would shift every following field.
 
 ## Legacy typing
 

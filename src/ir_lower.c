@@ -56,7 +56,11 @@ typedef struct {
     size_t temp_kinds_capacity;
     int return_kind;
     SymType return_scalar;
+    SymTypeRef return_ref;
+    int return_is_aggregate;
     int typed;
+    int hidden_result_id;
+    int next_agg;
     int next_label;
     int next_variable_id;
     int result_temp;
@@ -503,6 +507,11 @@ static int expr_type_ref_of(Lowerer *ctx, const Expr *expr, SymTypeRef *out);
 static int emit_load_mem(Lowerer *ctx, int address, int kind);
 static int lower_address_of(Lowerer *ctx, const Expr *expr);
 static int ref_category_kind_ir(SymTypeRef ref);
+static void emit_binding(Lowerer *ctx, IrOp op, const char *name, int variable_id, int source, size_t array_length);
+static int lower_struct_init_into(Lowerer *ctx, int address, int nominal_id, const Expr *init);
+static int emit_aggregate_return_copy(Lowerer *ctx, int value_address);
+static int emit_int_binary(Lowerer *ctx, BinaryOp op, int left, int right);
+static void emit_store_mem(Lowerer *ctx, int address, int value, int kind);
 static void lower_stmt(Lowerer *ctx, const Stmt *stmt);
 static void finish_function(Lowerer *ctx);
 static int lower_number_value(const Expr *expr, double *value){
@@ -543,7 +552,8 @@ static void emit_branch(Lowerer *ctx, int source, int label){
     emit(ctx, instruction);
 }
 static int type_kind_of(SymTypeRef type){
-    if (type.kind == SYM_TYPE_REF_POINTER || type.kind == SYM_TYPE_REF_ARRAY)
+    if (type.kind == SYM_TYPE_REF_POINTER || type.kind == SYM_TYPE_REF_ARRAY ||
+        type.kind == SYM_TYPE_REF_NOMINAL)
         return 1;
     if (type.kind != SYM_TYPE_REF_SCALAR)
         return 0;
@@ -759,6 +769,9 @@ static void emit_mov(Lowerer *ctx, int destination, int source){
     emit(ctx, instruction);
 }
 static int emit_wrap_to(Lowerer *ctx, int temp, SymType target);
+static int emit_int_const(Lowerer *ctx, int64_t value);
+static int ref_is_aggregate(SymTypeRef ref);
+static size_t ref_byte_size(SymTypeRef ref);
 static int expr_scalar_type(Lowerer *ctx, const Expr *expr, SymType *out);
 static void lower_binary_expr(Lowerer *ctx, const Expr *expr, int *result){
     int left = -1;
@@ -866,21 +879,103 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
             target_function_id = -2;
     }
     size_t count = expr->as.call.argument_count;
+    const FuncBinding *call_binding = fscope_lookup(ctx, expr->as.call.name);
+    SymTypeRef call_return_ref = call_binding && call_binding->decl
+        ? call_binding->decl->as.function.return_type : sym_type_ref_scalar(SYM_TYPE_INVALID);
+    int return_is_agg = ref_is_aggregate(call_return_ref);
+    int hidden_internal = return_is_agg && target_function_id >= 0;
+    size_t hidden_offset = hidden_internal ? 1 : 0;
+    int result_addr_temp = -1;
     int *arguments = NULL;
-    if (count){
-        if (count > SIZE_MAX / sizeof(*arguments)){
-            ctx->status = IR_LOWER_OUT_OF_MEMORY;
-            return;
-        }
-        arguments = calloc(count, sizeof(*arguments));
+    if (count + hidden_offset > SIZE_MAX / sizeof(*arguments)){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return;
+    }
+    if (count + hidden_offset){
+        arguments = calloc(count + hidden_offset, sizeof(*arguments));
         if (!arguments){
             ctx->status = IR_LOWER_OUT_OF_MEMORY;
             return;
         }
     }
-    for (size_t i = 0; i < count; i++){
-        lower_expr(ctx, expr->as.call.arguments[i], &arguments[i]);
+    if (hidden_internal){
+        char synthetic[32];
+        snprintf(synthetic, sizeof(synthetic), "%%ret%d", ctx->next_agg++);
+        int result_var = -1;
+        int created = 0;
+        declare_variable_ref(ctx, synthetic, call_return_ref, &result_var, &created);
         if (ctx->status != IR_LOWER_OK){
+            free(arguments);
+            return;
+        }
+        int zero = emit_int_const(ctx, 0);
+        if (zero < 0){
+            free(arguments);
+            return;
+        }
+        size_t units = (ref_byte_size(call_return_ref) + 7) / 8;
+        if (!units)
+            units = 1;
+        emit_binding(ctx, IR_DECLARE, synthetic, result_var, zero, units);
+        if (ctx->status != IR_LOWER_OK){
+            free(arguments);
+            return;
+        }
+        Expr symbol_view;
+        memset(&symbol_view, 0, sizeof(symbol_view));
+        symbol_view.kind = EXPR_SYMBOL;
+        symbol_view.as.symbol.name = synthetic;
+        result_addr_temp = lower_address_of(ctx, &symbol_view);
+        if (result_addr_temp < 0){
+            free(arguments);
+            return;
+        }
+        arguments[0] = result_addr_temp;
+    }
+    for (size_t i = 0; i < count; i++){
+        SymTypeRef param_ref = call_binding && call_binding->decl && call_binding->decl->as.function.parameter_types
+            ? call_binding->decl->as.function.parameter_types[i] : sym_type_ref_scalar(SYM_TYPE_INVALID);
+        if (ref_is_aggregate(param_ref)){
+            if (expr->as.call.arguments[i]->kind == EXPR_STRUCT_INIT)
+                lower_expr(ctx, expr->as.call.arguments[i], &arguments[i + hidden_offset]);
+            else if (expr->as.call.arguments[i]->kind == EXPR_ARRAY_INIT && param_ref.kind == SYM_TYPE_REF_ARRAY){
+                char synthetic[32];
+                snprintf(synthetic, sizeof(synthetic), "%%agg%d", ctx->next_agg++);
+                int var_id = -1; int created = 0;
+                declare_variable_ref(ctx, synthetic, param_ref, &var_id, &created);
+                if (ctx->status != IR_LOWER_OK){ free(arguments); return; }
+                int zero = emit_int_const(ctx, 0);
+                if (zero < 0){ free(arguments); return; }
+                size_t units = (ref_byte_size(param_ref) + 7) / 8; if (!units) units = 1;
+                emit_binding(ctx, IR_DECLARE, synthetic, var_id, zero, units);
+                if (ctx->status != IR_LOWER_OK){ free(arguments); return; }
+                Expr sv; memset(&sv, 0, sizeof(sv)); sv.kind = EXPR_SYMBOL; sv.as.symbol.name = synthetic;
+                int addr = lower_address_of(ctx, &sv);
+                if (addr < 0){ free(arguments); return; }
+                SymTypeRef elem_ref = param_ref.elem_nominal >= 0 ? sym_type_ref_nominal(param_ref.elem_nominal) : sym_type_ref_scalar(param_ref.scalar);
+                int elem_kind = ref_category_kind_ir(elem_ref);
+                const Expr *init = expr->as.call.arguments[i];
+                for (size_t e = 0; e < init->as.array_init.element_count && ctx->status == IR_LOWER_OK; e++){
+                    int element = -1;
+                    lower_expr(ctx, init->as.array_init.elements[e], &element);
+                    if (ctx->status != IR_LOWER_OK || element < 0) break;
+                    element = emit_cast_to(ctx, element, elem_kind);
+                    if (ctx->status != IR_LOWER_OK) break;
+                    int off = emit_int_const(ctx, (int64_t)(e * 8));
+                    if (off < 0) break;
+                    int ea = emit_int_binary(ctx, BINARY_ADD, addr, off);
+                    if (ea < 0) break;
+                    emit_store_mem(ctx, ea, element, elem_kind);
+                }
+                if (ctx->status != IR_LOWER_OK){ free(arguments); return; }
+                arguments[i + hidden_offset] = addr;
+            }
+            else
+                arguments[i + hidden_offset] = lower_address_of(ctx, expr->as.call.arguments[i]);
+        } else {
+            lower_expr(ctx, expr->as.call.arguments[i], &arguments[i + hidden_offset]);
+        }
+        if (ctx->status != IR_LOWER_OK || arguments[i + hidden_offset] < 0){
             free(arguments);
             return;
         }
@@ -957,11 +1052,18 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
             int arg_is_int = 0;
             if (binding && binding->decl && binding->decl->as.function.parameter_types)
                 arg_is_int = type_kind_of(binding->decl->as.function.parameter_types[i]);
-            arguments[i] = emit_cast_to(ctx, arguments[i], arg_is_int);
+            if (binding && binding->decl && binding->decl->as.function.parameter_types &&
+                ref_is_aggregate(binding->decl->as.function.parameter_types[i]))
+                continue;
+            arguments[i + hidden_offset] = emit_cast_to(ctx, arguments[i + hidden_offset], arg_is_int);
+            if (ctx->status != IR_LOWER_OK){
+                free(arguments);
+                return;
+            }
             if (binding && binding->decl && binding->decl->kind == STMT_EXTERN &&
                 binding->decl->as.function.parameter_types &&
                 binding->decl->as.function.parameter_types[i].kind == SYM_TYPE_REF_SCALAR)
-                arguments[i] = emit_wrap_to(ctx, arguments[i], binding->decl->as.function.parameter_types[i].scalar);
+                arguments[i + hidden_offset] = emit_wrap_to(ctx, arguments[i + hidden_offset], binding->decl->as.function.parameter_types[i].scalar);
             if (ctx->status != IR_LOWER_OK){
                 free(arguments);
                 return;
@@ -982,6 +1084,40 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
         }
         temp_kind_set(ctx, destination, dest_is_int);
     }
+    if (is_extern_call && return_is_agg){
+        char synthetic[32];
+        snprintf(synthetic, sizeof(synthetic), "%%ret%d", ctx->next_agg++);
+        int result_var = -1;
+        int created = 0;
+        declare_variable_ref(ctx, synthetic, call_return_ref, &result_var, &created);
+        if (ctx->status != IR_LOWER_OK){
+            free(arguments);
+            return;
+        }
+        int zero = emit_int_const(ctx, 0);
+        if (zero < 0){
+            free(arguments);
+            return;
+        }
+        size_t units = (ref_byte_size(call_return_ref) + 7) / 8;
+        if (!units)
+            units = 1;
+        emit_binding(ctx, IR_DECLARE, synthetic, result_var, zero, units);
+        if (ctx->status != IR_LOWER_OK){
+            free(arguments);
+            return;
+        }
+        Expr symbol_view;
+        memset(&symbol_view, 0, sizeof(symbol_view));
+        symbol_view.kind = EXPR_SYMBOL;
+        symbol_view.as.symbol.name = synthetic;
+        result_addr_temp = lower_address_of(ctx, &symbol_view);
+        if (result_addr_temp < 0){
+            free(arguments);
+            return;
+        }
+        destination = result_addr_temp;
+    }
     IrInstruction *instruction = make_instruction(IR_CALL);
     if (!instruction){
         free(arguments);
@@ -993,13 +1129,59 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
     instruction->function_id = target_function_id;
     instruction->name = copy_string(expr->as.call.name);
     instruction->arguments = arguments;
-    instruction->argument_count = count;
+    instruction->argument_count = count + hidden_offset;
+    if (is_extern_call && count){
+        instruction->argument_sizes = calloc(count, sizeof(*instruction->argument_sizes));
+        instruction->argument_classes = calloc(count * 2, sizeof(*instruction->argument_classes));
+        if (!instruction->argument_sizes || !instruction->argument_classes){
+            instruction_free(instruction);
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return;
+        }
+        if (call_binding && call_binding->decl){
+            for (size_t i = 0; i < count; i++){
+                if (!call_binding->decl->as.function.parameter_types ||
+                    !ref_is_aggregate(call_binding->decl->as.function.parameter_types[i]))
+                    continue;
+                SymAggClass classification;
+                SymTypeRef param_ref = call_binding->decl->as.function.parameter_types[i];
+                if (!sym_types_classify(param_ref, &classification)){
+                    instruction_free(instruction);
+                    ctx->status = IR_LOWER_INVALID_AST;
+                    return;
+                }
+                instruction->argument_sizes[i] = ref_byte_size(param_ref);
+                instruction->argument_classes[i * 2] = classification.memory ? SYM_CLASS_MEMORY : classification.classes[0];
+                instruction->argument_classes[i * 2 + 1] = classification.memory ? SYM_CLASS_MEMORY : classification.classes[1];
+            }
+        }
+        if (return_is_agg){
+            SymAggClass classification;
+            if (!sym_types_classify(call_return_ref, &classification)){
+                instruction_free(instruction);
+                ctx->status = IR_LOWER_INVALID_AST;
+                return;
+            }
+            instruction->return_size = ref_byte_size(call_return_ref);
+            instruction->return_classes[0] = classification.memory ? SYM_CLASS_MEMORY : classification.classes[0];
+            instruction->return_classes[1] = classification.memory ? SYM_CLASS_MEMORY : classification.classes[1];
+            instruction->return_memory = classification.memory;
+        }
+    }
     if (!instruction->name){
         instruction_free(instruction);
         ctx->status = IR_LOWER_OUT_OF_MEMORY;
         return;
     }
     emit(ctx, instruction);
+    if (hidden_internal){
+        *result = result_addr_temp;
+        return;
+    }
+    if (is_extern_call && return_is_agg){
+        *result = result_addr_temp;
+        return;
+    }
     {
         SymType result_scalar = SYM_TYPE_INVALID;
         if (expr_scalar_type(ctx, expr, &result_scalar))
@@ -1318,9 +1500,40 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
             return;
         }
     }
-    case EXPR_STRUCT_INIT:
-        ctx->status = IR_LOWER_INVALID_AST;
+    case EXPR_STRUCT_INIT: {
+        const SymNominal *entry = sym_types_nominal(expr->as.struct_init.nominal_id);
+        if (!entry || entry->is_enum || !sym_types_layout(expr->as.struct_init.nominal_id)){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        char synthetic[32];
+        snprintf(synthetic, sizeof(synthetic), "%%agg%d", ctx->next_agg++);
+        size_t units = (entry->size + 7) / 8;
+        if (!units)
+            units = 1;
+        int variable_id = -1;
+        int created = 0;
+        declare_variable_ref(ctx, synthetic, sym_type_ref_nominal(expr->as.struct_init.nominal_id), &variable_id, &created);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        int zero = emit_int_const(ctx, 0);
+        if (zero < 0)
+            return;
+        emit_binding(ctx, IR_DECLARE, synthetic, variable_id, zero, units);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        Expr symbol_view;
+        memset(&symbol_view, 0, sizeof(symbol_view));
+        symbol_view.kind = EXPR_SYMBOL;
+        symbol_view.as.symbol.name = synthetic;
+        int address = lower_address_of(ctx, &symbol_view);
+        if (address < 0)
+            return;
+        if (lower_struct_init_into(ctx, address, expr->as.struct_init.nominal_id, expr) < 0)
+            return;
+        *result = address;
         return;
+    }
     case EXPR_SIZEOF: {
         size_t size = 0;
         size_t alignment = 0;
@@ -1358,6 +1571,16 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
             if (ctx->status == IR_LOWER_OK)
                 ctx->status = IR_LOWER_INVALID_AST;
             return;
+        }
+        {
+            const VarBinding *binding = scope_find_binding(ctx, expr->as.symbol.name);
+            if (binding && (binding->array_length || (binding->ref.kind == SYM_TYPE_REF_NOMINAL && !sym_types_nominal(binding->ref.nominal_id)->is_enum))){
+                int address = lower_address_of(ctx, expr);
+                if (address < 0)
+                    return;
+                *result = address;
+                return;
+            }
         }
         int destination = new_temp(ctx);
         if (destination < 0)
@@ -1770,14 +1993,75 @@ static int lower_struct_copy(Lowerer *ctx, int dst_address, int src_address, int
     }
     return dst_address;
 }
+static int lower_copy_aggregate(Lowerer *ctx, int dst_address, int src_address, SymTypeRef ref){
+    if (ref.kind == SYM_TYPE_REF_NOMINAL)
+        return lower_struct_copy(ctx, dst_address, src_address, ref.nominal_id);
+    if (ref.kind == SYM_TYPE_REF_ARRAY){
+        SymTypeRef elem_ref = ref.elem_nominal >= 0
+            ? sym_type_ref_nominal(ref.elem_nominal)
+            : sym_type_ref_scalar(ref.scalar);
+        for (size_t i = 0; i < ref.array_length; i++){
+            int src_elem = src_address;
+            int dst_elem = dst_address;
+            if (i){
+                int offset = emit_int_const(ctx, (int64_t)(i * 8));
+                if (offset < 0)
+                    return -1;
+                src_elem = emit_int_binary(ctx, BINARY_ADD, src_address, offset);
+                if (src_elem < 0)
+                    return -1;
+                dst_elem = emit_int_binary(ctx, BINARY_ADD, dst_address, offset);
+                if (dst_elem < 0)
+                    return -1;
+            }
+            if (elem_ref.kind == SYM_TYPE_REF_NOMINAL && !sym_types_nominal(elem_ref.nominal_id)->is_enum){
+                if (lower_struct_copy(ctx, dst_elem, src_elem, elem_ref.nominal_id) < 0)
+                    return -1;
+            } else {
+                int loaded = emit_load_mem(ctx, src_elem, ref_category_kind_ir(elem_ref));
+                if (loaded < 0)
+                    return -1;
+                emit_store_mem(ctx, dst_elem, loaded, ref_category_kind_ir(elem_ref));
+                if (ctx->status != IR_LOWER_OK)
+                    return -1;
+            }
+        }
+        return dst_address;
+    }
+    ctx->status = IR_LOWER_INVALID_AST;
+    return -1;
+}
+static int ref_is_aggregate(SymTypeRef ref){
+    if (ref.kind == SYM_TYPE_REF_ARRAY)
+        return 1;
+    if (ref.kind == SYM_TYPE_REF_NOMINAL){
+        const SymNominal *entry = sym_types_nominal(ref.nominal_id);
+        return entry && !entry->is_enum;
+    }
+    return 0;
+}
+static size_t ref_byte_size(SymTypeRef ref){
+    size_t size = 0;
+    size_t alignment = 0;
+    if (!sym_type_ref_size_align(ref, &size, &alignment))
+        return 0;
+    return size;
+}
 static int lower_struct_init_into(Lowerer *ctx, int address, int nominal_id, const Expr *init){
     const SymNominal *entry = sym_types_nominal(nominal_id);
     if (!entry || entry->is_enum){
         ctx->status = IR_LOWER_INVALID_AST;
         return -1;
     }
-    if (init->kind == EXPR_SYMBOL){
-        int src_address = lower_address_of(ctx, init);
+    if (init->kind != EXPR_STRUCT_INIT){
+        int src_address = -1;
+        if (init->kind == EXPR_SYMBOL){
+            src_address = lower_address_of(ctx, init);
+        } else {
+            lower_expr(ctx, init, &src_address);
+            if (ctx->status == IR_LOWER_OK && src_address >= 0)
+                src_address = emit_cast_to(ctx, src_address, 1);
+        }
         if (src_address < 0)
             return -1;
         return lower_struct_copy(ctx, address, src_address, nominal_id);
@@ -2614,6 +2898,25 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             if (ctx->status != IR_LOWER_OK)
                 return;
         }
+        if (ctx->return_is_aggregate){
+            value = emit_cast_to(ctx, value, 1);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+            if (emit_aggregate_return_copy(ctx, value) < 0)
+                return;
+            int zero = emit_int_const(ctx, 0);
+            if (zero < 0)
+                return;
+            IrInstruction *instruction = make_instruction(IR_RETURN);
+            if (!instruction){
+                ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                return;
+            }
+            instruction->source1 = zero;
+            set_instr_kind(instruction, 1);
+            emit(ctx, instruction);
+            return;
+        }
         value = emit_cast_to(ctx, value, ctx->return_kind);
         if (ctx->status != IR_LOWER_OK)
             return;
@@ -2739,6 +3042,11 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         child.return_kind = type_kind_of(stmt->as.function.return_type);
         child.return_scalar = stmt->as.function.return_type.kind == SYM_TYPE_REF_SCALAR
             ? stmt->as.function.return_type.scalar : SYM_TYPE_INVALID;
+        child.return_ref = stmt->as.function.return_type;
+        child.return_is_aggregate = ref_is_aggregate(stmt->as.function.return_type);
+        if (child.return_is_aggregate)
+            child.return_kind = 1;
+        child.hidden_result_id = -1;
         child.typed = ctx->typed || !sym_type_ref_is_invalid(stmt->as.function.return_type);
         if (!child.typed && stmt->as.function.parameter_types){
             for (size_t pi = 0; pi < stmt->as.function.parameter_count; pi++){
@@ -2753,15 +3061,20 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             func_scope_entered = child.status == IR_LOWER_OK;
         }
         size_t parameter_count = stmt->as.function.parameter_count;
-        int *parameter_ids = NULL;
-        if (child.status == IR_LOWER_OK && parameter_count){
-            if (!stmt->as.function.parameters){
+        size_t hidden_count = child.return_is_aggregate ? 1 : 0;
+        if (child.return_is_aggregate && child.status == IR_LOWER_OK){
+            int created = 0;
+            declare_variable_kind(&child, "%sret", 1, &child.hidden_result_id, &created);
+            if (child.status == IR_LOWER_OK && !created)
                 child.status = IR_LOWER_INVALID_AST;
-            } else {
-                parameter_ids = calloc(parameter_count, sizeof(*parameter_ids));
-                if (!parameter_ids)
-                    child.status = IR_LOWER_OUT_OF_MEMORY;
-            }
+        }
+        int *parameter_ids = NULL;
+        if (child.status == IR_LOWER_OK && (parameter_count || hidden_count)){
+            parameter_ids = calloc(parameter_count + hidden_count, sizeof(*parameter_ids));
+            if (!parameter_ids)
+                child.status = IR_LOWER_OUT_OF_MEMORY;
+            else if (hidden_count)
+                parameter_ids[0] = child.hidden_result_id;
         }
         for (size_t i = 0; child.status == IR_LOWER_OK && i < parameter_count; i++){
             const char *parameter = stmt->as.function.parameters[i];
@@ -2771,19 +3084,89 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             }
             int created = 0;
             if (stmt->as.function.parameter_types)
-                declare_variable_ref(&child, parameter, stmt->as.function.parameter_types[i], &parameter_ids[i], &created);
+                declare_variable_ref(&child, parameter, stmt->as.function.parameter_types[i], &parameter_ids[i + hidden_count], &created);
             else
-                declare_variable_kind(&child, parameter, 0, &parameter_ids[i], &created);
+                declare_variable_kind(&child, parameter, 0, &parameter_ids[i + hidden_count], &created);
             if (child.status == IR_LOWER_OK && !created)
                 child.status = IR_LOWER_INVALID_AST;
         }
-        if (child.status == IR_LOWER_OK && parameter_count){
-            ctx->module->functions[index].parameter_ids = parameter_ids;
-            parameter_ids = NULL;
+        if (child.status == IR_LOWER_OK && (parameter_count || hidden_count)){
+            IrFunction *ir_function = &ctx->module->functions[index];
+            if (hidden_count){
+                char *hidden_name = copy_string("%sret");
+                char **names = realloc(ir_function->parameters, (ir_function->parameter_count + 1) * sizeof(*names));
+                if (!hidden_name || !names){
+                    free(hidden_name);
+                    free(names ? names : ir_function->parameters);
+                    ir_function->parameters = names;
+                    child.status = IR_LOWER_OUT_OF_MEMORY;
+                } else {
+                    memmove(names + 1, names, ir_function->parameter_count * sizeof(*names));
+                    names[0] = hidden_name;
+                    ir_function->parameters = names;
+                    ir_function->parameter_count++;
+                }
+            }
+            if (child.status == IR_LOWER_OK){
+                size_t total_params = parameter_count + hidden_count;
+                size_t *sizes = calloc(total_params, sizeof(*sizes));
+                if (!sizes){
+                    child.status = IR_LOWER_OUT_OF_MEMORY;
+                } else {
+                    for (size_t pi = 0; pi < parameter_count; pi++){
+                        if (stmt->as.function.parameter_types && ref_is_aggregate(stmt->as.function.parameter_types[pi]))
+                            sizes[pi + hidden_count] = ref_byte_size(stmt->as.function.parameter_types[pi]);
+                    }
+                    ir_function->parameter_sizes = sizes;
+                    ir_function->return_size = child.return_is_aggregate ? ref_byte_size(stmt->as.function.return_type) : 0;
+                    ir_function->return_is_aggregate = child.return_is_aggregate;
+                    ir_function->parameter_ids = parameter_ids;
+                    parameter_ids = NULL;
+                }
+            }
         }
         free(parameter_ids);
         if (child.status == IR_LOWER_OK){
             init_result_temp(&child);
+        if (child.status == IR_LOWER_OK){
+            /* Entry copies for aggregate parameters: the caller passed
+             * the address of its copy in the parameter slot; copy the
+             * bytes into this activation's own slot. */
+            for (size_t pi = 0; pi < parameter_count && child.status == IR_LOWER_OK; pi++){
+                if (!stmt->as.function.parameter_types || !ref_is_aggregate(stmt->as.function.parameter_types[pi]))
+                    continue;
+                int param_id = ctx->module->functions[index].parameter_ids[pi + hidden_count];
+                int source_loaded = new_temp(&child);
+                if (source_loaded < 0)
+                    break;
+                temp_kind_set(&child, source_loaded, 1);
+                IrInstruction *load = make_instruction(IR_LOAD);
+                if (!load){
+                    child.status = IR_LOWER_OUT_OF_MEMORY;
+                    break;
+                }
+                load->destination = source_loaded;
+                load->variable_id = param_id;
+                load->name = copy_string(stmt->as.function.parameters[pi]);
+                if (!load->name){
+                    instruction_free(load);
+                    child.status = IR_LOWER_OUT_OF_MEMORY;
+                    break;
+                }
+                set_instr_kind(load, 1);
+                emit(&child, load);
+                Expr symbol_view;
+                memset(&symbol_view, 0, sizeof(symbol_view));
+                symbol_view.kind = EXPR_SYMBOL;
+                symbol_view.as.symbol.name = stmt->as.function.parameters[pi];
+                int dst_address = lower_address_of(&child, &symbol_view);
+                if (dst_address < 0)
+                    break;
+                if (lower_copy_aggregate(&child, dst_address, source_loaded, stmt->as.function.parameter_types[pi]) < 0)
+                    break;
+            }
+        }
+
             lower_stmt(&child, stmt->as.function.body);
             finish_function(&child);
         }
@@ -2808,9 +3191,51 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         return;
     }
 }
+static int emit_aggregate_return_copy(Lowerer *ctx, int value_address){
+    if (!ctx->return_is_aggregate || ctx->hidden_result_id < 0)
+        return 0;
+    int hidden_loaded = new_temp(ctx);
+    if (hidden_loaded < 0)
+        return -1;
+    temp_kind_set(ctx, hidden_loaded, 1);
+    IrInstruction *load = make_instruction(IR_LOAD);
+    if (!load){
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return -1;
+    }
+    load->destination = hidden_loaded;
+    load->variable_id = ctx->hidden_result_id;
+    load->name = copy_string("%sret");
+    if (!load->name){
+        instruction_free(load);
+        ctx->status = IR_LOWER_OUT_OF_MEMORY;
+        return -1;
+    }
+    set_instr_kind(load, 1);
+    emit(ctx, load);
+    if (ctx->status != IR_LOWER_OK)
+        return -1;
+    return lower_copy_aggregate(ctx, hidden_loaded, value_address, ctx->return_ref) >= 0 ? 0 : -1;
+}
 static void finish_function(Lowerer *ctx){
     if (ctx->status != IR_LOWER_OK)
         return;
+    if (ctx->return_is_aggregate){
+        if (emit_aggregate_return_copy(ctx, ctx->result_temp) < 0)
+            return;
+        int zero = emit_int_const(ctx, 0);
+        if (zero < 0)
+            return;
+        IrInstruction *instruction = make_instruction(IR_RETURN);
+        if (!instruction){
+            ctx->status = IR_LOWER_OUT_OF_MEMORY;
+            return;
+        }
+        instruction->source1 = zero;
+        set_instr_kind(instruction, 1);
+        emit(ctx, instruction);
+        return;
+    }
     int returned = ctx->result_temp;
     IrInstruction *instruction = make_instruction(IR_RETURN);
     if (!instruction){

@@ -256,6 +256,12 @@ static MirLowerStatus build_slots(const IrFunction *function, MirFunction *out){
                 if (candidate->op == IR_DECLARE && candidate->variable_id == variables[i] && candidate->array_length > slot->array_length)
                     slot->array_length = candidate->array_length;
             }
+            if (!slot->array_length){
+                for (size_t pi = 0; pi < function->parameter_count; pi++){
+                    if (function->parameter_ids[pi] == variables[i] && function->parameter_sizes && function->parameter_sizes[pi])
+                        slot->array_length = (function->parameter_sizes[pi] + 7) / 8;
+                }
+            }
             slot->name = copy_string(name);
             if (!slot->name){
                 status = MIR_LOWER_OUT_OF_MEMORY;
@@ -298,6 +304,8 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
     out->id = function->id;
     out->lexical_parent_id = function->lexical_parent_id;
     out->return_kind = kind_of(function_return_kind(function));
+    out->return_size = function->return_size;
+    out->return_is_aggregate = function->return_is_aggregate;
     out->name = copy_string(function->name);
     if (!out->name)
         return MIR_LOWER_OUT_OF_MEMORY;
@@ -314,6 +322,8 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
             param->vreg = (int)i;
             param->variable_id = function->parameter_ids[i];
             param->kind = kind_of(variable_kind_of(function, function->parameter_ids[i]));
+            param->size_bytes = function->parameter_sizes ? function->parameter_sizes[i] : 0;
+            param->is_aggregate = param->size_bytes > 0;
             param->name = copy_string(function->parameters[i]);
             if (!param->name)
                 return MIR_LOWER_OUT_OF_MEMORY;
@@ -566,6 +576,24 @@ static MirLowerStatus convert_function(const IrFunction *function, const IrCfgFu
                         arguments[a] = use_temp(&map, instruction->arguments[a]);
                 }
                 destination = def_temp(&map, instruction->destination);
+                if (instruction->argument_sizes){
+                    out_instruction.argument_sizes = malloc(instruction->argument_count * sizeof(*out_instruction.argument_sizes));
+                    out_instruction.argument_classes = malloc(instruction->argument_count * 2 * sizeof(*out_instruction.argument_classes));
+                    if (!out_instruction.argument_sizes || !out_instruction.argument_classes){
+                        free(out_instruction.argument_sizes);
+                        free(out_instruction.argument_classes);
+                        out_instruction.argument_sizes = NULL;
+                        out_instruction.argument_classes = NULL;
+                        status = MIR_LOWER_OUT_OF_MEMORY;
+                        break;
+                    }
+                    memcpy(out_instruction.argument_sizes, instruction->argument_sizes, instruction->argument_count * sizeof(*out_instruction.argument_sizes));
+                    memcpy(out_instruction.argument_classes, instruction->argument_classes, instruction->argument_count * 2 * sizeof(*out_instruction.argument_classes));
+                }
+                out_instruction.return_size = instruction->return_size;
+                out_instruction.return_classes[0] = instruction->return_classes[0];
+                out_instruction.return_classes[1] = instruction->return_classes[1];
+                out_instruction.return_memory = instruction->return_memory;
                 out_instruction.op = MIR_CALL;
                 out_instruction.kind = kind_of(ir_kind_of(instruction));
                 out_instruction.destination = destination;

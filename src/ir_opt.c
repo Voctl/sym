@@ -27,6 +27,8 @@ static IrInstruction *clone_instruction(const IrInstruction *instruction){
     *copy = *instruction;
     copy->name = NULL;
     copy->arguments = NULL;
+    copy->argument_sizes = NULL;
+    copy->argument_classes = NULL;
     if (instruction->name){
         copy->name = copy_string(instruction->name);
         if (!copy->name){
@@ -43,6 +45,27 @@ static IrInstruction *clone_instruction(const IrInstruction *instruction){
         }
         memcpy(copy->arguments, instruction->arguments, instruction->argument_count * sizeof(*copy->arguments));
     }
+    if (instruction->argument_sizes){
+        copy->argument_sizes = malloc(instruction->argument_count * sizeof(*copy->argument_sizes));
+        if (!copy->argument_sizes){
+            free(copy->name);
+            free(copy->arguments);
+            free(copy);
+            return NULL;
+        }
+        memcpy(copy->argument_sizes, instruction->argument_sizes, instruction->argument_count * sizeof(*copy->argument_sizes));
+    }
+    if (instruction->argument_classes){
+        copy->argument_classes = malloc(instruction->argument_count * 2 * sizeof(*copy->argument_classes));
+        if (!copy->argument_classes){
+            free(copy->name);
+            free(copy->arguments);
+            free(copy->argument_sizes);
+            free(copy);
+            return NULL;
+        }
+        memcpy(copy->argument_classes, instruction->argument_classes, instruction->argument_count * 2 * sizeof(*copy->argument_classes));
+    }
     return copy;
 }
 static void free_function_contents(IrFunction *function){
@@ -53,10 +76,13 @@ static void free_function_contents(IrFunction *function){
         free(function->parameters);
     }
     free(function->parameter_ids);
+    free(function->parameter_sizes);
     free(function->captures);
     for (size_t i = 0; i < function->instruction_count; i++){
         free(function->instructions[i].name);
         free(function->instructions[i].arguments);
+        free(function->instructions[i].argument_sizes);
+        free(function->instructions[i].argument_classes);
     }
     free(function->instructions);
 }

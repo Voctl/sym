@@ -455,6 +455,8 @@ static void hand_add_param(MirFunction *function, size_t index, const char *name
     function->parameters[index].vreg = vreg;
     function->parameters[index].variable_id = variable_id;
     function->parameters[index].kind = kind;
+    function->parameters[index].size_bytes = 0;
+    function->parameters[index].is_aggregate = 0;
     function->slots = realloc(function->slots, (index + 1) * sizeof(*function->slots));
     assert(function->slots != NULL);
     function->slot_count = index + 1;
@@ -462,6 +464,7 @@ static void hand_add_param(MirFunction *function, size_t index, const char *name
     function->slots[index].variable_id = variable_id;
     function->slots[index].name = xstrdup(name);
     function->slots[index].kind = kind;
+    function->slots[index].array_length = 0;
 }
 static void test_hand_int_arguments(void){
     MirModule *module = hand_module(2);

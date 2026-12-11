@@ -116,4 +116,21 @@ int sym_types_define(int id, int is_union, int is_enum, SymType underlying,
 int sym_types_layout(int id);
 int sym_type_ref_size_align(SymTypeRef type, size_t *size, size_t *alignment);
 const SymField *sym_types_field(int nominal_id, const char *name, size_t length);
+/*
+ * System V AMD64 eightbyte classification (docs/c-interop.md).
+ * Classes: 0 NO_CLASS, 1 INTEGER, 2 SSE, 3 SSEUP, 4 MEMORY.
+ * classes[i] is the class of eightbyte i (only the first two are
+ * meaningful for MEMORY aggregates). Returns 0 when the type has
+ * no layout (incomplete or recursive by value).
+ */
+#define SYM_CLASS_NO_CLASS 0
+#define SYM_CLASS_INTEGER 1
+#define SYM_CLASS_SSE 2
+#define SYM_CLASS_SSEUP 3
+#define SYM_CLASS_MEMORY 4
+typedef struct {
+    int memory;
+    int classes[2];
+} SymAggClass;
+int sym_types_classify(SymTypeRef type, SymAggClass *out);
 #endif

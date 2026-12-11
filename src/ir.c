@@ -120,10 +120,13 @@ void ir_print(FILE *stream, const IrModule *module){
 static void instruction_free(IrInstruction *instruction){
     free(instruction->name);
     free(instruction->arguments);
+    free(instruction->argument_sizes);
+    free(instruction->argument_classes);
 }
 static void function_free(IrFunction *function){
     free(function->name);
     free(function->parameter_ids);
+    free(function->parameter_sizes);
     free(function->captures);
     if (function->parameters){
         for (size_t i = 0; i < function->parameter_count; i++)

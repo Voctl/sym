@@ -120,6 +120,8 @@ static void instruction_dispose(X86Instruction *instruction){
         for (size_t a = 0; a < instruction->argument_count; a++)
             free(instruction->arguments[a].symbol);
         free(instruction->arguments);
+        free(instruction->argument_sizes);
+        free(instruction->argument_classes);
     }
 }
 static X86SelectStatus emit(X86BasicBlock *block, X86Instruction *instruction){
@@ -1244,6 +1246,20 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         }
         if (input->name && !instruction.symbol)
             return X86_SELECT_OUT_OF_MEMORY;
+        instruction.return_size = input->return_size;
+        instruction.return_classes[0] = input->return_classes[0];
+        instruction.return_classes[1] = input->return_classes[1];
+        instruction.return_memory = input->return_memory;
+        if (input->argument_sizes){
+            instruction.argument_sizes = malloc(input->argument_count * sizeof(*instruction.argument_sizes));
+            instruction.argument_classes = malloc(input->argument_count * 2 * sizeof(*instruction.argument_classes));
+            if (!instruction.argument_sizes || !instruction.argument_classes){
+                instruction_dispose(&instruction);
+                return X86_SELECT_OUT_OF_MEMORY;
+            }
+            memcpy(instruction.argument_sizes, input->argument_sizes, input->argument_count * sizeof(*instruction.argument_sizes));
+            memcpy(instruction.argument_classes, input->argument_classes, input->argument_count * 2 * sizeof(*instruction.argument_classes));
+        }
         if (input->argument_count){
             instruction.arguments = malloc(input->argument_count * sizeof(*instruction.arguments));
             if (!instruction.arguments){
@@ -1321,6 +1337,8 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
     out->id = function->id;
     out->lexical_parent_id = function->lexical_parent_id;
     out->return_kind = function->return_kind;
+    out->return_size = function->return_size;
+    out->return_is_aggregate = function->return_is_aggregate;
     out->name = copy_string(function->name);
     if (function->name && !out->name)
         return X86_SELECT_OUT_OF_MEMORY;
@@ -1340,6 +1358,8 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
             param->vreg = function->parameters[i].vreg;
             param->variable_id = function->parameters[i].variable_id;
             param->kind = function->parameters[i].kind;
+            param->size_bytes = function->parameters[i].size_bytes;
+            param->is_aggregate = function->parameters[i].is_aggregate;
             param->name = copy_string(function->parameters[i].name);
             if (function->parameters[i].name && !param->name)
                 status = X86_SELECT_OUT_OF_MEMORY;

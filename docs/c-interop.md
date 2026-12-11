@@ -13,7 +13,7 @@ links against libc and any other C library with the ordinary
 system linker. This document defines the declaration syntax, the
 type mapping, and the limits of the supported surface. Scalars,
 pointers, and `void` returns are implemented and tested against a
-real C-compiled object file; aggregates, variadics, and function
+real C-compiled object file; variadics and function
 pointers are sequenced future work and are rejected today.
 
 ## Declaring external functions
@@ -102,11 +102,34 @@ preserves the ones sym relies on.
 Variadic functions are not supported: there is no declaration
 syntax for them, the AL register is never set up, and calling one
 through a fixed-arity declaration would be a lie the compiler
-refuses to tell. Aggregate (struct/union/enum) arguments and
-returns, function pointers, `long double`, and C++ symbols are
-likewise rejected rather than approximated — aggregate
-classification is designed in `docs/memory-model.md` and lands
-with the struct increment.
+refuses to tell. Function pointers, `long double`, and C++
+symbols are rejected rather than approximated.
+
+Aggregate arguments and returns follow the System V AMD64
+classification. Each aggregate is split into eightbytes; every
+field contributes its class (integer/pointer fields INTEGER,
+`f64` fields SSE) at its real offset, and eightbytes merge with
+the ABI rules (INTEGER wins over SSE; a MEMORY eightbyte — or a
+size over sixteen bytes — makes the whole argument MEMORY).
+Register classes are allocated independently: INTEGER eightbytes
+take GP argument registers, SSE eightbytes take XMM registers,
+and an aggregate that does not fit entirely in the remaining
+registers is rolled back to the stack as a whole, never split.
+Returns mirror this through RAX/RDX and XMM0/XMM1; MEMORY-class
+returns use a hidden structure-return pointer passed as the first
+GP argument, with the pointer also returned in RAX. There are no
+vector (SSEUP) types in the language, so SSEUP never arises on
+the wire today; the classifier implements the merge and cleanup
+rules for completeness. Bool fields stay word-sized (the known
+deviation from C `_Bool` layout), so a struct containing `bool`
+fields must not be passed to C yet.
+
+Internal sym-to-sym aggregate calls deliberately do not use this
+convention: aggregate parameters arrive as a pointer to a caller
+copy and aggregate results are written through a hidden result
+pointer, both lowered at the IR level. The C convention applies
+only at `extern "C"` boundaries, which is the one place the two
+languages meet.
 
 One audit finding is worth recording because it affected internal
 calls too: the call-setup layout for stack arguments and staged
@@ -140,14 +163,16 @@ is the linker correctly telling you to pick one entry point.
 
 ## Limits
 
-The supported surface today is fixed-arity scalar and pointer
-functions in both directions, tested against a real C-compiled
-static library (`tests/c_lib/sym_test_lib.c`: integer, six- and
-eight-argument, narrow-width, pointer-mutation, `_Bool`, `f64`,
-and pointer-return cases). Pointers to structs, arrays passed by
-value, variadics (`printf` and friends), function pointers, and
-thread-local or floating-point-environment details are out of
-scope. A sym program must not call a C function through a
+The supported surface today is fixed-arity scalar, pointer, and
+aggregate functions in both directions, tested against real
+C-compiled libraries (`tests/c_lib/sym_test_lib.c` for scalars and
+`tests/c_lib/sym_agg_lib.c` for aggregates: one- and two-eightbyte
+structs, mixed integer/float eightbytes, nested structs, arrays in
+structs, padding-heavy layouts, unions, register-exhaustion
+rollback for both register classes, MEMORY-class returns through
+the hidden pointer, and multiple aggregate arguments). Variadics
+(`printf` and friends), function pointers, and thread-local or
+floating-point-environment details are out of scope. A sym program must not call a C function through a
 signature that lies about the argument types: the ABI will
 happily pass the wrong thing, and the fault will be the program's,
 at the instruction that reads it. The checker trusts the extern

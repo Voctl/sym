@@ -481,7 +481,267 @@ static int is_preserved_reg(X86Reg reg, const X86Reg *preserved, size_t preserve
     }
     return 0;
 }
+
+/* ---- System V aggregate passing (extern "C" calls only) ----
+ * Eightbytes are classified by sym_types_classify at IR lowering and
+ * carried on the call instruction (argument_sizes/argument_classes,
+ * return_size/return_classes/return_memory). Register allocation
+ * follows the ABI: an aggregate that does not fit entirely in the
+ * remaining registers is rolled back to the stack as a whole. */
+typedef struct {
+    X86Reg target;
+    int source_kind; /* 0 register operand, 1 aggregate eightbyte memory, 2 hidden pointer (destination operand) */
+    size_t arg;
+    int64_t offset;
+} AggGpItem;
+typedef struct {
+    X86Reg target;
+    int source_is_memory;
+    size_t arg;
+    int64_t offset;
+    X86Reg source_reg;
+} AggSseItem;
+static X86Operand reg_base_mem_op(X86Reg base, int64_t displacement, int width, int vreg, MirValueKind kind){
+    X86Operand operand;
+    memset(&operand, 0, sizeof(operand));
+    operand.kind = X86_OPERAND_MEMORY;
+    operand.reg = (X86Reg)-1;
+    operand.base = base;
+    operand.index = X86_REG_NONE;
+    operand.label_id = -1;
+    operand.slot_id = -1;
+    operand.scale = 1;
+    operand.displacement = displacement;
+    operand.width_bits = width;
+    operand.virtual_register = vreg;
+    operand.value_kind = kind;
+    return operand;
+}
+static size_t agg_round8(size_t v){ return (v + 7) & ~(size_t)7; }
+static X86AbiStatus build_call_setup_agg(const X86MachineFunction *caller, const X86Instruction *call, const X86Reg *preserved, size_t preserved_count, InstrList *setup, InstrList *teardown){
+    (void)caller;
+    size_t count = call->argument_count;
+    static const X86Reg gp_regs[] = {X86_RDI, X86_RSI, X86_RDX, X86_RCX, X86_R8, X86_R9};
+    /* Per-argument allocation results. */
+    int *arg_is_agg = count ? calloc(count, sizeof(*arg_is_agg)) : NULL;
+    size_t *arg_stack_off = count ? calloc(count, sizeof(*arg_stack_off)) : NULL;
+    int *arg_on_stack = count ? calloc(count, sizeof(*arg_on_stack)) : NULL;
+    X86Reg (*arg_eb_reg)[2] = count ? calloc(count, sizeof(*arg_eb_reg)) : NULL;
+    int (*arg_eb_stack)[2] = count ? calloc(count, sizeof(*arg_eb_stack)) : NULL;
+    AggGpItem *gp_items = calloc(count * 2 + 1, sizeof(*gp_items));
+    AggSseItem *sse_items = calloc(count * 2 + 1, sizeof(*sse_items));
+    if ((count && (!arg_is_agg || !arg_stack_off || !arg_on_stack || !arg_eb_reg || !arg_eb_stack)) || !gp_items || !sse_items){
+        free(arg_is_agg); free(arg_stack_off); free(arg_on_stack); free(arg_eb_reg); free(arg_eb_stack); free(gp_items); free(sse_items);
+        return X86_ABI_OUT_OF_MEMORY;
+    }
+    X86AbiStatus status = X86_ABI_OK;
+    for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
+        if (call->arguments[i].kind != X86_OPERAND_REGISTER)
+            status = X86_ABI_INVALID_CALL;
+        if (call->argument_sizes && call->argument_sizes[i]){
+            arg_is_agg[i] = 1;
+            if (call->arguments[i].kind != X86_OPERAND_REGISTER)
+                status = X86_ABI_INVALID_CALL;
+        }
+    }
+    int memory_return = call->return_memory && call->return_size > 0;
+    int register_return = call->return_size > 0 && !call->return_memory;
+    if ((memory_return || register_return) && (!call->operand_count || call->operands[0].kind != X86_OPERAND_REGISTER))
+        status = X86_ABI_INVALID_CALL;
+    size_t gp_next = 0, xmm_next = 0, stack_off = 0;
+    size_t gp_item_count = 0, sse_item_count = 0;
+    if (memory_return){
+        if (gp_next >= 6){ free(arg_is_agg); free(arg_stack_off); free(arg_on_stack); free(arg_eb_reg); free(arg_eb_stack); free(gp_items); free(sse_items); return X86_ABI_INVALID_CALL; }
+        gp_items[gp_item_count++] = (AggGpItem){gp_regs[gp_next++], 2, 0, 0};
+    }
+    for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
+        int cls0 = call->argument_classes ? call->argument_classes[i * 2] : 0;
+        int cls1 = call->argument_classes ? call->argument_classes[i * 2 + 1] : 0;
+        size_t size = call->argument_sizes ? call->argument_sizes[i] : 0;
+        if (!arg_is_agg[i]){
+            if (call->arguments[i].value_kind != MIR_VALUE_FLOAT){
+                if (gp_next < 6){
+                    gp_items[gp_item_count++] = (AggGpItem){gp_regs[gp_next++], 0, i, 0};
+                } else { arg_on_stack[i] = 1; arg_stack_off[i] = stack_off; stack_off += 8; }
+            } else {
+                if (xmm_next < 8){
+                    sse_items[sse_item_count++] = (AggSseItem){(X86Reg)(X86_XMM0 + (int)xmm_next++), 0, i, 0, call->arguments[i].reg};
+                } else { arg_on_stack[i] = 1; arg_stack_off[i] = stack_off; stack_off += 8; }
+            }
+            continue;
+        }
+        int classes[2] = {cls0, cls1};
+        int is_memory = (cls0 == 4 || cls1 == 4 || size > 16);
+        size_t nebs = size <= 8 ? 1 : 2;
+        int need_gp = 0, need_xmm = 0;
+        if (!is_memory){
+            for (size_t eb = 0; eb < nebs; eb++){
+                if (classes[eb] == 1) need_gp++;
+                else if (classes[eb] == 2 || classes[eb] == 3) need_xmm++;
+                else if (classes[eb] != 0) is_memory = 1;
+            }
+            if (!need_gp && !need_xmm) is_memory = 1;
+        }
+        if (!is_memory && (gp_next + (size_t)need_gp > 6 || xmm_next + (size_t)need_xmm > 8))
+            is_memory = 1; /* rollback: whole aggregate to the stack */
+        if (is_memory){
+            arg_on_stack[i] = 1;
+            arg_stack_off[i] = stack_off;
+            stack_off = agg_round8(stack_off + size);
+            arg_eb_stack[i][0] = 1; arg_eb_stack[i][1] = 1;
+            continue;
+        }
+        for (size_t eb = 0; eb < nebs; eb++){
+            int64_t off = (int64_t)(eb * 8);
+            if (classes[eb] == 1){
+                X86Reg target = gp_regs[gp_next++];
+                arg_eb_reg[i][eb] = target;
+                gp_items[gp_item_count++] = (AggGpItem){target, 1, i, off};
+            } else if (classes[eb] == 2 || classes[eb] == 3){
+                X86Reg target = (X86Reg)(X86_XMM0 + (int)xmm_next++);
+                arg_eb_reg[i][eb] = target;
+                sse_items[sse_item_count++] = (AggSseItem){target, 1, i, off, call->arguments[i].reg};
+            }
+        }
+    }
+    size_t stack_bytes = stack_off;
+    X86Reg gp_preserved[16]; size_t gp_count = 0;
+    X86Reg xmm_preserved[16]; size_t xmm_count = 0;
+    for (size_t i = 0; i < preserved_count; i++){
+        if (preserved[i] >= X86_XMM0) xmm_preserved[xmm_count++] = preserved[i];
+        else gp_preserved[gp_count++] = preserved[i];
+    }
+    size_t stage_bytes = sse_item_count * 8;
+    size_t intpush_bytes = gp_item_count * 8;
+    size_t extra_bytes = register_return ? 8 : 0;
+    size_t total = gp_count * 8 + xmm_count * 8 + stage_bytes + stack_bytes + intpush_bytes + extra_bytes;
+    size_t padding = (16 - (total % 16)) % 16;
+    size_t alloc = stack_bytes + padding;
+    size_t combined = xmm_count * 8 + stage_bytes + alloc + intpush_bytes + extra_bytes;
+    size_t dest_slot_off = intpush_bytes + alloc + xmm_count * 8 + stage_bytes;
+    for (size_t i = 0; i < gp_count && status == X86_ABI_OK; i++)
+        status = emit_push(setup, call, reg_op(gp_preserved[i], 64, -1, MIR_VALUE_INT));
+    for (size_t gi = 0; gi < gp_item_count && status == X86_ABI_OK; gi++){
+        AggGpItem *item = &gp_items[gi];
+        if (item->source_kind == 2){
+            status = emit_push(setup, call, call->operands[0]);
+        } else if (item->source_kind == 0){
+            status = emit_push(setup, call, call->arguments[item->arg]);
+        } else {
+            const X86Operand *addr = &call->arguments[item->arg];
+            X86Operand mem = reg_base_mem_op(addr->reg, item->offset, 64, addr->virtual_register, MIR_VALUE_INT);
+            status = emit_mov2(setup, call, reg_op(X86_RAX, 64, addr->virtual_register, MIR_VALUE_INT), mem);
+            if (status == X86_ABI_OK)
+                status = emit_push(setup, call, reg_op(X86_RAX, 64, addr->virtual_register, MIR_VALUE_INT));
+        }
+    }
+    if (status == X86_ABI_OK && combined)
+        status = emit_rsp_imm(setup, call, X86_SUB, (int64_t)combined);
+    for (size_t i = 0; i < count && status == X86_ABI_OK; i++){
+        if (!arg_on_stack[i]) continue;
+        if (!arg_is_agg[i]){
+            int width = call->arguments[i].value_kind != MIR_VALUE_FLOAT ? 64 : 128;
+            X86Operand mem = rsp_mem_op((int64_t)(intpush_bytes + arg_stack_off[i]), width, call->arguments[i].virtual_register, call->arguments[i].value_kind);
+            status = emit_mov2(setup, call, mem, call->arguments[i]);
+        } else {
+            size_t size = call->argument_sizes[i];
+            const X86Operand *addr = &call->arguments[i];
+            for (size_t off = 0; off < size && status == X86_ABI_OK; off += 8){
+                X86Operand src = reg_base_mem_op(addr->reg, (int64_t)off, 64, addr->virtual_register, MIR_VALUE_INT);
+                status = emit_mov2(setup, call, reg_op(X86_RAX, 64, addr->virtual_register, MIR_VALUE_INT), src);
+                if (status == X86_ABI_OK){
+                    X86Operand dst = rsp_mem_op((int64_t)(intpush_bytes + arg_stack_off[i] + off), 64, addr->virtual_register, MIR_VALUE_INT);
+                    status = emit_mov2(setup, call, dst, reg_op(X86_RAX, 64, addr->virtual_register, MIR_VALUE_INT));
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < xmm_count && status == X86_ABI_OK; i++){
+        X86Operand mem = rsp_mem_op((int64_t)(intpush_bytes + alloc + i * 8), 128, -1, MIR_VALUE_FLOAT);
+        status = emit_mov2(setup, call, mem, reg_op(xmm_preserved[i], 128, -1, MIR_VALUE_FLOAT));
+    }
+    if (status == X86_ABI_OK && register_return){
+        X86Operand mem = rsp_mem_op((int64_t)dest_slot_off, 64, call->operands[0].virtual_register, MIR_VALUE_INT);
+        status = emit_mov2(setup, call, mem, call->operands[0]);
+    }
+    for (size_t si = 0; si < sse_item_count && status == X86_ABI_OK; si++){
+        AggSseItem *item = &sse_items[si];
+        X86Operand mem = rsp_mem_op((int64_t)(intpush_bytes + alloc + xmm_count * 8 + si * 8), 128, call->arguments[item->arg].virtual_register, MIR_VALUE_FLOAT);
+        if (!item->source_is_memory){
+            status = emit_mov2(setup, call, mem, call->arguments[item->arg]);
+        } else {
+            const X86Operand *addr = &call->arguments[item->arg];
+            X86Operand src = reg_base_mem_op(addr->reg, item->offset, 128, addr->virtual_register, MIR_VALUE_FLOAT);
+            status = emit_mov2(setup, call, reg_op(X86_XMM0, 128, addr->virtual_register, MIR_VALUE_FLOAT), src);
+            if (status == X86_ABI_OK)
+                status = emit_mov2(setup, call, mem, reg_op(X86_XMM0, 128, addr->virtual_register, MIR_VALUE_FLOAT));
+        }
+    }
+    if (status == X86_ABI_OK && combined && gp_item_count)
+        status = emit_rsp_imm(setup, call, X86_ADD, (int64_t)combined);
+    for (size_t rev = gp_item_count; rev > 0 && status == X86_ABI_OK; rev--){
+        AggGpItem *item = &gp_items[rev - 1];
+        status = emit_pop(setup, call, reg_op(item->target, 64, -1, MIR_VALUE_INT));
+    }
+    if (status == X86_ABI_OK && combined && gp_item_count)
+        status = emit_rsp_imm(setup, call, X86_SUB, (int64_t)combined);
+    for (size_t si = 0; si < sse_item_count && status == X86_ABI_OK; si++){
+        AggSseItem *item = &sse_items[si];
+        X86Operand mem = rsp_mem_op((int64_t)(alloc + xmm_count * 8 + si * 8), 128, call->arguments[item->arg].virtual_register, MIR_VALUE_FLOAT);
+        status = emit_mov2(setup, call, reg_op(item->target, 128, call->arguments[item->arg].virtual_register, MIR_VALUE_FLOAT), mem);
+    }
+    /* Teardown. */
+    if (status == X86_ABI_OK && register_return){
+        X86Operand src = rsp_mem_op((int64_t)(dest_slot_off - intpush_bytes), 64, call->operands[0].virtual_register, MIR_VALUE_INT);
+        status = emit_mov2(teardown, call, reg_op(X86_R11, 64, call->operands[0].virtual_register, MIR_VALUE_INT), src);
+        int gp_ret = 0, xmm_ret = 0;
+        size_t nebs = call->return_size <= 8 ? 1 : 2;
+        for (size_t eb = 0; eb < nebs && status == X86_ABI_OK; eb++){
+            int cls = call->return_classes[eb];
+            if (cls == 0) continue;
+            if (cls == 1){
+                X86Reg sreg = gp_ret++ == 0 ? X86_RAX : X86_RDX;
+                X86Operand dst = reg_base_mem_op(X86_R11, (int64_t)(eb * 8), 64, call->operands[0].virtual_register, MIR_VALUE_INT);
+                status = emit_mov2(teardown, call, dst, reg_op(sreg, 64, -1, MIR_VALUE_INT));
+            } else {
+                X86Reg sreg = (X86Reg)(X86_XMM0 + xmm_ret++);
+                X86Operand dst = reg_base_mem_op(X86_R11, (int64_t)(eb * 8), 128, call->operands[0].virtual_register, MIR_VALUE_FLOAT);
+                status = emit_mov2(teardown, call, dst, reg_op(sreg, 128, -1, MIR_VALUE_FLOAT));
+            }
+        }
+        if (status == X86_ABI_OK)
+            status = emit_mov2(teardown, call, call->operands[0], reg_op(X86_R11, 64, call->operands[0].virtual_register, MIR_VALUE_INT));
+    } else if (status == X86_ABI_OK && memory_return){
+        status = emit_mov2(teardown, call, call->operands[0], reg_op(X86_RAX, 64, call->operands[0].virtual_register, MIR_VALUE_INT));
+    } else if (status == X86_ABI_OK && call->operand_count){
+        X86Operand dest = call->operands[0];
+        X86Operand ret = dest.value_kind != MIR_VALUE_FLOAT
+            ? reg_op(X86_RAX, 64, dest.virtual_register, dest.value_kind)
+            : reg_op(X86_XMM0, 128, dest.virtual_register, MIR_VALUE_FLOAT);
+        if (dest.reg != ret.reg)
+            status = emit_mov2(teardown, call, dest, ret);
+    }
+    if (status == X86_ABI_OK && combined)
+        status = emit_rsp_imm(teardown, call, X86_ADD, (int64_t)combined);
+    for (size_t i = 0; i < xmm_count && status == X86_ABI_OK; i++){
+        X86Operand mem = rsp_mem_op((int64_t)(intpush_bytes + alloc + i * 8) - (int64_t)combined, 128, -1, MIR_VALUE_FLOAT);
+        status = emit_mov2(teardown, call, reg_op(xmm_preserved[i], 128, -1, MIR_VALUE_FLOAT), mem);
+    }
+    for (size_t rev = gp_count; rev > 0 && status == X86_ABI_OK; rev--)
+        if (status == X86_ABI_OK)
+            status = emit_pop(teardown, call, reg_op(gp_preserved[rev - 1], 64, -1, MIR_VALUE_INT));
+    free(arg_is_agg); free(arg_stack_off); free(arg_on_stack); free(arg_eb_reg); free(arg_eb_stack); free(gp_items); free(sse_items);
+    return status;
+}
+
 static X86AbiStatus build_call_setup(const X86MachineModule *module, const X86MachineFunction *caller, const X86MachineFunction *callee, const X86Instruction *call, const X86Reg *preserved, size_t preserved_count, InstrList *setup, InstrList *teardown){
+    if (call->function_id == -2 && call->argument_sizes){
+        int any_agg = call->return_size > 0;
+        for (size_t ai = 0; ai < call->argument_count && !any_agg; ai++)
+            any_agg = call->argument_sizes[ai] > 0;
+        if (any_agg)
+            return build_call_setup_agg(caller, call, preserved, preserved_count, setup, teardown);
+    }
     size_t count = call->argument_count;
     ArgClass *classes = count ? calloc(count, sizeof(*classes)) : NULL;
     MirValueKind *kinds = count ? malloc(count * sizeof(*kinds)) : NULL;
@@ -592,7 +852,7 @@ static X86AbiStatus build_call_setup(const X86MachineModule *module, const X86Ma
             size_t i = rev - 1;
             if (!classes[i].is_stack && kinds[i] == MIR_VALUE_FLOAT){
                 stage_index--;
-                X86Operand memory = rsp_mem_op((int64_t)(intpush_bytes + alloc + xmm_bytes + stage_index * 8), 128, call->arguments[i].virtual_register, MIR_VALUE_FLOAT);
+                X86Operand memory = rsp_mem_op((int64_t)(alloc + xmm_bytes + stage_index * 8), 128, call->arguments[i].virtual_register, MIR_VALUE_FLOAT);
                 status = emit_mov2(setup, call, reg_op(classes[i].reg, 128, call->arguments[i].virtual_register, MIR_VALUE_FLOAT), memory);
             }
         }

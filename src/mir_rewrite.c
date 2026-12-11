@@ -268,6 +268,8 @@ static MirRewriteStatus append_instruction(MirAllocatedBlock *block, const MirAl
 static void allocated_instruction_dispose(MirAllocatedInstruction *instruction){
     free(instruction->name);
     free(instruction->arguments);
+    free(instruction->argument_sizes);
+    free(instruction->argument_classes);
 }
 typedef struct {
     int vreg;
@@ -280,6 +282,8 @@ static MirRewriteStatus rewrite_function(const MirFunction *function, const MirF
     out->id = function->id;
     out->lexical_parent_id = function->lexical_parent_id;
     out->return_kind = function->return_kind;
+    out->return_size = function->return_size;
+    out->return_is_aggregate = function->return_is_aggregate;
     out->name = copy_string(function->name);
     if (function->name && !out->name)
         return MIR_REWRITE_OUT_OF_MEMORY;
@@ -299,6 +303,8 @@ static MirRewriteStatus rewrite_function(const MirFunction *function, const MirF
             param->vreg = function->parameters[i].vreg;
             param->variable_id = function->parameters[i].variable_id;
             param->kind = function->parameters[i].kind;
+            param->size_bytes = function->parameters[i].size_bytes;
+            param->is_aggregate = function->parameters[i].is_aggregate;
             param->name = copy_string(function->parameters[i].name);
             if (function->parameters[i].name && !param->name)
                 status = MIR_REWRITE_OUT_OF_MEMORY;
@@ -472,6 +478,22 @@ static MirRewriteStatus rewrite_function(const MirFunction *function, const MirF
                     reload.function_id = -1;
                     reload.kind = temps[t].kind;
                     status = append_instruction(out_block, &reload);
+                }
+            }
+            if (status == MIR_REWRITE_OK && instruction->op == MIR_CALL){
+                rebuilt.return_size = instruction->return_size;
+                rebuilt.return_classes[0] = instruction->return_classes[0];
+                rebuilt.return_classes[1] = instruction->return_classes[1];
+                rebuilt.return_memory = instruction->return_memory;
+                if (instruction->argument_sizes){
+                    rebuilt.argument_sizes = malloc(instruction->argument_count * sizeof(*rebuilt.argument_sizes));
+                    rebuilt.argument_classes = malloc(instruction->argument_count * 2 * sizeof(*rebuilt.argument_classes));
+                    if (!rebuilt.argument_sizes || !rebuilt.argument_classes)
+                        status = MIR_REWRITE_OUT_OF_MEMORY;
+                    else {
+                        memcpy(rebuilt.argument_sizes, instruction->argument_sizes, instruction->argument_count * sizeof(*rebuilt.argument_sizes));
+                        memcpy(rebuilt.argument_classes, instruction->argument_classes, instruction->argument_count * 2 * sizeof(*rebuilt.argument_classes));
+                    }
                 }
             }
             if (status == MIR_REWRITE_OK){

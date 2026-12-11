@@ -7,6 +7,8 @@
 static void instruction_free(MirInstruction *instruction){
     free(instruction->name);
     free(instruction->arguments);
+    free(instruction->argument_sizes);
+    free(instruction->argument_classes);
 }
 static void block_free(MirBasicBlock *block){
     for (size_t i = 0; i < block->instruction_count; i++)

@@ -123,18 +123,34 @@ offsets — verified byte-for-byte against a C reference program),
 field access through values and pointers, struct initialization
 and by-value copy assignment, nested aggregates, arrays and
 pointers as fields, enums with explicit underlying types and
-discriminants, and unions with shared storage. Structs are not
-passed or returned by value yet, and aggregate C ABI
-classification is the next task. Bool fields are word-sized in
-this increment (a documented deviation from C `_Bool` layout).
+discriminants, and unions with shared storage. Bool fields are
+word-sized in this increment (a documented deviation from C
+`_Bool` layout).
 
-## Next: aggregate C ABI classification (Task 30)
+## Done: System V aggregate ABI (Task 30)
 
-System V eightbyte classification for struct/union arguments and
-returns to and from C, function pointers, and a sym program
-calling a libc function that takes a struct by value. Acceptance:
-a C function receiving and returning structs written in sym,
-verified against the same reference layout tests.
+Eightbyte classification (`sym_types_classify`) with the ABI
+merge and cleanup rules, register allocation with
+whole-aggregate rollback to the stack, mixed INTEGER/SSE
+eightbytes, SSE return eightbytes through XMM0/XMM1, and
+MEMORY-class returns through the hidden structure-return
+pointer — all verified against a real C-compiled aggregate
+library (`tests/c_lib/sym_agg_lib.c`) covering nested structs,
+arrays in structs, padding-heavy layouts, unions, register
+exhaustion in both classes, multiple aggregate arguments, and
+values live across aggregate calls. Internal sym calls keep a
+separate pointer-based convention. There are no vector types,
+so SSEUP is implemented but never produced; structs containing
+`bool` fields are not yet passable to C (word-sized here,
+one byte in C).
+
+## Next: function pointers and C library examples
+
+Function-pointer types and calls, then a sym program calling a
+libc function that takes a struct by value through a real
+header-shaped declaration. Acceptance: the struct-taking libc
+call working end to end, plus a C program calling a sym-exported
+function through a function pointer.
 
 ## Then: modules, separate compilation, and the library
 
