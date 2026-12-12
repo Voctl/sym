@@ -152,7 +152,7 @@ static SemanticStatus analyze_expr(const Expr *expr, const Environment *scope, S
         }
         if (eval_is_builtin_function(expr->as.call.name)){
             size_t expected = strcmp(expr->as.call.name, "input") == 0 ? 0 :
-                              strcmp(expr->as.call.name, "pow") == 0 ? 2 : 1;
+                              (strcmp(expr->as.call.name, "pow") == 0 || strcmp(expr->as.call.name, "ptr_add") == 0) ? 2 : 1;
             if (expr->as.call.argument_count != expected){
                 diag_set_expr(diag, SEMANTIC_INVALID_EXPRESSION, expr, function_name);
                 return SEMANTIC_INVALID_EXPRESSION;

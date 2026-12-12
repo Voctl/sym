@@ -199,6 +199,14 @@ enums pass and return across the C boundary under the eightbyte
 classification; equality/conversions on them are rejected in
 favor of matching.
 
+## Done: modules and stdlib core (Task 36)
+
+File imports with cycle detection and statement splicing, plus
+a sym-written standard library in `std/`: `std.memory` (arena
+allocator over `alloc`) and `std.string` (length/equality/copy
+helpers and `print_line` over libc `puts`). No visibility or
+namespace system yet — names share one scope by design for now.
+
 ## Next: C library examples
 
 A sym program calling a libc function that takes a struct by

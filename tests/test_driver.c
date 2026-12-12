@@ -377,6 +377,54 @@ static void test_alloc(void){
     compile_and_exit(compiler, "sym_driver_alloc_loop.sym",
         "fn main() -> i32 { let i: i64 = 0; let total: i64 = 0; while (i < 100) { let p: *i64 = alloc(8); *p = i; total = total + *p; free(p); i = i + 1; } if (total != 4950) { return 1; } return 0; }", 0);
 }
+static void test_modules(void){
+    const char *compiler = find_compiler();
+    assert(compiler != NULL);
+    char lib_path[512];
+    char lib2_path[512];
+    char main_path[512];
+    char exe_path[1024];
+    char cmd[4096];
+    tmp_path(lib_path, sizeof(lib_path), "sym_driver_modlib.sym");
+    tmp_path(lib2_path, sizeof(lib2_path), "sym_driver_modlib2.sym");
+    tmp_path(main_path, sizeof(main_path), "sym_driver_modmain.sym");
+    snprintf(exe_path, sizeof(exe_path), "%s.exe", main_path);
+    write_text(lib2_path, "fn lib2_double(x: i64) -> i64 { return x * 2; }\n");
+    write_text(lib_path, "import \"sym_driver_modlib2.sym\";\nfn lib_add(a: i64, b: i64) -> i64 { return lib2_double(a) + b; }\n");
+    write_text(main_path, "import \"sym_driver_modlib.sym\";\nfn main() -> i32 { if (lib_add(10, 22) != 42) { return 1; } return 0; }\n");
+    snprintf(cmd, sizeof(cmd), "%s %s -o %s", compiler, main_path, exe_path);
+    assert(run_command(cmd) == 0);
+    int status = system(exe_path);
+    assert(status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    /* Import cycles are rejected at parse time. */
+    char cyc1[512];
+    char cyc2[512];
+    tmp_path(cyc1, sizeof(cyc1), "sym_driver_cyc1.sym");
+    tmp_path(cyc2, sizeof(cyc2), "sym_driver_cyc2.sym");
+    write_text(cyc1, "import \"sym_driver_cyc2.sym\";\nfn main() -> i32 { return 0; }\n");
+    write_text(cyc2, "import \"sym_driver_cyc1.sym\";\n");
+    snprintf(cmd, sizeof(cmd), "%s %s -o %s.exe", compiler, cyc1, cyc1);
+    assert(run_command(cmd) != 0);
+    /* The shipped stdlib imports from the repo root. */
+    const char *std_candidates[] = {"std/memory.sym", "./std/memory.sym", "../std/memory.sym"};
+    int have_std = 0;
+    for (size_t i = 0; i < sizeof(std_candidates) / sizeof(std_candidates[0]); i++){
+        if (access(std_candidates[i], R_OK) == 0)
+            have_std = 1;
+    }
+    assert(have_std);
+    char stdmain[512];
+    tmp_path(stdmain, sizeof(stdmain), "sym_driver_stdmain.sym");
+    write_text(stdmain,
+        "import \"std/memory.sym\";\n"
+        "import \"std/string.sym\";\n"
+        "fn main() -> i32 { if (str_len(\"hello\") != 5) { return 1; } let a: Arena = arena_new(32); let p: *u8 = arena_alloc(&a, 8); if (p == null) { return 2; } p[0] = 65; if (to_i64(p[0]) != 65) { return 3; } arena_free(&a); return 0; }\n");
+    snprintf(exe_path, sizeof(exe_path), "%s.exe", stdmain);
+    snprintf(cmd, sizeof(cmd), "%s %s -o %s", compiler, stdmain, exe_path);
+    assert(run_command(cmd) == 0);
+    status = system(exe_path);
+    assert(status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
 static void test_match(void){
     const char *compiler = find_compiler();
     assert(compiler != NULL);
@@ -610,6 +658,7 @@ int main(void){
     test_alloc();
     test_for_loops();
     test_match();
+    test_modules();
     test_layout_matches_c();
     test_object_only_and_dumps();
     test_io_program();

@@ -105,6 +105,7 @@ struct Stmt {
     StmtKind kind;
     size_t line;
     size_t column;
+    int is_import;
     union {
         Expr *expression;
         struct {

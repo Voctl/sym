@@ -12,6 +12,11 @@
 #include "tokenizer.h"
 #include "ast.h"
 
+typedef struct ImportStack {
+    char **paths;
+    size_t depth;
+    size_t capacity;
+} ImportStack;
 typedef struct {
     Lexer *lexer;
     Token current;
@@ -19,10 +24,21 @@ typedef struct {
     size_t error_column;
     const char *error_message;
     char error_buffer[192];
+    char *base_dir;
+    ImportStack *imports;
 } Parser;
 
 void parser_init(Parser *parser, Lexer *lexer);
+/* Sets the directory imports resolve against (the directory of
+ * the input file) and records the root file on the import
+ * stack so cyclic imports are rejected. */
+void parser_use_base_dir(Parser *parser, const char *input_path);
 Expr *parser_parse_expression(Parser *parser);
 Stmt *parser_parse_statement(Parser *parser);
+/* Parses one statement and appends it to a statement list,
+ * splicing imported files' statements in place instead of
+ * nesting them in a block. Returns 1 on progress, 0 at EOF,
+ * -1 on error. */
+int parser_parse_statement_into(Parser *parser, Stmt ***items, size_t *count);
 
 #endif

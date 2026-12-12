@@ -987,6 +987,29 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
             return;
         }
     }
+    if (strcmp(expr->as.call.name, "ptr_add") == 0){
+        if (expr->as.call.argument_count != 2){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        int base = -1;
+        int offset = -1;
+        lower_expr(ctx, expr->as.call.arguments[0], &base);
+        if (ctx->status != IR_LOWER_OK || base < 0)
+            return;
+        lower_expr(ctx, expr->as.call.arguments[1], &offset);
+        if (ctx->status != IR_LOWER_OK || offset < 0)
+            return;
+        base = emit_cast_to(ctx, base, 1);
+        offset = emit_cast_to(ctx, offset, 1);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        int summed = emit_int_binary(ctx, BINARY_ADD, base, offset);
+        if (summed < 0)
+            return;
+        *result = summed;
+        return;
+    }
     const VarBinding *indirect_binding = scope_find_binding(ctx, expr->as.call.name);
     int indirect = indirect_binding && indirect_binding->ref.kind == SYM_TYPE_REF_FUNC;
     const SymFuncSig *indirect_sig = indirect ? sym_types_func_signature(indirect_binding->ref.nominal_id) : NULL;

@@ -251,6 +251,7 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         Parser parser;
         lexer_init(&lexer, source);
         parser_init(&parser, &lexer);
+        parser_use_base_dir(&parser, options->input_path);
         /* A program is a sequence of top-level statements (usually
          * declarations); a single statement keeps its legacy form,
          * several are wrapped in a block so the rest of the pipeline
@@ -260,24 +261,12 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         size_t top_capacity = 0;
         int parse_failed = 0;
         while (parser.current.kind != TOKEN_EOF){
-            Stmt *next = parser_parse_statement(&parser);
-            if (!next){
+            if (parser_parse_statement_into(&parser, &top_level, &top_count) < 0){
                 parse_failed = 1;
                 break;
             }
-            if (top_count == top_capacity){
-                size_t next_capacity = top_capacity ? top_capacity * 2 : 8;
-                Stmt **items = realloc(top_level, next_capacity * sizeof(*items));
-                if (!items){
-                    stmt_free(next);
-                    parse_failed = 1;
-                    break;
-                }
-                top_level = items;
-                top_capacity = next_capacity;
-            }
-            top_level[top_count++] = next;
         }
+        (void)top_capacity;
         if (!parse_failed && !top_count)
             parse_failed = 1;
         if (parse_failed){

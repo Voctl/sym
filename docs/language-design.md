@@ -271,6 +271,21 @@ types, not compiler magic, and the current builtins are the
 transition's placeholder for them. The compiler itself never
 allocates on the user's behalf.
 
+## Modules
+
+A program is built from one or more files: `import "path";` at
+top level splices the named file's statements into the importing
+program (paths resolve relative to the importing file, then to
+the working directory). Import cycles are parse errors. There
+is no namespace or visibility system in this increment — all
+top-level names share one scope, so library authors prefix their
+names (`arena_new`, `str_len`). The shipped standard library
+lives in `std/` (`std.memory` arena allocation, `std.string`
+byte-string helpers) and is written in sym itself, importing it
+is the intended way to reuse it. Separate compilation with
+`-c` produces objects that link with other sym objects and C
+objects through the system linker.
+
 ## Interoperability
 
 C interoperability is a first-class goal, specified in

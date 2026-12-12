@@ -2,8 +2,10 @@
  * Copyright (c) 2026, Voctl
  * SPDX-License-Identifier: BSD-2-Clause
  */
+#define _DEFAULT_SOURCE 1
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include "parser.h"
@@ -30,7 +32,121 @@ void parser_init(Parser *parser, Lexer *lexer){
     parser->error_line = 0;
     parser->error_column = 0;
     parser->error_message = NULL;
+    parser->error_buffer[0] = '\0';
+    parser->base_dir = NULL;
+    parser->imports = calloc(1, sizeof(*parser->imports));
     advance(parser);
+}
+static int import_stack_push(ImportStack *stack, const char *canonical){
+    if (stack->depth == stack->capacity){
+        size_t next = stack->capacity ? stack->capacity * 2 : 8;
+        char **items = realloc(stack->paths, next * sizeof(*items));
+        if (!items)
+            return 0;
+        stack->paths = items;
+        stack->capacity = next;
+    }
+    size_t length = strlen(canonical);
+    char *copy = malloc(length + 1);
+    if (!copy)
+        return 0;
+    memcpy(copy, canonical, length + 1);
+    stack->paths[stack->depth++] = copy;
+    return 1;
+}
+static int import_stack_contains(const ImportStack *stack, const char *canonical){
+    for (size_t i = 0; i < stack->depth; i++){
+        if (strcmp(stack->paths[i], canonical) == 0)
+            return 1;
+    }
+    return 0;
+}
+static void import_stack_pop(ImportStack *stack){
+    if (stack->depth){
+        free(stack->paths[--stack->depth]);
+    }
+}
+static char *dup_range(const char *start, size_t length){
+    char *copy = malloc(length + 1);
+    if (!copy)
+        return NULL;
+    memcpy(copy, start, length);
+    copy[length] = '\0';
+    return copy;
+}
+static char *join_path(const char *dir, const char *path){
+    if (!dir || !dir[0] || path[0] == '/')
+        return dup_range(path, strlen(path));
+    size_t dlen = strlen(dir);
+    size_t plen = strlen(path);
+    char *joined = malloc(dlen + 1 + plen + 1);
+    if (!joined)
+        return NULL;
+    memcpy(joined, dir, dlen);
+    joined[dlen] = '/';
+    memcpy(joined + dlen + 1, path, plen + 1);
+    return joined;
+}
+static char *canonical_path(const char *path){
+    char buffer[PATH_MAX];
+    if (realpath(path, buffer))
+        return dup_range(buffer, strlen(buffer));
+    return dup_range(path, strlen(path));
+}
+static char *read_whole_file(const char *path){
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return NULL;
+    size_t capacity = 4096;
+    size_t length = 0;
+    char *buffer = malloc(capacity);
+    if (!buffer){
+        fclose(file);
+        return NULL;
+    }
+    for (;;){
+        if (length == capacity){
+            size_t next = capacity * 2;
+            char *grown = realloc(buffer, next);
+            if (!grown){
+                free(buffer);
+                fclose(file);
+                return NULL;
+            }
+            buffer = grown;
+            capacity = next;
+        }
+        size_t read = fread(buffer + length, 1, capacity - length, file);
+        length += read;
+        if (read == 0)
+            break;
+    }
+    fclose(file);
+    if (length == capacity){
+        char *grown = realloc(buffer, length + 1);
+        if (!grown){
+            free(buffer);
+            return NULL;
+        }
+        buffer = grown;
+    }
+    buffer[length] = '\0';
+    return buffer;
+}
+void parser_use_base_dir(Parser *parser, const char *input_path){
+    if (!parser || !input_path)
+        return;
+    const char *slash = strrchr(input_path, '/');
+    free(parser->base_dir);
+    parser->base_dir = slash ? dup_range(input_path, (size_t)(slash - input_path)) : dup_range(".", 1);
+    if (parser->imports){
+        char *canonical = canonical_path(input_path);
+        if (canonical){
+            if (!import_stack_contains(parser->imports, canonical))
+                import_stack_push(parser->imports, canonical);
+            free(canonical);
+        }
+    }
 }
 static void set_error(Parser *parser, const char *message){
     if (!parser->error_message){
@@ -1282,6 +1398,44 @@ agg_fail:
     free(fields);
     return NULL;
 }
+int parser_parse_statement_into(Parser *parser, Stmt ***items, size_t *count){
+    if (!parser || !items || !count)
+        return -1;
+    if (parser->current.kind == TOKEN_EOF)
+        return 0;
+    Stmt *stmt = parser_parse_statement(parser);
+    if (!stmt)
+        return -1;
+    if (stmt->is_import && stmt->kind == STMT_BLOCK){
+        Stmt **children = stmt->as.block.statements;
+        size_t child_count = stmt->as.block.statement_count;
+        stmt->as.block.statements = NULL;
+        stmt->as.block.statement_count = 0;
+        stmt_free(stmt);
+        for (size_t i = 0; i < child_count; i++){
+            Stmt **grown = realloc(*items, (*count + 1) * sizeof(**items));
+            if (!grown){
+                for (size_t j = i; j < child_count; j++)
+                    stmt_free(children[j]);
+                free(children);
+                return -1;
+            }
+            *items = grown;
+            (*items)[(*count)++] = children[i];
+        }
+        free(children);
+        return 1;
+    }
+    Stmt **grown = realloc(*items, (*count + 1) * sizeof(**items));
+    if (!grown){
+        stmt_free(stmt);
+        return -1;
+    }
+    *items = grown;
+    (*items)[(*count)++] = stmt;
+    return 1;
+}
+
 /* Block statement: { statement* } */
 static Stmt *parse_block(Parser *parser){
     Token token = parser->current;
@@ -1290,20 +1444,8 @@ static Stmt *parse_block(Parser *parser){
     Stmt **statements = NULL;
     size_t count = 0;
     while (!check(parser, TOKEN_RBRACE) && !check(parser, TOKEN_EOF)){
-        Stmt *stmt = parser_parse_statement(parser);
-        if (!stmt)
+        if (parser_parse_statement_into(parser, &statements, &count) < 0)
             goto fail;
-        if (count >= SIZE_MAX / sizeof(*statements)){
-            stmt_free(stmt);
-            goto fail;
-        }
-        Stmt **items = realloc(statements, (count + 1) * sizeof(*statements));
-        if (!items){
-            stmt_free(stmt);
-            goto fail;
-        }
-        statements = items;
-        statements[count++] = stmt;
     }
     if (!match(parser, TOKEN_RBRACE)){
         set_error_expected(parser, "'}'");
@@ -1538,6 +1680,148 @@ Stmt *parser_parse_statement(Parser *parser){
         return parse_extern(parser);
     if (match(parser, TOKEN_FN))
         return parse_function(parser);
+    if (check(parser, TOKEN_IMPORT)){
+        Token import_token = parser->current;
+        advance(parser);
+        if (!check(parser, TOKEN_STRING)){
+            set_error_expected(parser, "string literal path");
+            return NULL;
+        }
+        Token path_token = parser->current;
+        advance(parser);
+        /* Decode the path (same escape rules as string literals). */
+        char *relative = NULL;
+        {
+            const char *text = path_token.start;
+            size_t length = path_token.length;
+            size_t inner = length >= 2 ? length - 2 : 0;
+            relative = malloc(inner + 1);
+            if (!relative)
+                return NULL;
+            size_t pos = 1;
+            size_t out = 0;
+            int ok = 1;
+            while (pos < length - 1){
+                if (text[pos] == '\\'){
+                    pos++;
+                    int byte = decode_escape_byte(text, length - 1, &pos);
+                    if (byte < 0){ ok = 0; break; }
+                    relative[out++] = (char)byte;
+                } else {
+                    relative[out++] = text[pos++];
+                }
+            }
+            relative[out] = '\0';
+            if (!ok){
+                free(relative);
+                set_error(parser, "invalid import path");
+                return NULL;
+            }
+        }
+        char *resolved = join_path(parser->base_dir, relative);
+        if (!resolved){
+            free(relative);
+            return NULL;
+        }
+        char *canonical = canonical_path(resolved);
+        match(parser, TOKEN_SEMICOLON);
+        if (!canonical){
+            free(resolved);
+            free(relative);
+            return NULL;
+        }
+        if (parser->imports && import_stack_contains(parser->imports, canonical)){
+            free(canonical);
+            free(resolved);
+            free(relative);
+            set_error(parser, "import cycle");
+            return NULL;
+        }
+        char *source = read_whole_file(resolved);
+        if (!source && strcmp(resolved, relative) != 0){
+            /* Fall back to the path as written (relative to the
+             * working directory, e.g. std/ from the repo root). */
+            free(canonical);
+            free(resolved);
+            resolved = dup_range(relative, strlen(relative));
+            canonical = resolved ? canonical_path(resolved) : NULL;
+            if (!resolved || !canonical){
+                free(resolved);
+                free(canonical);
+                free(relative);
+                return NULL;
+            }
+            if (parser->imports && import_stack_contains(parser->imports, canonical)){
+                free(canonical);
+                free(resolved);
+                free(relative);
+                set_error(parser, "import cycle");
+                return NULL;
+            }
+            source = read_whole_file(resolved);
+        }
+        if (!source){
+            free(canonical);
+            free(resolved);
+            free(relative);
+            set_error(parser, "cannot open imported file");
+            return NULL;
+        }
+        if (parser->imports && !import_stack_push(parser->imports, canonical)){
+            free(canonical);
+            free(resolved);
+            free(relative);
+            free(source);
+            return NULL;
+        }
+        Lexer child_lexer;
+        Parser child;
+        lexer_init(&child_lexer, source);
+        memset(&child, 0, sizeof(child));
+        child.lexer = &child_lexer;
+        child.imports = parser->imports;
+        {
+            const char *slash = strrchr(resolved, '/');
+            child.base_dir = slash ? dup_range(resolved, (size_t)(slash - resolved)) : dup_range(".", 1);
+        }
+        advance(&child);
+        Stmt **items = NULL;
+        size_t count = 0;
+        int failed = 0;
+        while (child.current.kind != TOKEN_EOF){
+            if (parser_parse_statement_into(&child, &items, &count) < 0){
+                failed = 1;
+                break;
+            }
+        }
+        if (child.error_message && !failed)
+            failed = 1;
+        if (parser->imports)
+            import_stack_pop(parser->imports);
+        free(child.base_dir);
+        free(relative);
+        free(source);
+        free(canonical);
+        free(resolved);
+        if (failed){
+            for (size_t i = 0; i < count; i++)
+                stmt_free(items[i]);
+            free(items);
+            if (!parser->error_message)
+                set_error(parser, child.error_message ? child.error_message : "import parse error");
+            return NULL;
+        }
+        Stmt *block = located_stmt(stmt_block(items, count), import_token);
+        if (block)
+            block->is_import = 1;
+        if (!block){
+            for (size_t i = 0; i < count; i++)
+                stmt_free(items[i]);
+            free(items);
+            return NULL;
+        }
+        return block;
+    }
     if (match(parser, TOKEN_LET)){
         Token name = parser->current;
         if (!match(parser, TOKEN_IDENT)){

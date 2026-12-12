@@ -93,7 +93,8 @@ int eval_is_builtin_function(const char *name){
     if (!name || !name[0])
         return 0;
     if (strcmp(name, "pow") == 0 || strcmp(name, "input") == 0 ||
-        strcmp(name, "alloc") == 0 || strcmp(name, "free") == 0)
+        strcmp(name, "alloc") == 0 || strcmp(name, "free") == 0 ||
+        strcmp(name, "ptr_add") == 0)
         return 1;
     for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++){
         if (strcmp(name, builtins[i].name) == 0)
@@ -625,6 +626,20 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
         if (!isfinite(value))
             return EVAL_MATH_ERROR;
         *result = value;
+        return EVAL_OK;
+    }
+    if (strcmp(name, "ptr_add") == 0){
+        if (count != 2)
+            return EVAL_ARGUMENT_COUNT;
+        double base = 0.0;
+        double offset = 0.0;
+        EvalStatus status = eval_node(expr->as.call.arguments[0], env, &base, depth + 1);
+        if (status != EVAL_OK)
+            return status;
+        status = eval_node(expr->as.call.arguments[1], env, &offset, depth + 1);
+        if (status != EVAL_OK)
+            return status;
+        *result = (double)((int64_t)base + (int64_t)offset);
         return EVAL_OK;
     }
     if (strcmp(name, "alloc") == 0 || strcmp(name, "free") == 0){

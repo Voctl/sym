@@ -1,0 +1,34 @@
+// std.string: byte-string helpers over *const char.
+// Import with: import "std/string.sym";
+// Strings are immutable NUL-terminated byte sequences; helpers
+// here only read them (copy targets are caller-owned buffers).
+fn str_len(s: *const char) -> i64 {
+    let n: i64 = 0;
+    while (s[n] != '\0') { n = n + 1; }
+    return n;
+}
+
+fn str_eq(a: *const char, b: *const char) -> bool {
+    let i: i64 = 0;
+    while (a[i] != '\0' && b[i] != '\0') {
+        if (a[i] != b[i]) { return false; }
+        i = i + 1;
+    }
+    return a[i] == b[i];
+}
+
+fn str_copy(dst: *u8, src: *const char) -> i64 {
+    let i: i64 = 0;
+    while (true) {
+        dst[i] = to_u8(to_i64(src[i]));
+        if (src[i] == '\0') { break; }
+        i = i + 1;
+    }
+    return i;
+}
+
+extern "C" fn puts(s: *const char) -> i32;
+
+fn print_line(s: *const char) -> i32 {
+    return puts(s);
+}

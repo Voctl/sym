@@ -1,0 +1,33 @@
+// std.memory: a tiny bump arena over alloc/free.
+// Import with: import "std/memory.sym";
+// Layout: one allocation, aligned bump offsets, reset reuses
+// the whole block, free releases it. Allocations never move.
+struct Arena {
+    buf: *u8,
+    cap: i64,
+    used: i64,
+}
+
+fn arena_new(cap: i64) -> Arena {
+    let a: Arena = Arena { buf: alloc(cap), cap: cap, used: 0 };
+    return a;
+}
+
+fn arena_alloc(a: *Arena, size: i64) -> *u8 {
+    if (size <= 0) { return null; }
+    let aligned: i64 = (a.used + 7) / 8 * 8;
+    if (aligned + size > a.cap) { return null; }
+    a.used = aligned + size;
+    return ptr_add(a.buf, aligned);
+}
+
+fn arena_reset(a: *Arena) -> void {
+    a.used = 0;
+}
+
+fn arena_free(a: *Arena) -> void {
+    free(a.buf);
+    a.buf = null;
+    a.cap = 0;
+    a.used = 0;
+}

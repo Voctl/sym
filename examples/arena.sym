@@ -1,0 +1,23 @@
+// std.memory arena + std.string helpers through imports.
+import "../std/memory.sym";
+import "../std/string.sym";
+fn main() -> i32 {
+    let a: Arena = arena_new(64);
+    let p: *u8 = arena_alloc(&a, 8);
+    if (p == null) { return 1; }
+    p[0] = 65;
+    let q: *u8 = arena_alloc(&a, 8);
+    if (q == null) { return 2; }
+    q[0] = 66;
+    if (to_i64(p[0]) + to_i64(q[0]) != 131) { return 3; }
+    if (str_len("hello") != 5) { return 4; }
+    if (str_eq("abc", "abc") == false) { return 5; }
+    if (str_eq("abc", "abd") == true) { return 6; }
+    let buf: *u8 = arena_alloc(&a, 16);
+    if (str_copy(buf, "hey") != 3) { return 7; }
+    if (buf[0] != 104 || buf[3] != 0) { return 8; }
+    print_line("arena ok");
+    arena_reset(&a);
+    arena_free(&a);
+    return 0;
+}
