@@ -76,6 +76,33 @@ static SemanticStatus analyze_expr(const Expr *expr, const Environment *scope, S
         }
         return analyze_expr(expr->as.field.base, scope, diag, function_name);
     }
+    case EXPR_VARIANT_CTOR: {
+        for (size_t i = 0; i < expr->as.variant_ctor.argument_count; i++){
+            SemanticStatus status = analyze_expr(expr->as.variant_ctor.arguments[i], scope, diag, function_name);
+            if (status != SEMANTIC_OK)
+                return status;
+        }
+        return SEMANTIC_OK;
+    }
+    case EXPR_MATCH: {
+        SemanticStatus status = analyze_expr(expr->as.match.scrutinee, scope, diag, function_name);
+        if (status != SEMANTIC_OK)
+            return status;
+        for (size_t a = 0; a < expr->as.match.arm_count; a++){
+            Environment local;
+            environment_init_scope(&local, scope);
+            const MatchArm *arm = &expr->as.match.arms[a];
+            for (size_t b = 0; b < arm->binding_count; b++){
+                if (strcmp(arm->bindings[b], "_") != 0)
+                    environment_set(&local, arm->bindings[b], 0.0);
+            }
+            status = analyze_expr(arm->result, &local, diag, function_name);
+            environment_free(&local);
+            if (status != SEMANTIC_OK)
+                return status;
+        }
+        return SEMANTIC_OK;
+    }
     case EXPR_STRUCT_INIT: {
         for (size_t i = 0; i < expr->as.struct_init.field_count; i++){
             SemanticStatus status = analyze_expr(expr->as.struct_init.values[i], scope, diag, function_name);

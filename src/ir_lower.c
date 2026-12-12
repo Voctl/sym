@@ -534,6 +534,7 @@ static IrLowerStatus add_function_with_id(IrModule *module, const char *name, ch
 static void lower_expr(Lowerer *ctx, const Expr *expr, int *result);
 static int expr_type_ref_of(Lowerer *ctx, const Expr *expr, SymTypeRef *out);
 static int emit_load_mem(Lowerer *ctx, int address, int kind);
+static int lower_copy_aggregate(Lowerer *ctx, int dst_address, int src_address, SymTypeRef ref);
 static int lower_address_of(Lowerer *ctx, const Expr *expr);
 static int ref_category_kind_ir(SymTypeRef ref);
 static void emit_binding(Lowerer *ctx, IrOp op, const char *name, int variable_id, int source, size_t array_length);
@@ -807,6 +808,7 @@ static void emit_mov(Lowerer *ctx, int destination, int source){
 static int emit_wrap_to(Lowerer *ctx, int temp, SymType target);
 static int emit_int_const(Lowerer *ctx, int64_t value);
 static int ref_is_aggregate(SymTypeRef ref);
+static int nominal_is_object_ref(SymTypeRef ref);
 static size_t ref_byte_size(SymTypeRef ref);
 static int expr_scalar_type(Lowerer *ctx, const Expr *expr, SymType *out);
 static void lower_binary_expr(Lowerer *ctx, const Expr *expr, int *result){
@@ -1086,7 +1088,8 @@ static void lower_call_expr(Lowerer *ctx, const Expr *expr, int *result){
             : (call_binding && call_binding->decl && call_binding->decl->as.function.parameter_types
             ? call_binding->decl->as.function.parameter_types[i] : sym_type_ref_scalar(SYM_TYPE_INVALID));
         if (ref_is_aggregate(param_ref)){
-            if (expr->as.call.arguments[i]->kind == EXPR_STRUCT_INIT)
+            if (expr->as.call.arguments[i]->kind == EXPR_STRUCT_INIT || expr->as.call.arguments[i]->kind == EXPR_VARIANT_CTOR ||
+                (expr->as.call.arguments[i]->kind == EXPR_FIELD && param_ref.kind == SYM_TYPE_REF_NOMINAL && sym_types_enum_tagged(param_ref.nominal_id)))
                 lower_expr(ctx, expr->as.call.arguments[i], &arguments[i + hidden_offset]);
             else if (expr->as.call.arguments[i]->kind == EXPR_ARRAY_INIT && param_ref.kind == SYM_TYPE_REF_ARRAY){
                 char synthetic[32];
@@ -1675,6 +1678,46 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
                     ctx->status = IR_LOWER_INVALID_AST;
                     return;
                 }
+                if (sym_types_enum_tagged(nominal_id)){
+                    /* Tagged unit variant: materialize the object
+                     * (tag only) like a zero-payload constructor. */
+                    if (!sym_types_layout(nominal_id)){
+                        ctx->status = IR_LOWER_INVALID_AST;
+                        return;
+                    }
+                    entry = sym_types_nominal(nominal_id);
+                    char synthetic[32];
+                    snprintf(synthetic, sizeof(synthetic), "%%agg%d", ctx->next_agg++);
+                    size_t units = (entry->size + 7) / 8;
+                    if (!units)
+                        units = 1;
+                    int var_id = -1;
+                    int created = 0;
+                    declare_variable_ref(ctx, synthetic, sym_type_ref_nominal(nominal_id), &var_id, &created);
+                    if (ctx->status != IR_LOWER_OK)
+                        return;
+                    int zero = emit_int_const(ctx, 0);
+                    if (zero < 0)
+                        return;
+                    emit_binding(ctx, IR_DECLARE, synthetic, var_id, zero, units);
+                    if (ctx->status != IR_LOWER_OK)
+                        return;
+                    Expr symbol_view;
+                    memset(&symbol_view, 0, sizeof(symbol_view));
+                    symbol_view.kind = EXPR_SYMBOL;
+                    symbol_view.as.symbol.name = synthetic;
+                    int address = lower_address_of(ctx, &symbol_view);
+                    if (address < 0)
+                        return;
+                    int tag_const = emit_int_const(ctx, variant->discriminant);
+                    if (tag_const < 0)
+                        return;
+                    emit_store_mem(ctx, address, tag_const, 1);
+                    if (ctx->status != IR_LOWER_OK)
+                        return;
+                    *result = address;
+                    return;
+                }
                 int constant = emit_int_const(ctx, variant->discriminant);
                 if (constant < 0)
                     return;
@@ -1687,9 +1730,18 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
         }
         {
             SymTypeRef field_type;
-            if (!expr_type_ref_of(ctx, expr, &field_type) ||
-                field_type.kind == SYM_TYPE_REF_ARRAY ||
-                (field_type.kind == SYM_TYPE_REF_NOMINAL && !sym_types_nominal(field_type.nominal_id)->is_enum)){
+            if (!expr_type_ref_of(ctx, expr, &field_type)){
+                ctx->status = IR_LOWER_INVALID_AST;
+                return;
+            }
+            if (nominal_is_object_ref(field_type)){
+                int address = lower_address_of(ctx, expr);
+                if (address < 0)
+                    return;
+                *result = address;
+                return;
+            }
+            if (field_type.kind == SYM_TYPE_REF_ARRAY){
                 ctx->status = IR_LOWER_INVALID_AST;
                 return;
             }
@@ -1702,6 +1754,309 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
             *result = destination;
             return;
         }
+    }
+    case EXPR_VARIANT_CTOR: {
+        const SymNominal *entry = sym_types_nominal(expr->as.variant_ctor.nominal_id);
+        if (!entry || !entry->is_enum || !sym_types_layout(expr->as.variant_ctor.nominal_id)){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        const SymField *variant = sym_types_field(expr->as.variant_ctor.nominal_id,
+            expr->as.variant_ctor.variant, strlen(expr->as.variant_ctor.variant));
+        if (!variant){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        entry = sym_types_nominal(expr->as.variant_ctor.nominal_id);
+        if (!sym_types_enum_tagged(expr->as.variant_ctor.nominal_id)){
+            int destination = emit_int_const(ctx, variant->discriminant);
+            if (destination < 0)
+                return;
+            *result = destination;
+            return;
+        }
+        char synthetic[32];
+        snprintf(synthetic, sizeof(synthetic), "%%agg%d", ctx->next_agg++);
+        size_t units = (entry->size + 7) / 8;
+        if (!units)
+            units = 1;
+        int variable_id = -1;
+        int created = 0;
+        declare_variable_ref(ctx, synthetic, sym_type_ref_nominal(expr->as.variant_ctor.nominal_id), &variable_id, &created);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        int zero = emit_int_const(ctx, 0);
+        if (zero < 0)
+            return;
+        emit_binding(ctx, IR_DECLARE, synthetic, variable_id, zero, units);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        Expr symbol_view;
+        memset(&symbol_view, 0, sizeof(symbol_view));
+        symbol_view.kind = EXPR_SYMBOL;
+        symbol_view.as.symbol.name = synthetic;
+        int address = lower_address_of(ctx, &symbol_view);
+        if (address < 0)
+            return;
+        int tag_const = emit_int_const(ctx, variant->discriminant);
+        if (tag_const < 0)
+            return;
+        emit_store_mem(ctx, address, tag_const, 1);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        size_t variant_index = (size_t)(variant - entry->fields);
+        for (size_t i = 0; i < variant->payload_count; i++){
+            SymTypeRef payload = variant->payload_types[i];
+            size_t poff = 0;
+            if (!sym_types_enum_payload_offset(expr->as.variant_ctor.nominal_id, variant_index, i, &poff)){
+                ctx->status = IR_LOWER_INVALID_AST;
+                return;
+            }
+            int payload_address = address;
+            if (poff){
+                int offset = emit_int_const(ctx, (int64_t)poff);
+                if (offset < 0)
+                    return;
+                payload_address = emit_int_binary(ctx, BINARY_ADD, address, offset);
+                if (payload_address < 0)
+                    return;
+            }
+            const Expr *arg_expr = expr->as.variant_ctor.arguments[i];
+            if (ref_is_aggregate(payload)){
+                int src_address = -1;
+                if (arg_expr->kind == EXPR_STRUCT_INIT || arg_expr->kind == EXPR_VARIANT_CTOR || arg_expr->kind == EXPR_CALL || arg_expr->kind == EXPR_ARRAY_INIT)
+                    lower_expr(ctx, arg_expr, &src_address);
+                else
+                    src_address = lower_address_of(ctx, arg_expr);
+                if (src_address < 0 || ctx->status != IR_LOWER_OK)
+                    return;
+                src_address = emit_cast_to(ctx, src_address, 1);
+                if (lower_copy_aggregate(ctx, payload_address, src_address, payload) < 0)
+                    return;
+            } else {
+                int value = -1;
+                lower_expr(ctx, arg_expr, &value);
+                if (ctx->status != IR_LOWER_OK || value < 0)
+                    return;
+                int kind = ref_category_kind_ir(payload);
+                value = emit_cast_to(ctx, value, kind == 3 || kind == 4 ? 1 : kind);
+                if (ctx->status != IR_LOWER_OK)
+                    return;
+                if (payload.kind == SYM_TYPE_REF_SCALAR)
+                    value = emit_wrap_to(ctx, value, payload.scalar);
+                emit_store_mem(ctx, payload_address, value, kind);
+                if (ctx->status != IR_LOWER_OK)
+                    return;
+            }
+        }
+        *result = address;
+        return;
+    }
+    case EXPR_MATCH: {
+        SymTypeRef scrutinee_ref = sym_type_ref_scalar(SYM_TYPE_INVALID);
+        if (!expr_type_ref_of(ctx, expr->as.match.scrutinee, &scrutinee_ref) ||
+            scrutinee_ref.kind != SYM_TYPE_REF_NOMINAL){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        int nominal_id = scrutinee_ref.nominal_id;
+        const SymNominal *entry = sym_types_nominal(nominal_id);
+        if (!entry || !entry->is_enum){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        int tagged = sym_types_enum_tagged(nominal_id);
+        int disc_temp = -1;
+        int base_address = -1;
+        if (tagged){
+            if (expr->as.match.scrutinee->kind == EXPR_VARIANT_CTOR || expr->as.match.scrutinee->kind == EXPR_CALL){
+                lower_expr(ctx, expr->as.match.scrutinee, &base_address);
+                if (ctx->status != IR_LOWER_OK || base_address < 0)
+                    return;
+                base_address = emit_cast_to(ctx, base_address, 1);
+            } else {
+                base_address = lower_address_of(ctx, expr->as.match.scrutinee);
+                if (base_address < 0)
+                    return;
+            }
+            disc_temp = emit_load_mem(ctx, base_address, 1);
+            if (disc_temp < 0)
+                return;
+        } else {
+            lower_expr(ctx, expr->as.match.scrutinee, &disc_temp);
+            if (ctx->status != IR_LOWER_OK || disc_temp < 0)
+                return;
+            disc_temp = emit_cast_to(ctx, disc_temp, 1);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+        }
+        int result_kind = 0;
+        if (expr->as.match.arm_count){
+            SymTypeRef arm_ref = sym_type_ref_scalar(SYM_TYPE_INVALID);
+            if (expr_type_ref_of(ctx, expr->as.match.arms[0].result, &arm_ref))
+                result_kind = type_kind_of(arm_ref);
+        }
+        int label_exit = new_label(ctx);
+        int *arm_labels = NULL;
+        if (expr->as.match.arm_count){
+            arm_labels = malloc(expr->as.match.arm_count * sizeof(*arm_labels));
+            if (!arm_labels){
+                ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                return;
+            }
+        }
+        int wildcard_index = -1;
+        for (size_t a = 0; a < expr->as.match.arm_count; a++){
+            arm_labels[a] = new_label(ctx);
+            if (arm_labels[a] < 0){
+                free(arm_labels);
+                return;
+            }
+            const MatchArm *arm = &expr->as.match.arms[a];
+            if (arm->wildcard){
+                wildcard_index = (int)a;
+                continue;
+            }
+            const SymField *variant = sym_types_field(nominal_id, arm->variant, strlen(arm->variant));
+            if (!variant){
+                free(arm_labels);
+                ctx->status = IR_LOWER_INVALID_AST;
+                return;
+            }
+            int disc_const = emit_int_const(ctx, variant->discriminant);
+            if (disc_const < 0){
+                free(arm_labels);
+                return;
+            }
+            int equal = new_temp(ctx);
+            if (equal < 0){
+                free(arm_labels);
+                return;
+            }
+            temp_kind_set(ctx, equal, 2);
+            {
+                IrInstruction *cmp = make_instruction(IR_BINARY);
+                if (!cmp){
+                    free(arm_labels);
+                    ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                    return;
+                }
+                cmp->destination = equal;
+                cmp->source1 = disc_temp;
+                cmp->source2 = disc_const;
+                cmp->binary_op = BINARY_EQ;
+                set_instr_kind(cmp, 2);
+                emit(ctx, cmp);
+            }
+            emit_branch(ctx, equal, arm_labels[a]);
+        }
+        if (wildcard_index >= 0)
+            emit_jump(ctx, arm_labels[wildcard_index]);
+        else
+            emit_jump(ctx, label_exit);
+        for (size_t a = 0; a < expr->as.match.arm_count; a++){
+            const MatchArm *arm = &expr->as.match.arms[a];
+            emit_label(ctx, arm_labels[a]);
+            scope_enter(ctx);
+            if (ctx->status != IR_LOWER_OK){
+                free(arm_labels);
+                return;
+            }
+            if (tagged && !arm->wildcard){
+                const SymField *variant = sym_types_field(nominal_id, arm->variant, strlen(arm->variant));
+                size_t variant_index = variant ? (size_t)(variant - entry->fields) : 0;
+                if (variant){
+                    for (size_t b = 0; b < arm->binding_count; b++){
+                        if (strcmp(arm->bindings[b], "_") == 0)
+                            continue;
+                        SymTypeRef payload = variant->payload_types[b];
+                        size_t poff = 0;
+                        if (!sym_types_enum_payload_offset(nominal_id, variant_index, b, &poff)){
+                            scope_exit(ctx);
+                            free(arm_labels);
+                            ctx->status = IR_LOWER_INVALID_AST;
+                            return;
+                        }
+                        int payload_address = base_address;
+                        if (poff){
+                            int offset = emit_int_const(ctx, (int64_t)poff);
+                            if (offset < 0){
+                                scope_exit(ctx);
+                                free(arm_labels);
+                                return;
+                            }
+                            payload_address = emit_int_binary(ctx, BINARY_ADD, base_address, offset);
+                            if (payload_address < 0){
+                                scope_exit(ctx);
+                                free(arm_labels);
+                                return;
+                            }
+                        }
+                        int var_id = -1;
+                        int created = 0;
+                        declare_variable_ref(ctx, arm->bindings[b], payload, &var_id, &created);
+                        if (ctx->status != IR_LOWER_OK){
+                            scope_exit(ctx);
+                            free(arm_labels);
+                            return;
+                        }
+                        if (ref_is_aggregate(payload)){
+                            int zero2 = emit_int_const(ctx, 0);
+                            if (zero2 < 0){
+                                scope_exit(ctx);
+                                free(arm_labels);
+                                return;
+                            }
+                            size_t punits = (ref_byte_size(payload) + 7) / 8;
+                            if (!punits)
+                                punits = 1;
+                            emit_binding(ctx, IR_DECLARE, arm->bindings[b], var_id, zero2, punits);
+                            Expr binding_view;
+                            memset(&binding_view, 0, sizeof(binding_view));
+                            binding_view.kind = EXPR_SYMBOL;
+                            binding_view.as.symbol.name = arm->bindings[b];
+                            int dst_address = lower_address_of(ctx, &binding_view);
+                            if (dst_address < 0 || lower_copy_aggregate(ctx, dst_address, payload_address, payload) < 0){
+                                scope_exit(ctx);
+                                free(arm_labels);
+                                return;
+                            }
+                        } else {
+                            int kind = ref_category_kind_ir(payload);
+                            int loaded = emit_load_mem(ctx, payload_address, kind);
+                            if (loaded < 0){
+                                scope_exit(ctx);
+                                free(arm_labels);
+                                return;
+                            }
+                            emit_binding(ctx, IR_DECLARE, arm->bindings[b], var_id, loaded, 0);
+                        }
+                        if (ctx->status != IR_LOWER_OK){
+                            scope_exit(ctx);
+                            free(arm_labels);
+                            return;
+                        }
+                    }
+                }
+            }
+            int arm_value = -1;
+            lower_expr(ctx, arm->result, &arm_value);
+            if (ctx->status == IR_LOWER_OK && arm_value >= 0){
+                arm_value = emit_cast_to(ctx, arm_value, result_kind);
+                if (ctx->status == IR_LOWER_OK)
+                    emit_mov(ctx, ctx->result_temp, arm_value);
+            }
+            scope_exit(ctx);
+            if (ctx->status != IR_LOWER_OK){
+                free(arm_labels);
+                return;
+            }
+            emit_jump(ctx, label_exit);
+        }
+        free(arm_labels);
+        emit_label(ctx, label_exit);
+        *result = ctx->result_temp;
+        return;
     }
     case EXPR_STRUCT_INIT: {
         const SymNominal *entry = sym_types_nominal(expr->as.struct_init.nominal_id);
@@ -1786,7 +2141,7 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
         }
         {
             const VarBinding *binding = scope_find_binding(ctx, expr->as.symbol.name);
-            if (binding && (binding->array_length || (binding->ref.kind == SYM_TYPE_REF_NOMINAL && !sym_types_nominal(binding->ref.nominal_id)->is_enum))){
+            if (binding && (binding->array_length || nominal_is_object_ref(binding->ref))){
                 int address = lower_address_of(ctx, expr);
                 if (address < 0)
                     return;
@@ -1969,6 +2324,13 @@ static int expr_type_ref_of(Lowerer *ctx, const Expr *expr, SymTypeRef *out){
     case EXPR_BOOL:
         *out = sym_type_ref_scalar(SYM_TYPE_BOOL);
         return 1;
+    case EXPR_VARIANT_CTOR:
+        *out = sym_type_ref_nominal(expr->as.variant_ctor.nominal_id);
+        return 1;
+    case EXPR_MATCH:
+        if (!expr->as.match.arm_count)
+            return 0;
+        return expr_type_ref_of(ctx, expr->as.match.arms[0].result, out);
     case EXPR_CHAR:
         *out = sym_type_ref_scalar(SYM_TYPE_CHAR);
         return 1;
@@ -2156,10 +2518,15 @@ static int ref_category_kind_ir(SymTypeRef ref){
     return 1;
 }
 static int lower_struct_copy(Lowerer *ctx, int dst_address, int src_address, int nominal_id);
+static int lower_copy_aggregate(Lowerer *ctx, int dst_address, int src_address, SymTypeRef ref);
 static int lower_struct_init_into(Lowerer *ctx, int address, int nominal_id, const Expr *init);
 static int lower_struct_copy(Lowerer *ctx, int dst_address, int src_address, int nominal_id){
     const SymNominal *entry = sym_types_nominal(nominal_id);
-    if (!entry || entry->is_enum)
+    if (!entry)
+        return -1;
+    if (entry->is_enum && sym_types_enum_tagged(nominal_id))
+        return lower_copy_aggregate(ctx, dst_address, src_address, sym_type_ref_nominal(nominal_id));
+    if (entry->is_enum)
         return -1;
     if (!sym_types_layout(nominal_id)){
         ctx->status = IR_LOWER_INVALID_AST;
@@ -2218,7 +2585,7 @@ static int lower_struct_copy(Lowerer *ctx, int dst_address, int src_address, int
             }
             continue;
         }
-        if (field->type.kind == SYM_TYPE_REF_NOMINAL && !sym_types_nominal(field->type.nominal_id)->is_enum){
+        if (nominal_is_object_ref(field->type)){
             if (lower_struct_copy(ctx, dst_field, src_field, field->type.nominal_id) < 0)
                 return -1;
             continue;
@@ -2235,6 +2602,32 @@ static int lower_struct_copy(Lowerer *ctx, int dst_address, int src_address, int
     return dst_address;
 }
 static int lower_copy_aggregate(Lowerer *ctx, int dst_address, int src_address, SymTypeRef ref){
+    if (ref.kind == SYM_TYPE_REF_NOMINAL && sym_types_enum_tagged(ref.nominal_id)){
+        /* Tagged enums copy as opaque word blocks (tag + payload). */
+        size_t units = (ref_byte_size(ref) + 7) / 8;
+        for (size_t i = 0; i < units; i++){
+            int src_elem = src_address;
+            int dst_elem = dst_address;
+            if (i){
+                int offset = emit_int_const(ctx, (int64_t)(i * 8));
+                if (offset < 0)
+                    return -1;
+                src_elem = emit_int_binary(ctx, BINARY_ADD, src_address, offset);
+                if (src_elem < 0)
+                    return -1;
+                dst_elem = emit_int_binary(ctx, BINARY_ADD, dst_address, offset);
+                if (dst_elem < 0)
+                    return -1;
+            }
+            int loaded = emit_load_mem(ctx, src_elem, 1);
+            if (loaded < 0)
+                return -1;
+            emit_store_mem(ctx, dst_elem, loaded, 1);
+            if (ctx->status != IR_LOWER_OK)
+                return -1;
+        }
+        return dst_address;
+    }
     if (ref.kind == SYM_TYPE_REF_NOMINAL)
         return lower_struct_copy(ctx, dst_address, src_address, ref.nominal_id);
     if (ref.kind == SYM_TYPE_REF_ARRAY){
@@ -2255,7 +2648,7 @@ static int lower_copy_aggregate(Lowerer *ctx, int dst_address, int src_address, 
                 if (dst_elem < 0)
                     return -1;
             }
-            if (elem_ref.kind == SYM_TYPE_REF_NOMINAL && !sym_types_nominal(elem_ref.nominal_id)->is_enum){
+            if (nominal_is_object_ref(elem_ref)){
                 if (lower_struct_copy(ctx, dst_elem, src_elem, elem_ref.nominal_id) < 0)
                     return -1;
             } else {
@@ -2277,9 +2670,17 @@ static int ref_is_aggregate(SymTypeRef ref){
         return 1;
     if (ref.kind == SYM_TYPE_REF_NOMINAL){
         const SymNominal *entry = sym_types_nominal(ref.nominal_id);
-        return entry && !entry->is_enum;
+        if (!entry)
+            return 0;
+        return !entry->is_enum || sym_types_enum_tagged(ref.nominal_id);
     }
     return 0;
+}
+static int nominal_is_object_ref(SymTypeRef ref){
+    if (ref.kind != SYM_TYPE_REF_NOMINAL)
+        return 0;
+    const SymNominal *entry = sym_types_nominal(ref.nominal_id);
+    return entry && (!entry->is_enum || sym_types_enum_tagged(ref.nominal_id));
 }
 static size_t ref_byte_size(SymTypeRef ref){
     size_t size = 0;
@@ -2290,7 +2691,7 @@ static size_t ref_byte_size(SymTypeRef ref){
 }
 static int lower_struct_init_into(Lowerer *ctx, int address, int nominal_id, const Expr *init){
     const SymNominal *entry = sym_types_nominal(nominal_id);
-    if (!entry || entry->is_enum){
+    if (!entry || (entry->is_enum && !sym_types_enum_tagged(nominal_id))){
         ctx->status = IR_LOWER_INVALID_AST;
         return -1;
     }
@@ -2356,7 +2757,7 @@ static int lower_struct_init_into(Lowerer *ctx, int address, int nominal_id, con
             }
             continue;
         }
-        if (field->type.kind == SYM_TYPE_REF_NOMINAL && !sym_types_nominal(field->type.nominal_id)->is_enum){
+        if (nominal_is_object_ref(field->type)){
             if (lower_struct_init_into(ctx, field_address, field->type.nominal_id, value_expr) < 0)
                 return -1;
             continue;
@@ -2755,10 +3156,15 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             ctx->status = IR_LOWER_INVALID_AST;
             return;
         }
-        if (stmt->as.let.type.kind == SYM_TYPE_REF_NOMINAL &&
-            sym_types_nominal(stmt->as.let.type.nominal_id) &&
-            !sym_types_nominal(stmt->as.let.type.nominal_id)->is_enum){
-            SymTypeRef declared = stmt->as.let.type;
+        {
+            SymTypeRef effective_let_ref = stmt->as.let.type;
+            if (sym_type_ref_is_invalid(effective_let_ref)){
+                SymTypeRef inferred = sym_type_ref_scalar(SYM_TYPE_INVALID);
+                if (stmt->as.let.initializer && expr_type_ref_of(ctx, stmt->as.let.initializer, &inferred))
+                    effective_let_ref = inferred;
+            }
+            if (nominal_is_object_ref(effective_let_ref)){
+            SymTypeRef declared = effective_let_ref;
             const SymNominal *entry = sym_types_nominal(declared.nominal_id);
             if (!sym_types_layout(declared.nominal_id)){
                 ctx->status = IR_LOWER_INVALID_AST;
@@ -2786,6 +3192,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
             if (lower_struct_init_into(ctx, address, declared.nominal_id, stmt->as.let.initializer) < 0)
                 return;
             return;
+            }
         }
         if (stmt->as.let.type.kind == SYM_TYPE_REF_ARRAY){
             SymTypeRef declared = stmt->as.let.type;
@@ -2834,7 +3241,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         SymTypeRef let_ref = stmt->as.let.type;
         if (sym_type_ref_is_invalid(let_ref)){
             SymTypeRef inferred = sym_type_ref_scalar(SYM_TYPE_INVALID);
-            if (expr_type_ref_of(ctx, stmt->as.let.initializer, &inferred) && inferred.kind == SYM_TYPE_REF_FUNC)
+            if (expr_type_ref_of(ctx, stmt->as.let.initializer, &inferred) && inferred.kind != SYM_TYPE_REF_SCALAR && inferred.kind != SYM_TYPE_REF_NULL)
                 let_ref = inferred;
         }
         int variable_id = -1;
@@ -2868,7 +3275,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         int address = lower_address_of(ctx, &field_view);
         if (address < 0)
             return;
-        if (field_type.kind == SYM_TYPE_REF_NOMINAL && !sym_types_nominal(field_type.nominal_id)->is_enum){
+        if (nominal_is_object_ref(field_type)){
             if (lower_struct_init_into(ctx, address, field_type.nominal_id, stmt->as.assign_field.value) < 0)
                 return;
             return;
@@ -2971,7 +3378,7 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         }
         {
             const VarBinding *target = scope_find_binding(ctx, stmt->as.assign.name);
-            if (target && target->ref.kind == SYM_TYPE_REF_NOMINAL && !sym_types_nominal(target->ref.nominal_id)->is_enum){
+            if (target && nominal_is_object_ref(target->ref)){
                 int var_kind = 0;
                 int variable_id = scope_resolve_kind(ctx, stmt->as.assign.name, &var_kind);
                 if (variable_id < 0)

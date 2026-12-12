@@ -190,6 +190,15 @@ variable, empty clauses allowed, and `break`/`continue` bound to
 the innermost loop in all four execution paths; breaking a loop
 from inside a nested function is a checker error.
 
+## Done: enum payloads and pattern matching (Task 35)
+
+Tagged enums with payload layouts matching C structs, variant
+constructors, and an exhaustive `match` expression with payload
+bindings and wildcards in all four execution paths. Tagged
+enums pass and return across the C boundary under the eightbyte
+classification; equality/conversions on them are rejected in
+favor of matching.
+
 ## Next: C library examples
 
 A sym program calling a libc function that takes a struct by

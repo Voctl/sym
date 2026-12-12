@@ -63,6 +63,117 @@ static Expr *clone_expr(const Expr *expr){
             expr_free(base);
         break;
     }
+    case EXPR_VARIANT_CTOR: {
+        size_t count = expr->as.variant_ctor.argument_count;
+        Expr **arguments = NULL;
+        if (count){
+            if (count > SIZE_MAX / sizeof(*arguments))
+                return NULL;
+            arguments = calloc(count, sizeof(*arguments));
+            if (!arguments)
+                return NULL;
+        }
+        size_t done = 0;
+        while (done < count){
+            arguments[done] = clone_expr(expr->as.variant_ctor.arguments[done]);
+            if (!arguments[done])
+                break;
+            done++;
+        }
+        if (done < count){
+            for (size_t i = 0; i < done; i++)
+                expr_free(arguments[i]);
+            free(arguments);
+            return NULL;
+        }
+        copy = expr_variant_ctor(expr->as.variant_ctor.nominal_id, expr->as.variant_ctor.variant,
+            strlen(expr->as.variant_ctor.variant), arguments, count);
+        if (!copy){
+            for (size_t i = 0; i < count; i++)
+                expr_free(arguments[i]);
+            free(arguments);
+        }
+        break;
+    }
+    case EXPR_MATCH: {
+        Expr *scrutinee = clone_expr(expr->as.match.scrutinee);
+        if (!scrutinee)
+            return NULL;
+        MatchArm *arms = NULL;
+        if (expr->as.match.arm_count){
+            if (expr->as.match.arm_count > SIZE_MAX / sizeof(*arms)){
+                expr_free(scrutinee);
+                return NULL;
+            }
+            arms = calloc(expr->as.match.arm_count, sizeof(*arms));
+            if (!arms){
+                expr_free(scrutinee);
+                return NULL;
+            }
+        }
+        size_t done = 0;
+        int failed = 0;
+        while (done < expr->as.match.arm_count && !failed){
+            const MatchArm *src = &expr->as.match.arms[done];
+            MatchArm *dst = &arms[done];
+            dst->nominal_id = src->nominal_id;
+            dst->wildcard = src->wildcard;
+            if (src->variant){
+                dst->variant = copy_string(src->variant);
+                if (!dst->variant)
+                    failed = 1;
+            }
+            for (size_t b = 0; b < src->binding_count && !failed; b++){
+                char *binding = copy_string(src->bindings[b]);
+                if (!binding){
+                    failed = 1;
+                    break;
+                }
+                char **items = realloc(dst->bindings, (dst->binding_count + 1) * sizeof(*items));
+                if (!items){
+                    free(binding);
+                    failed = 1;
+                    break;
+                }
+                dst->bindings = items;
+                dst->bindings[dst->binding_count++] = binding;
+            }
+            if (!failed){
+                dst->result = clone_expr(src->result);
+                if (!dst->result)
+                    failed = 1;
+            }
+            if (!failed)
+                done++;
+        }
+        if (failed){
+            Expr *bad = NULL;
+            (void)bad;
+            for (size_t i = 0; i <= done && i < expr->as.match.arm_count; i++){
+                free(arms[i].variant);
+                for (size_t b = 0; b < arms[i].binding_count; b++)
+                    free(arms[i].bindings[b]);
+                free(arms[i].bindings);
+                expr_free(arms[i].result);
+            }
+            free(arms);
+            expr_free(scrutinee);
+            return NULL;
+        }
+        copy = expr_match(scrutinee, arms, expr->as.match.arm_count);
+        if (!copy){
+            expr_free(scrutinee);
+            for (size_t i = 0; i < expr->as.match.arm_count; i++){
+                free(arms[i].variant);
+                for (size_t b = 0; b < arms[i].binding_count; b++)
+                    free(arms[i].bindings[b]);
+                free(arms[i].bindings);
+                expr_free(arms[i].result);
+            }
+            free(arms);
+        }
+        break;
+    }
     case EXPR_STRUCT_INIT: {
         size_t count = expr->as.struct_init.field_count;
         char **names = NULL;

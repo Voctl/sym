@@ -157,6 +157,12 @@ semantics do. Passing a struct containing `bool` fields to C is
 not supported yet because bool fields are word-sized here but
 one byte in C, which would change every following offset.
 
+A payload enum value is one object slot of the enum's size:
+word 0 is the discriminant tag, payloads follow at their packed
+offsets from byte 8. Matching loads the tag once and each bound
+payload from its offset (aggregate payloads are copied).
+
+
 String literals live in the read-only `.rodata` section, each
 NUL-terminated, with no runtime allocation and no mutability:
 the checker gives them type `*const char`, assignment through

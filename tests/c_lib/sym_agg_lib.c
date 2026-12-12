@@ -39,3 +39,6 @@ double agg_sum_scalars_d(double a, double b, double c, double d, double e, doubl
 }
 int64_t agg_sum_two_p(struct AggP a, struct AggP b){ return a.x + a.y + b.x + b.y; }
 struct AggP agg_add_p(struct AggP a, struct AggP b){ struct AggP r = {a.x + b.x, a.y + b.y}; return r; }
+struct AggShape { int64_t tag; double v; };
+double agg_shape_area(struct AggShape s){ return s.tag == 0 ? s.v * s.v * 3.0 : 0.0; }
+struct AggShape agg_make_shape(double v){ struct AggShape s = {0, v}; return s; }

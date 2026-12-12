@@ -60,6 +60,8 @@ typedef enum {
     TOKEN_IF,       /* if */
     TOKEN_ELSE,     /* else */
     TOKEN_WHILE,
+    TOKEN_MATCH,
+    TOKEN_FATARROW,
     TOKEN_FOR,
     TOKEN_BREAK,
     TOKEN_CONTINUE,    /* while */

@@ -113,6 +113,10 @@ typedef struct {
     SymTypeRef type;
     size_t offset;
     int64_t discriminant;
+    /* Enum variants only: payload types in declaration order
+     * (empty for unit variants and for untagged enums). */
+    SymTypeRef *payload_types;
+    size_t payload_count;
 } SymField;
 typedef struct {
     char *name;
@@ -153,4 +157,9 @@ typedef struct {
     int classes[2];
 } SymAggClass;
 int sym_types_classify(SymTypeRef type, SymAggClass *out);
+/* Tagged enums (any variant carries payloads) store a word tag
+ * (the discriminant) followed by the active variant's payloads
+ * packed by the usual alignment rule starting at byte 8. */
+int sym_types_enum_tagged(int nominal_id);
+int sym_types_enum_payload_offset(int nominal_id, size_t variant_index, size_t payload_index, size_t *out_offset);
 #endif

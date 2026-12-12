@@ -20,7 +20,9 @@ typedef enum {
     EXPR_ARRAY_INIT,
     EXPR_CALL,
     EXPR_CHAR,
-    EXPR_STRING
+    EXPR_STRING,
+    EXPR_VARIANT_CTOR,
+    EXPR_MATCH
 } ExprKind;
 typedef enum {
     UNARY_POSITIVE,
@@ -46,6 +48,14 @@ typedef enum {
     BINARY_MOD
 } BinaryOp;
 typedef struct Expr Expr;
+typedef struct {
+    int nominal_id;
+    char *variant;
+    char **bindings;
+    size_t binding_count;
+    Expr *result;
+    int wildcard;
+} MatchArm;
 struct Expr {
     ExprKind kind;
     size_t line;
@@ -61,6 +71,8 @@ struct Expr {
         struct { char *name; } symbol;
         struct { unsigned char value; } character;
         struct { char *bytes; size_t length; } str;
+        struct { int nominal_id; char *variant; Expr **arguments; size_t argument_count; } variant_ctor;
+        struct { Expr *scrutinee; MatchArm *arms; size_t arm_count; } match;
         struct { UnaryOp op; Expr *operand; } unary;
         struct { BinaryOp op; Expr *left; Expr *right; } binary;
         struct {
@@ -161,6 +173,8 @@ Expr *expr_call(const char *name, size_t length, Expr **arguments, size_t argume
 Expr *expr_null(void);
 Expr *expr_char(unsigned char value);
 Expr *expr_string(const char *bytes, size_t length);
+Expr *expr_variant_ctor(int nominal_id, const char *variant, size_t variant_length, Expr **arguments, size_t argument_count);
+Expr *expr_match(Expr *scrutinee, MatchArm *arms, size_t arm_count);
 Expr *expr_index(Expr *base, Expr *index);
 Expr *expr_array_init(Expr **elements, size_t element_count);
 Expr *expr_field(Expr *base, const char *field, size_t field_length);

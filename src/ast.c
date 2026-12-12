@@ -75,6 +75,31 @@ Expr *expr_string(const char *bytes, size_t length){
     expr->as.str.length = length;
     return expr;
 }
+Expr *expr_variant_ctor(int nominal_id, const char *variant, size_t variant_length, Expr **arguments, size_t argument_count){
+    Expr *expr = calloc(1, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->kind = EXPR_VARIANT_CTOR;
+    expr->as.variant_ctor.nominal_id = nominal_id;
+    expr->as.variant_ctor.variant = copy_string(variant, variant_length);
+    if (!expr->as.variant_ctor.variant){
+        free(expr);
+        return NULL;
+    }
+    expr->as.variant_ctor.arguments = arguments;
+    expr->as.variant_ctor.argument_count = argument_count;
+    return expr;
+}
+Expr *expr_match(Expr *scrutinee, MatchArm *arms, size_t arm_count){
+    Expr *expr = calloc(1, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->kind = EXPR_MATCH;
+    expr->as.match.scrutinee = scrutinee;
+    expr->as.match.arms = arms;
+    expr->as.match.arm_count = arm_count;
+    return expr;
+}
 Expr *expr_index(Expr *base, Expr *index){
     Expr *expr = calloc(1, sizeof(*expr));
     if (!expr)
@@ -177,6 +202,23 @@ void expr_free(Expr *expr){
         break;
     case EXPR_STRING:
         free(expr->as.str.bytes);
+        break;
+    case EXPR_VARIANT_CTOR:
+        free(expr->as.variant_ctor.variant);
+        for (size_t i = 0; i < expr->as.variant_ctor.argument_count; i++)
+            expr_free(expr->as.variant_ctor.arguments[i]);
+        free(expr->as.variant_ctor.arguments);
+        break;
+    case EXPR_MATCH:
+        expr_free(expr->as.match.scrutinee);
+        for (size_t i = 0; i < expr->as.match.arm_count; i++){
+            free(expr->as.match.arms[i].variant);
+            for (size_t b = 0; b < expr->as.match.arms[i].binding_count; b++)
+                free(expr->as.match.arms[i].bindings[b]);
+            free(expr->as.match.arms[i].bindings);
+            expr_free(expr->as.match.arms[i].result);
+        }
+        free(expr->as.match.arms);
         break;
     case EXPR_NULL:
         break;

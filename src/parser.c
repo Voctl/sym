@@ -197,6 +197,138 @@ static Expr *parse_string_literal(Token token){
     free(bytes);
     return expr;
 }
+static Expr *parse_match_expr(Parser *parser, Token token){
+    Expr *scrutinee = parser_parse_expression(parser);
+    if (!scrutinee)
+        return NULL;
+    if (!match(parser, TOKEN_LBRACE)){
+        set_error_expected(parser, "'{'");
+        expr_free(scrutinee);
+        return NULL;
+    }
+    MatchArm *arms = NULL;
+    size_t count = 0;
+    while (!check(parser, TOKEN_RBRACE) && !check(parser, TOKEN_EOF)){
+        MatchArm arm;
+        memset(&arm, 0, sizeof(arm));
+        arm.nominal_id = -1;
+        if (check(parser, TOKEN_IDENT) && parser->current.length == 1 &&
+            parser->current.start[0] == '_'){
+            advance(parser);
+            arm.wildcard = 1;
+        } else {
+            if (!check(parser, TOKEN_IDENT)){
+                set_error_expected(parser, "match pattern");
+                goto fail;
+            }
+            Token enum_token = parser->current;
+            advance(parser);
+            if (!match(parser, TOKEN_DOT) || !check(parser, TOKEN_IDENT)){
+                set_error_expected(parser, "'.' and variant name");
+                goto fail;
+            }
+            arm.nominal_id = sym_types_find_or_create(enum_token.start, enum_token.length);
+            if (arm.nominal_id < 0)
+                goto fail;
+            Token variant_token = parser->current;
+            advance(parser);
+            arm.variant = malloc(variant_token.length + 1);
+            if (!arm.variant)
+                goto fail;
+            memcpy(arm.variant, variant_token.start, variant_token.length);
+            arm.variant[variant_token.length] = '\0';
+            if (match(parser, TOKEN_LPAREN) && !check(parser, TOKEN_RPAREN)){
+                while (1){
+                    if (!check(parser, TOKEN_IDENT)){
+                        set_error_expected(parser, "binding name");
+                        free(arm.variant);
+                        goto fail;
+                    }
+                    Token binding_token = parser->current;
+                    advance(parser);
+                    char *binding = malloc(binding_token.length + 1);
+                    if (!binding){
+                        free(arm.variant);
+                        goto fail;
+                    }
+                    memcpy(binding, binding_token.start, binding_token.length);
+                    binding[binding_token.length] = '\0';
+                    char **items = realloc(arm.bindings, (arm.binding_count + 1) * sizeof(*items));
+                    if (!items){
+                        free(binding);
+                        free(arm.variant);
+                        goto fail;
+                    }
+                    arm.bindings = items;
+                    arm.bindings[arm.binding_count++] = binding;
+                    if (!match(parser, TOKEN_COMMA))
+                        break;
+                }
+            }
+            if (arm.binding_count && !match(parser, TOKEN_RPAREN)){
+                /* bindings were parsed inside parens: the closing
+                 * paren was not consumed when bindings exist and
+                 * the token after the last binding is ')'. */
+                free(arm.variant);
+                goto fail;
+            }
+            if (!arm.binding_count && check(parser, TOKEN_RPAREN))
+                advance(parser);
+        }
+        if (!match(parser, TOKEN_FATARROW)){
+            set_error_expected(parser, "'=>'");
+            free(arm.variant);
+            for (size_t b = 0; b < arm.binding_count; b++)
+                free(arm.bindings[b]);
+            free(arm.bindings);
+            goto fail;
+        }
+        arm.result = parser_parse_expression(parser);
+        if (!arm.result){
+            free(arm.variant);
+            for (size_t b = 0; b < arm.binding_count; b++)
+                free(arm.bindings[b]);
+            free(arm.bindings);
+            goto fail;
+        }
+        {
+            MatchArm *items = realloc(arms, (count + 1) * sizeof(*items));
+            if (!items){
+                free(arm.variant);
+                for (size_t b = 0; b < arm.binding_count; b++)
+                    free(arm.bindings[b]);
+                free(arm.bindings);
+                expr_free(arm.result);
+                goto fail;
+            }
+            arms = items;
+            arms[count++] = arm;
+        }
+        if (!match(parser, TOKEN_COMMA))
+            break;
+    }
+    if (!match(parser, TOKEN_RBRACE)){
+        set_error_expected(parser, "'}'");
+        goto fail;
+    }
+    {
+        Expr *expr = located_expr(expr_match(scrutinee, arms, count), token);
+        if (!expr)
+            goto fail;
+        return expr;
+    }
+fail:
+    expr_free(scrutinee);
+    for (size_t i = 0; i < count; i++){
+        free(arms[i].variant);
+        for (size_t b = 0; b < arms[i].binding_count; b++)
+            free(arms[i].bindings[b]);
+        free(arms[i].bindings);
+        expr_free(arms[i].result);
+    }
+    free(arms);
+    return NULL;
+}
 static Expr *parse_primary(Parser *parser){
     Token token = parser->current;
     if (match(parser, TOKEN_NUMBER))
@@ -221,6 +353,10 @@ static Expr *parse_primary(Parser *parser){
         return located_expr(expr_bool(1), token);
     if (match(parser, TOKEN_FALSE))
         return located_expr(expr_bool(0), token);
+    if (check(parser, TOKEN_MATCH)){
+        advance(parser);
+        return parse_match_expr(parser, token);
+    }
     if (match(parser, TOKEN_IDENT)){
         /* Layout inspection forms: sizeof(T), alignof(T), offsetof(T, f). */
         {
@@ -378,6 +514,46 @@ static Expr *parse_postfix(Parser *parser){
             }
             Token field_token = parser->current;
             advance(parser);
+            if (check(parser, TOKEN_LPAREN) && base->kind == EXPR_SYMBOL && base->as.symbol.name){
+                int ctor_nominal = sym_types_find(base->as.symbol.name, strlen(base->as.symbol.name));
+                const SymNominal *ctor_entry = ctor_nominal >= 0 ? sym_types_nominal(ctor_nominal) : NULL;
+                if (ctor_entry && ctor_entry->is_enum){
+                    advance(parser);
+                    Expr **arguments = NULL;
+                    size_t arg_count = 0;
+                    int ok = 1;
+                    if (!check(parser, TOKEN_RPAREN)){
+                        while (1){
+                            Expr *arg = parser_parse_expression(parser);
+                            if (!arg){ ok = 0; break; }
+                            Expr **items = realloc(arguments, (arg_count + 1) * sizeof(*items));
+                            if (!items){ expr_free(arg); ok = 0; break; }
+                            arguments = items;
+                            arguments[arg_count++] = arg;
+                            if (!match(parser, TOKEN_COMMA))
+                                break;
+                        }
+                    }
+                    if (!ok || !match(parser, TOKEN_RPAREN)){
+                        for (size_t ai = 0; ai < arg_count; ai++)
+                            expr_free(arguments[ai]);
+                        free(arguments);
+                        expr_free(base);
+                        set_error_expected(parser, "')'");
+                        return NULL;
+                    }
+                    Expr *ctor = located_expr(expr_variant_ctor(ctor_nominal, field_token.start, field_token.length, arguments, arg_count), dot);
+                    expr_free(base);
+                    if (!ctor){
+                        for (size_t ai = 0; ai < arg_count; ai++)
+                            expr_free(arguments[ai]);
+                        free(arguments);
+                        return NULL;
+                    }
+                    base = ctor;
+                    continue;
+                }
+            }
             Expr *fielded = located_expr(expr_field(base, field_token.start, field_token.length), dot);
             if (!fielded){
                 expr_free(base);
@@ -971,6 +1147,8 @@ static Stmt *parse_aggregate_decl(Parser *parser, int is_union, int is_enum){
         if (!parse_scalar_type_name(parser, &underlying))
             return NULL;
     }
+    if (is_enum && underlying == SYM_TYPE_INVALID)
+        underlying = SYM_TYPE_I32;
     if (!match(parser, TOKEN_LBRACE)){
         set_error_expected(parser, "'{'");
         return NULL;
@@ -994,6 +1172,31 @@ static Stmt *parse_aggregate_decl(Parser *parser, int is_union, int is_enum){
         field.name[field_token.length] = '\0';
         field.type = sym_type_ref_scalar(SYM_TYPE_INVALID);
         field.discriminant = next_discriminant;
+        if (is_enum && check(parser, TOKEN_LPAREN)){
+            advance(parser);
+            if (!check(parser, TOKEN_RPAREN)){
+                while (1){
+                    SymTypeRef payload = sym_type_ref_scalar(SYM_TYPE_INVALID);
+                    if (!parse_type_ref(parser, &payload)){
+                        free(field.name);
+                        goto agg_fail;
+                    }
+                    SymTypeRef *items = realloc(field.payload_types, (field.payload_count + 1) * sizeof(*items));
+                    if (!items){
+                        free(field.name);
+                        goto agg_fail;
+                    }
+                    field.payload_types = items;
+                    field.payload_types[field.payload_count++] = payload;
+                    if (!match(parser, TOKEN_COMMA))
+                        break;
+                }
+            }
+            if (!match(parser, TOKEN_RPAREN)){
+                free(field.name);
+                goto agg_fail;
+            }
+        }
         if (is_enum){
             if (match(parser, TOKEN_ASSIGN)){
                 int negative = match(parser, TOKEN_MINUS);
@@ -1072,8 +1275,10 @@ agg_fail_no_fields:
     return NULL;
 agg_fail:
     set_error(parser, "malformed aggregate declaration");
-    for (size_t i = 0; i < count; i++)
+    for (size_t i = 0; i < count; i++){
         free(fields[i].name);
+        free(fields[i].payload_types);
+    }
     free(fields);
     return NULL;
 }

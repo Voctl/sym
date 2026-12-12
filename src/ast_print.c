@@ -89,6 +89,43 @@ static void print_node(FILE *stream, const Expr *expr, int parent_precedence, in
     case EXPR_NULL:
         fputs("null", stream);
         break;
+    case EXPR_VARIANT_CTOR: {
+        const SymNominal *entry = sym_types_nominal(expr->as.variant_ctor.nominal_id);
+        fprintf(stream, "%s.%s(", entry && entry->name ? entry->name : "?", expr->as.variant_ctor.variant);
+        for (size_t i = 0; i < expr->as.variant_ctor.argument_count; i++){
+            if (i) fputs(", ", stream);
+            print_node(stream, expr->as.variant_ctor.arguments[i], 0, 0, BINARY_ADD);
+        }
+        fputc(')', stream);
+        break;
+    }
+    case EXPR_MATCH: {
+        fputs("match ", stream);
+        print_node(stream, expr->as.match.scrutinee, 0, 0, BINARY_ADD);
+        fputs(" { ", stream);
+        for (size_t a = 0; a < expr->as.match.arm_count; a++){
+            const MatchArm *arm = &expr->as.match.arms[a];
+            if (a) fputs(", ", stream);
+            if (arm->wildcard){
+                fputc('_', stream);
+            } else {
+                const SymNominal *entry = sym_types_nominal(arm->nominal_id);
+                fprintf(stream, "%s.%s", entry && entry->name ? entry->name : "?", arm->variant);
+                if (arm->binding_count){
+                    fputc('(', stream);
+                    for (size_t b = 0; b < arm->binding_count; b++){
+                        if (b) fputs(", ", stream);
+                        fputs(arm->bindings[b], stream);
+                    }
+                    fputc(')', stream);
+                }
+            }
+            fputs(" => ", stream);
+            print_node(stream, arm->result, 0, 0, BINARY_ADD);
+        }
+        fputs(" }", stream);
+        break;
+    }
     case EXPR_CHAR: {
         unsigned char c = expr->as.character.value;
         fputc('\'', stream);

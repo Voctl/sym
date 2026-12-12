@@ -377,6 +377,36 @@ static void test_alloc(void){
     compile_and_exit(compiler, "sym_driver_alloc_loop.sym",
         "fn main() -> i32 { let i: i64 = 0; let total: i64 = 0; while (i < 100) { let p: *i64 = alloc(8); *p = i; total = total + *p; free(p); i = i + 1; } if (total != 4950) { return 1; } return 0; }", 0);
 }
+static void test_match(void){
+    const char *compiler = find_compiler();
+    assert(compiler != NULL);
+    compile_and_exit(compiler, "sym_driver_match_basic.sym",
+        "enum Shape: i32 { Circle(f64), Rect(f64, f64), Unit } fn area(s: Shape) -> f64 { return match s { Shape.Circle(r) => r * r * 3.0, Shape.Rect(w, h) => w * h, Shape.Unit => 0.0 }; } fn main() -> i32 { if (area(Shape.Circle(2.0)) != 12.0) { return 1; } if (area(Shape.Rect(3.0, 4.0)) != 12.0) { return 2; } if (area(Shape.Unit) != 0.0) { return 3; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_match_field.sym",
+        "enum Shape: i32 { Circle(f64), Unit } struct Wrap { shape: Shape, tag: i64 } fn get_r(w: Wrap) -> f64 { return match w.shape { Shape.Circle(r) => r, Shape.Unit => 0.0 }; } fn main() -> i32 { let w: Wrap = Wrap { shape: Shape.Circle(42.0), tag: 7 }; if (get_r(w) != 42.0) { return 1; } if (w.tag != 7) { return 2; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_match_untagged.sym",
+        "enum Color: i32 { Red = 0, Green = 5, Blue } fn score(c: Color) -> i64 { return match c { Color.Red => 0, Color.Green => 5, Color.Blue => 42 }; } fn main() -> i32 { if (score(Color.Blue) != 42) { return 1; } if (score(Color.Green) != 5) { return 2; } return 0; }", 0);
+    {
+        const char *agg_candidates[] = {"tests/c_lib/sym_agg_lib.c", "./tests/c_lib/sym_agg_lib.c", "../tests/c_lib/sym_agg_lib.c"};
+        const char *agg_src = NULL;
+        for (size_t i = 0; i < sizeof(agg_candidates) / sizeof(agg_candidates[0]); i++){
+            if (access(agg_candidates[i], R_OK) == 0){
+                agg_src = agg_candidates[i];
+                break;
+            }
+        }
+        assert(agg_src != NULL);
+        char agg_obj[1024];
+        char agg_cmd[4096];
+        tmp_path(agg_obj, sizeof(agg_obj), "sym_driver_aggmatch.o");
+        snprintf(agg_cmd, sizeof(agg_cmd), "cc -O2 -c %s -o %s", agg_src, agg_obj);
+        assert(run_command(agg_cmd) == 0);
+        compile_extern_exit(compiler, agg_obj, "sym_driver_match_extern.sym",
+            "enum Shape: i32 { Circle(f64), Unit } extern \"C\" fn agg_shape_area(s: Shape) -> f64; extern \"C\" fn agg_make_shape(v: f64) -> Shape; fn main() -> i32 { if (agg_shape_area(Shape.Circle(2.0)) != 12.0) { return 1; } if (agg_shape_area(Shape.Unit) != 0.0) { return 2; } let s = agg_make_shape(2.0); let v: f64 = match s { Shape.Circle(r) => r * r * 3.0, Shape.Unit => 0.0 }; if (v != 12.0) { return 3; } return 0; }", 0);
+    }
+    compile_and_exit(compiler, "sym_driver_match_wildcard.sym",
+        "enum Shape: i32 { Circle(f64), Unit } fn main() -> i32 { let s = Shape.Unit; let v: f64 = match s { Shape.Circle(r) => r, _ => 42.0 }; if (v != 42.0) { return 1; } return 0; }", 0);
+}
 static void test_strings(void){
     const char *compiler = find_compiler();
     assert(compiler != NULL);
@@ -579,6 +609,7 @@ int main(void){
     test_strings();
     test_alloc();
     test_for_loops();
+    test_match();
     test_layout_matches_c();
     test_object_only_and_dumps();
     test_io_program();

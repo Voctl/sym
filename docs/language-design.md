@@ -168,6 +168,14 @@ and a scalar-signature sym function may be passed to C (the
 conventions coincide for scalars); aggregate signatures must
 match their convention exactly.
 
+Enums may carry payloads (`enum Shape { Circle(f64), Unit }`),
+making them tagged objects consumed with `match`: patterns name
+a variant and bind its payloads to fresh variables, a wildcard
+arm covers the rest, and the checker requires exhaustiveness.
+Equality and integer conversion are not defined on payload
+enums — match on them instead. Payload-free enums keep the
+plain discriminant representation and all existing operations.
+
 Control flow consists of `if` with an optional `else` (including
 `else if` chains), `while`, `for`, `break`, `continue`, and
 `return`. A `for` loop is `for (init; condition; step) block`

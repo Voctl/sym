@@ -354,6 +354,21 @@ Layout and lifetime are the programmer's responsibility, as in
 C: the checker tracks no ownership, and accessing freed storage
 is undefined behavior.
 
+## Tagged enums and matching
+
+An enum variant may declare payload types
+(`enum Shape { Circle(f64), Rect(f64, f64), Unit }`). When any
+variant has payloads the enum becomes a tagged object: a word
+tag holding the discriminant followed by the active variant's
+payloads packed at byte 8 by the alignment rule (the same
+layout a C struct `{ int64_t tag; ... }` would have, so tagged
+enums classify and cross the C boundary as aggregates).
+Construction is `Shape.Circle(1.5)`; `match` selects by tag,
+binds payloads, and must be exhaustive or end in a wildcard.
+Payload-free enums keep the discriminant-only representation
+and their integer conversions and equality. On tagged enums,
+equality and `to_*` conversions are type errors — match instead.
+
 ## Legacy typing
 
 Programs written before annotations existed type-check under one

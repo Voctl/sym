@@ -249,8 +249,10 @@ void sym_types_reset(void){
     func_sig_capacity = 0;
     for (size_t i = 0; i < nominal_count; i++){
         free(nominal_registry[i].name);
-        for (size_t f = 0; f < nominal_registry[i].field_count; f++)
+        for (size_t f = 0; f < nominal_registry[i].field_count; f++){
             free(nominal_registry[i].fields[f].name);
+            free(nominal_registry[i].fields[f].payload_types);
+        }
         free(nominal_registry[i].fields);
     }
     free(nominal_registry);
@@ -314,6 +316,38 @@ static size_t align_up(size_t value, size_t alignment){
         return value;
     return (value + alignment - 1) & ~(alignment - 1);
 }
+int sym_types_enum_tagged(int nominal_id){
+    const SymNominal *entry = sym_types_nominal(nominal_id);
+    if (!entry || !entry->is_enum)
+        return 0;
+    for (size_t i = 0; i < entry->field_count; i++){
+        if (entry->fields[i].payload_count)
+            return 1;
+    }
+    return 0;
+}
+int sym_types_enum_payload_offset(int nominal_id, size_t variant_index, size_t payload_index, size_t *out_offset){
+    const SymNominal *entry = sym_types_nominal(nominal_id);
+    if (!entry || !entry->is_enum || variant_index >= entry->field_count || !out_offset)
+        return 0;
+    const SymField *variant = &entry->fields[variant_index];
+    if (payload_index >= variant->payload_count)
+        return 0;
+    size_t offset = 8;
+    for (size_t pi = 0; pi <= payload_index; pi++){
+        size_t psize = 0;
+        size_t palign = 1;
+        if (!sym_type_ref_size_align(variant->payload_types[pi], &psize, &palign))
+            return 0;
+        offset = align_up(offset, palign);
+        if (pi == payload_index){
+            *out_offset = offset;
+            return 1;
+        }
+        offset += psize;
+    }
+    return 0;
+}
 int sym_types_layout(int id){
     if (id < 0 || (size_t)id >= nominal_count)
         return 0;
@@ -326,12 +360,41 @@ int sym_types_layout(int id){
         return 0;
     entry->layout_state = 1;
     if (entry->is_enum){
-        entry->size = sym_type_size(entry->underlying);
-        entry->alignment = sym_type_alignment(entry->underlying);
-        if (!entry->size){
-            entry->layout_state = 3;
-            return 0;
+        int tagged = 0;
+        for (size_t i = 0; i < entry->field_count; i++){
+            if (entry->fields[i].payload_count)
+                tagged = 1;
         }
+        if (!tagged){
+            entry->size = sym_type_size(entry->underlying);
+            entry->alignment = sym_type_alignment(entry->underlying);
+            if (!entry->size){
+                entry->layout_state = 3;
+                return 0;
+            }
+            entry->layout_state = 2;
+            return 1;
+        }
+        size_t alignment = 8;
+        size_t end_max = 8;
+        for (size_t vi = 0; vi < entry->field_count; vi++){
+            size_t offset = 8;
+            for (size_t pi = 0; pi < entry->fields[vi].payload_count; pi++){
+                size_t psize = 0;
+                size_t palign = 1;
+                if (!sym_type_ref_size_align(entry->fields[vi].payload_types[pi], &psize, &palign)){
+                    entry->layout_state = 3;
+                    return 0;
+                }
+                if (palign > alignment)
+                    alignment = palign;
+                offset = align_up(offset, palign) + psize;
+            }
+            if (offset > end_max)
+                end_max = offset;
+        }
+        entry->alignment = alignment;
+        entry->size = align_up(end_max, alignment);
         entry->layout_state = 2;
         return 1;
     }
@@ -563,8 +626,22 @@ static int classify_at_offset(SymTypeRef type, size_t base_offset, int classes[2
         const SymNominal *entry = sym_types_nominal(type.nominal_id);
         if (!entry || !sym_types_layout(type.nominal_id))
             return 0;
-        if (entry->is_enum)
-            return classify_scalar_at(entry->underlying, base_offset, sym_type_size(entry->underlying), classes);
+        if (entry->is_enum){
+            if (!sym_types_enum_tagged(type.nominal_id))
+                return classify_scalar_at(entry->underlying, base_offset, sym_type_size(entry->underlying), classes);
+            if (!classify_scalar_at(SYM_TYPE_I64, base_offset, 8, classes))
+                return 0;
+            for (size_t vi = 0; vi < entry->field_count; vi++){
+                for (size_t pi = 0; pi < entry->fields[vi].payload_count; pi++){
+                    size_t poff = 0;
+                    if (!sym_types_enum_payload_offset(type.nominal_id, vi, pi, &poff))
+                        return 0;
+                    if (!classify_at_offset(entry->fields[vi].payload_types[pi], base_offset + poff, classes, 0))
+                        return 0;
+                }
+            }
+            return 1;
+        }
         for (size_t i = 0; i < entry->field_count; i++){
             if (!classify_at_offset(entry->fields[i].type, base_offset + entry->fields[i].offset, classes, 0))
                 return 0;
