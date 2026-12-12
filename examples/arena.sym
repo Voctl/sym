@@ -1,6 +1,8 @@
 // std.memory arena + std.string helpers through imports.
+
 import "../std/memory.sym";
 import "../std/string.sym";
+
 fn main() -> i32 {
     let a: Arena = arena_new(64);
     let p: *u8 = arena_alloc(&a, 8);

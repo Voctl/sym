@@ -336,10 +336,19 @@ static EvalStatus eval_index_address(const Expr *expr, Environment *env, size_t 
         }
     }
     if (!base_is_array && expr->as.index.base->kind == EXPR_FIELD){
-        status = eval_object_address(expr->as.index.base, env, &base_address, depth + 1);
-        if (status != EVAL_OK)
-            return status;
-        base_is_array = 1;
+        int field_nominal = -1;
+        int field_is_pointer = 0;
+        if (expr_nominal_type(expr->as.index.base->as.field.base, env, &field_nominal)){
+            const SymField *fld = sym_types_field(field_nominal, expr->as.index.base->as.field.field,
+                strlen(expr->as.index.base->as.field.field));
+            field_is_pointer = fld && fld->type.kind == SYM_TYPE_REF_POINTER;
+        }
+        if (!field_is_pointer){
+            status = eval_object_address(expr->as.index.base, env, &base_address, depth + 1);
+            if (status != EVAL_OK)
+                return status;
+            base_is_array = 1;
+        }
     }
     if (!base_is_array) {
         double pointer_value = 0.0;

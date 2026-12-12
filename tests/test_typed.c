@@ -252,6 +252,7 @@ static void test_typed_execution(void){
     check_typecheck("{ continue; }", TYPECHECK_INVALID_EXPRESSION);
     check_typecheck("fn f() -> i64 { while (true) { fn g() -> i64 { break; } } return 0; }", TYPECHECK_INVALID_EXPRESSION);
     check_three("{ let b: *u8 = alloc(4); b[0] = 65; b[1] = 66; to_i64(b[0]) + to_i64(b[1]) }", 131);
+    check_three("struct Box { data: *i64, len: i64 } { let b: Box = Box { data: alloc(16), len: 0 }; b.data[0] = 42; b.data[0] }", 42);
     check_three("struct P { x: i64, y: i64 } { let p: *P = alloc(16); p.x = 20; p.y = 22; free(p); p.x + p.y }", 42);
     check_three("{ let b: *u8 = alloc(0); if (b == null) { 42 } else { 0 } }", 42);
     check_three("{ free(null); 42 }", 42);

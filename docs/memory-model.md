@@ -183,6 +183,10 @@ type in sym-owned storage. (One-byte integer types — `i8`, `u8`,
 `char` — are byte-exact through pointers and struct fields;
 `bool` keeps its own word representation.)
 
+Indexing a pointer stored in a struct field works as in C:
+`box.data[i]` adds the offset to the loaded pointer value,
+while indexing an array field adds it to the field address.
+
 Heap storage is explicit: `alloc(size)` returns a `*u8` raw
 pointer to `size` uninitialized bytes (null for zero or failed
 requests), and `free(p)` releases it. `*u8` is the raw-memory

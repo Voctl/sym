@@ -207,6 +207,14 @@ allocator over `alloc`) and `std.string` (length/equality/copy
 helpers and `print_line` over libc `puts`). No visibility or
 namespace system yet — names share one scope by design for now.
 
+## Done: dynamic collections (Task 37)
+
+`IntVec` and `StrBuf` in `std/vec.sym`, built on `alloc`/`free`
+with geometric growth. Indexing a pointer-typed struct field
+(`box.data[i]`) is now correct in IR lowering and in the AST
+evaluator — previously it indexed the field's own storage,
+which corrupted the pointer field itself.
+
 ## Next: C library examples
 
 A sym program calling a libc function that takes a struct by

@@ -1,0 +1,109 @@
+// std.vec: growable arrays over alloc/free.
+// Import with: import "std/vec.sym";
+// IntVec stores i64 elements. StrBuf builds NUL-terminated
+// byte strings; str() hands out the buffer as *const char and
+// the buffer stays owned by the StrBuf until strbuf_free.
+struct IntVec {
+    data: *i64,
+    len: i64,
+    cap: i64,
+}
+
+fn ivec_new() -> IntVec {
+    let v: IntVec = IntVec { data: null, len: 0, cap: 0 };
+    return v;
+}
+
+fn ivec_reserve(v: *IntVec, need: i64) -> bool {
+    if (need <= v.cap) { return true; }
+    let new_cap: i64 = 8;
+    if (v.cap > 0) { new_cap = v.cap * 2; }
+    while (new_cap < need) { new_cap = new_cap * 2; }
+    let next: *i64 = alloc(new_cap * 8);
+    if (next == null) { return false; }
+    let i: i64 = 0;
+    while (i < v.len) {
+        next[i] = v.data[i];
+        i = i + 1;
+    }
+    free(v.data);
+    v.data = next;
+    v.cap = new_cap;
+    return true;
+}
+
+fn ivec_push(v: *IntVec, x: i64) -> bool {
+    if (ivec_reserve(v, v.len + 1) == false) { return false; }
+    v.data[v.len] = x;
+    v.len = v.len + 1;
+    return true;
+}
+
+fn ivec_get(v: *IntVec, i: i64) -> i64 {
+    return v.data[i];
+}
+
+fn ivec_free(v: *IntVec) -> void {
+    free(v.data);
+    v.data = null;
+    v.len = 0;
+    v.cap = 0;
+}
+
+struct StrBuf {
+    buf: *u8,
+    len: i64,
+    cap: i64,
+}
+
+fn strbuf_new() -> StrBuf {
+    let b: StrBuf = StrBuf { buf: null, len: 0, cap: 0 };
+    return b;
+}
+
+fn strbuf_reserve(b: *StrBuf, need: i64) -> bool {
+    if (need <= b.cap) { return true; }
+    let new_cap: i64 = 16;
+    if (b.cap > 0) { new_cap = b.cap * 2; }
+    while (new_cap < need) { new_cap = new_cap * 2; }
+    let next: *u8 = alloc(new_cap);
+    if (next == null) { return false; }
+    let i: i64 = 0;
+    while (i < b.len) {
+        next[i] = b.buf[i];
+        i = i + 1;
+    }
+    free(b.buf);
+    b.buf = next;
+    b.cap = new_cap;
+    return true;
+}
+
+fn strbuf_push_char(b: *StrBuf, c: char) -> bool {
+    if (strbuf_reserve(b, b.len + 2) == false) { return false; }
+    b.buf[b.len] = to_u8(to_i64(c));
+    b.len = b.len + 1;
+    b.buf[b.len] = 0;
+    return true;
+}
+
+fn strbuf_append(b: *StrBuf, s: *const char) -> bool {
+    let i: i64 = 0;
+    while (s[i] != '\0') {
+        if (strbuf_push_char(b, s[i]) == false) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn strbuf_str(b: *StrBuf) -> *const char {
+    if (b.buf == null) { return ""; }
+    return b.buf;
+}
+
+fn strbuf_free(b: *StrBuf) -> void {
+    free(b.buf);
+    b.buf = null;
+    b.len = 0;
+    b.cap = 0;
+}

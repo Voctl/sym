@@ -424,6 +424,16 @@ static void test_modules(void){
     assert(run_command(cmd) == 0);
     status = system(exe_path);
     assert(status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    /* Dynamic collections from std.vec. */
+    write_text(stdmain,
+        "import \"std/vec.sym\";\n"
+        "import \"std/string.sym\";\n"
+        "fn main() -> i32 { let v: IntVec = ivec_new(); let i: i64 = 0; while (i < 100) { if (ivec_push(&v, i * i) == false) { return 1; } i = i + 1; } if (v.len != 100 || ivec_get(&v, 99) != 9801) { return 2; } ivec_free(&v); let b: StrBuf = strbuf_new(); if (strbuf_append(&b, \"hel\") == false) { return 3; } if (strbuf_push_char(&b, 'l') == false) { return 4; } if (strbuf_append(&b, \"o\") == false) { return 5; } if (str_len(strbuf_str(&b)) != 5) { return 6; } if (str_eq(strbuf_str(&b), \"hello\") == false) { return 7; } strbuf_free(&b); return 0; }\n");
+    snprintf(exe_path, sizeof(exe_path), "%s.exe", stdmain);
+    snprintf(cmd, sizeof(cmd), "%s %s -o %s", compiler, stdmain, exe_path);
+    assert(run_command(cmd) == 0);
+    status = system(exe_path);
+    assert(status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 static void test_match(void){
     const char *compiler = find_compiler();

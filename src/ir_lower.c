@@ -1523,9 +1523,21 @@ static int lower_index_address(Lowerer *ctx, const Expr *base_expr, const Expr *
         set_instr_kind(instruction, 1);
         emit(ctx, instruction);
     } else if (base_expr->kind == EXPR_FIELD){
-        base_temp = lower_address_of(ctx, base_expr);
-        if (base_temp < 0)
-            return -1;
+        SymTypeRef field_ref = sym_type_ref_scalar(SYM_TYPE_INVALID);
+        if (expr_type_ref_of(ctx, base_expr, &field_ref) && field_ref.kind == SYM_TYPE_REF_POINTER){
+            /* Pointer field: the base is the loaded pointer value,
+             * not the field's own storage address. */
+            lower_expr(ctx, base_expr, &base_temp);
+            if (ctx->status != IR_LOWER_OK || base_temp < 0)
+                return -1;
+            base_temp = emit_cast_to(ctx, base_temp, 1);
+            if (ctx->status != IR_LOWER_OK)
+                return -1;
+        } else {
+            base_temp = lower_address_of(ctx, base_expr);
+            if (base_temp < 0)
+                return -1;
+        }
     } else {
         lower_expr(ctx, base_expr, &base_temp);
         if (ctx->status != IR_LOWER_OK || base_temp < 0)
