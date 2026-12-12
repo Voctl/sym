@@ -153,6 +153,12 @@ static void print_instruction(FILE *stream, const MirInstruction *instruction){
     case MIR_STR_ADDR:
         fprintf(stream, "    %%%d = str_addr %lld\n", instruction->destination, (long long)instruction->int_value);
         break;
+    case MIR_PHI:
+        fprintf(stream, "    %%%d = phi", instruction->destination);
+        for (size_t i = 0; i < instruction->argument_count; i++)
+            fprintf(stream, "%s %%%d", i ? "," : "", instruction->arguments ? instruction->arguments[i] : -1);
+        fputs("\n", stream);
+        break;
     case MIR_JUMP:
         fprintf(stream, "    jump b%d\n", instruction->label_id);
         break;

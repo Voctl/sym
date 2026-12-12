@@ -1,0 +1,738 @@
+/*
+ * Copyright (c) 2026, Voctl
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#include "mir_ssa.h"
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+/*
+ * SSA construction (stage 1): dominators, dominance
+ * frontiers, phi placement and renaming for eligible slots.
+ * See include/mir_ssa.h for the scope of this stage.
+ */
+typedef struct {
+    size_t block;
+    size_t slot;
+    int dest;
+} PhiInfo;
+typedef struct {
+    int *values;
+    size_t count;
+    size_t capacity;
+} VregStack;
+typedef struct {
+    MirFunction *function;
+    size_t slot_count;
+    unsigned char *eligible;
+    VregStack *stacks;
+    int *idom;
+    unsigned char *reachable;
+    unsigned char *dominates;
+    unsigned char *dominance_frontier;
+    PhiInfo *phis;
+    size_t phi_count;
+    size_t phi_capacity;
+    int next_vreg;
+    MirSsaStatus status;
+} SsaFunction;
+static int block_index_of(const MirFunction *function, int block_id){
+    for (size_t b = 0; b < function->block_count; b++){
+        if (function->blocks[b].id == block_id)
+            return (int)b;
+    }
+    return -1;
+}
+static int slot_index_of(const MirFunction *function, int slot_id){
+    for (size_t s = 0; s < function->slot_count; s++){
+        if (function->slots[s].slot_id == slot_id)
+            return (int)s;
+    }
+    return -1;
+}
+static int stack_push(VregStack *stack, int vreg){
+    if (stack->count == stack->capacity){
+        size_t next = stack->capacity ? stack->capacity * 2 : 8;
+        int *grown = realloc(stack->values, next * sizeof(*grown));
+        if (!grown)
+            return 0;
+        stack->values = grown;
+        stack->capacity = next;
+    }
+    stack->values[stack->count++] = vreg;
+    return 1;
+}
+static int stack_top(const VregStack *stack){
+    return stack->count ? stack->values[stack->count - 1] : -1;
+}
+static void compute_reachable(SsaFunction *ctx){
+    const MirFunction *function = ctx->function;
+    size_t *stack = malloc((function->block_count ? function->block_count : 1) * sizeof(*stack));
+    if (!stack){
+        ctx->status = MIR_SSA_OUT_OF_MEMORY;
+        return;
+    }
+    size_t depth = 0;
+    ctx->reachable[0] = 1;
+    stack[depth++] = 0;
+    while (depth){
+        size_t current = stack[--depth];
+        const MirBasicBlock *block = &function->blocks[current];
+        for (size_t s = 0; s < block->successor_count; s++){
+            int target = block_index_of(function, block->successor_ids[s]);
+            if (target >= 0 && !ctx->reachable[target]){
+                ctx->reachable[target] = 1;
+                stack[depth++] = (size_t)target;
+            }
+        }
+    }
+    free(stack);
+}
+static MirSsaStatus compute_dominators(SsaFunction *ctx){
+    const MirFunction *function = ctx->function;
+    size_t n = function->block_count;
+    ctx->dominates = calloc(n * n, sizeof(*ctx->dominates));
+    ctx->dominance_frontier = calloc(n * n, sizeof(*ctx->dominance_frontier));
+    ctx->idom = malloc(n * sizeof(*ctx->idom));
+    if (!ctx->dominates || !ctx->dominance_frontier || !ctx->idom)
+        return MIR_SSA_OUT_OF_MEMORY;
+    for (size_t b = 0; b < n; b++){
+        ctx->idom[b] = -1;
+        for (size_t d = 0; d < n; d++)
+            ctx->dominates[b * n + d] = ctx->reachable[b] && ctx->reachable[d];
+        ctx->dominates[b * n + b] = ctx->reachable[b];
+    }
+    for (size_t d = 0; d < n; d++)
+        ctx->dominates[d] = d == 0 && ctx->reachable[0];
+    int changed = 1;
+    unsigned char *next_set = malloc(n);
+    if (!next_set)
+        return MIR_SSA_OUT_OF_MEMORY;
+    while (changed){
+        changed = 0;
+        for (size_t b = 1; b < n; b++){
+            if (!ctx->reachable[b])
+                continue;
+            int seen_pred = 0;
+            for (size_t d = 0; d < n; d++)
+                next_set[d] = 1;
+            const MirBasicBlock *block = &function->blocks[b];
+            for (size_t pi = 0; pi < block->predecessor_count; pi++){
+                int pred = block_index_of(function, block->predecessor_ids[pi]);
+                if (pred < 0 || !ctx->reachable[pred])
+                    continue;
+                seen_pred = 1;
+                for (size_t d = 0; d < n; d++)
+                    next_set[d] = next_set[d] && ctx->dominates[(size_t)pred * n + d];
+            }
+            if (!seen_pred)
+                continue;
+            next_set[b] = 1;
+            if (memcmp(next_set, &ctx->dominates[b * n], n) != 0){
+                memcpy(&ctx->dominates[b * n], next_set, n);
+                changed = 1;
+            }
+        }
+    }
+    free(next_set);
+    ctx->idom[0] = 0;
+    for (size_t b = 1; b < n; b++){
+        if (!ctx->reachable[b])
+            continue;
+        int best = -1;
+        size_t best_size = 0;
+        for (size_t d = 0; d < n; d++){
+            if (d == b || !ctx->dominates[b * n + d])
+                continue;
+            size_t size = 0;
+            for (size_t e = 0; e < n; e++)
+                size += ctx->dominates[d * n + e];
+            if (best < 0 || size > best_size){
+                best = (int)d;
+                best_size = size;
+            }
+        }
+        ctx->idom[b] = best;
+    }
+    for (size_t y = 0; y < n; y++){
+        if (!ctx->reachable[y])
+            continue;
+        const MirBasicBlock *block = &function->blocks[y];
+        for (size_t pi = 0; pi < block->predecessor_count; pi++){
+            int pred = block_index_of(function, block->predecessor_ids[pi]);
+            if (pred < 0 || !ctx->reachable[pred])
+                continue;
+            for (size_t x = 0; x < n; x++){
+                if (!ctx->dominates[(size_t)pred * n + x])
+                    continue;
+                if (x == y || !ctx->dominates[y * n + x])
+                    ctx->dominance_frontier[x * n + y] = 1;
+            }
+        }
+    }
+    return MIR_SSA_OK;
+}
+static int slot_is_captured(const MirModule *module, const MirFunction *function, size_t slot_index){
+    int slot_id = function->slots[slot_index].slot_id;
+    for (size_t c = 0; c < function->capture_count; c++){
+        if (function->captures[c].slot_id == slot_id)
+            return 1;
+    }
+    for (size_t f = 0; f < module->function_count; f++){
+        const MirFunction *other = &module->functions[f];
+        for (size_t c = 0; c < other->capture_count; c++){
+            if (other->captures[c].function_id == function->id &&
+                other->captures[c].variable_id == function->slots[slot_index].variable_id)
+                return 1;
+        }
+    }
+    return 0;
+}
+static int slot_has_param(const MirFunction *function, size_t slot_index){
+    for (size_t p = 0; p < function->parameter_count; p++){
+        if (function->parameters[p].variable_id == function->slots[slot_index].variable_id)
+            return 1;
+    }
+    return 0;
+}
+static int slot_must_defined(SsaFunction *ctx, size_t slot_index){
+    const MirFunction *function = ctx->function;
+    size_t n = function->block_count;
+    int slot_id = function->slots[slot_index].slot_id;
+    int *in_def = malloc(n * sizeof(*in_def));
+    if (!in_def){
+        ctx->status = MIR_SSA_OUT_OF_MEMORY;
+        return 0;
+    }
+    for (size_t b = 0; b < n; b++)
+        in_def[b] = b == 0 ? slot_has_param(function, slot_index) : 1;
+    int changed = 1;
+    while (changed){
+        changed = 0;
+        for (size_t b = 1; b < n; b++){
+            if (!ctx->reachable[b])
+                continue;
+            int next = 1;
+            int seen_pred = 0;
+            const MirBasicBlock *block = &function->blocks[b];
+            for (size_t pi = 0; pi < block->predecessor_count; pi++){
+                int pred = block_index_of(function, block->predecessor_ids[pi]);
+                if (pred < 0 || !ctx->reachable[pred])
+                    continue;
+                seen_pred = 1;
+                int pred_out = in_def[pred];
+                const MirBasicBlock *pred_block = &function->blocks[pred];
+                for (size_t i = 0; i < pred_block->instruction_count && !pred_out; i++){
+                    const MirInstruction *instruction = &pred_block->instructions[i];
+                    if (instruction->slot_id == slot_id && instruction->op == MIR_STORE)
+                        pred_out = 1;
+                }
+                if (!pred_out)
+                    next = 0;
+            }
+            if (seen_pred && next != in_def[b]){
+                in_def[b] = next;
+                changed = 1;
+            }
+        }
+    }
+    int eligible = 1;
+    for (size_t b = 0; b < n && eligible; b++){
+        if (!ctx->reachable[b])
+            continue;
+        int defined = in_def[b];
+        const MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count; i++){
+            const MirInstruction *instruction = &block->instructions[i];
+            if (instruction->slot_id != slot_id)
+                continue;
+            if (instruction->op == MIR_STORE)
+                defined = 1;
+            else if (instruction->op == MIR_LOAD && !defined)
+                eligible = 0;
+        }
+    }
+    free(in_def);
+    return eligible;
+}
+static int compute_eligibility(const MirModule *module, SsaFunction *ctx){
+    const MirFunction *function = ctx->function;
+    /* Unreachable blocks keep their memory operations; they
+     * never execute, and phi arguments for unreachable
+     * predecessors are filled with a placeholder after pruning. */
+    for (size_t sl = 0; sl < function->slot_count; sl++){
+        int slot_id = function->slots[sl].slot_id;
+        if (function->slots[sl].array_length || slot_is_captured(module, function, sl))
+            continue;
+        int address_taken = 0;
+        for (size_t b = 0; b < function->block_count && !address_taken; b++){
+            const MirBasicBlock *block = &function->blocks[b];
+            for (size_t i = 0; i < block->instruction_count; i++){
+                const MirInstruction *instruction = &block->instructions[i];
+                if (instruction->op == MIR_ADDR && instruction->slot_id == slot_id)
+                    address_taken = 1;
+            }
+        }
+        if (address_taken)
+            continue;
+        if (slot_must_defined(ctx, sl))
+            ctx->eligible[sl] = 1;
+        if (ctx->status != MIR_SSA_OK)
+            return 0;
+    }
+    return 1;
+}
+static MirSsaStatus append_phi_info(SsaFunction *ctx, size_t block, size_t slot, int dest){
+    if (ctx->phi_count == ctx->phi_capacity){
+        size_t next = ctx->phi_capacity ? ctx->phi_capacity * 2 : 16;
+        PhiInfo *grown = realloc(ctx->phis, next * sizeof(*grown));
+        if (!grown)
+            return MIR_SSA_OUT_OF_MEMORY;
+        ctx->phis = grown;
+        ctx->phi_capacity = next;
+    }
+    ctx->phis[ctx->phi_count].block = block;
+    ctx->phis[ctx->phi_count].slot = slot;
+    ctx->phis[ctx->phi_count].dest = dest;
+    ctx->phi_count++;
+    return MIR_SSA_OK;
+}
+static MirSsaStatus insert_phi(SsaFunction *ctx, size_t block_index, int dest, MirValueKind kind){
+    MirFunction *function = ctx->function;
+    MirBasicBlock *block = &function->blocks[block_index];
+    size_t pred_count = block->predecessor_count;
+    int *arguments = malloc((pred_count ? pred_count : 1) * sizeof(*arguments));
+    if (!arguments)
+        return MIR_SSA_OUT_OF_MEMORY;
+    for (size_t i = 0; i < pred_count; i++)
+        arguments[i] = -1;
+    size_t position = 0;
+    while (position < block->instruction_count && block->instructions[position].op == MIR_PHI)
+        position++;
+    size_t line = position < block->instruction_count ? block->instructions[position].line : 1;
+    MirInstruction *grown = realloc(block->instructions,
+        (block->instruction_count + 1) * sizeof(*grown));
+    if (!grown){
+        free(arguments);
+        return MIR_SSA_OUT_OF_MEMORY;
+    }
+    block->instructions = grown;
+    memmove(&block->instructions[position + 1], &block->instructions[position],
+            (block->instruction_count - position) * sizeof(*block->instructions));
+    memset(&block->instructions[position], 0, sizeof(block->instructions[position]));
+    MirInstruction *phi = &block->instructions[position];
+    phi->op = MIR_PHI;
+    phi->destination = dest;
+    phi->source1 = -1;
+    phi->source2 = -1;
+    phi->slot_id = -1;
+    phi->label_id = -1;
+    phi->function_id = -1;
+    phi->kind = kind;
+    phi->arguments = arguments;
+    phi->argument_count = pred_count;
+    phi->line = line;
+    block->instruction_count++;
+    return MIR_SSA_OK;
+}
+static MirSsaStatus place_phis(SsaFunction *ctx, size_t slot_index){
+    const MirFunction *function = ctx->function;
+    size_t n = function->block_count;
+    int slot_id = function->slots[slot_index].slot_id;
+    unsigned char *has_phi = calloc(n, sizeof(*has_phi));
+    unsigned char *enqueued = calloc(n, sizeof(*enqueued));
+    size_t *queue = malloc(n * sizeof(*queue));
+    if (!has_phi || !enqueued || !queue){
+        free(has_phi);
+        free(enqueued);
+        free(queue);
+        return MIR_SSA_OUT_OF_MEMORY;
+    }
+    size_t queue_head = 0;
+    size_t queue_tail = 0;
+    if (slot_has_param(function, slot_index) && n){
+        enqueued[0] = 1;
+        queue[queue_tail++] = 0;
+    }
+    for (size_t b = 0; b < n; b++){
+        const MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count; i++){
+            const MirInstruction *instruction = &block->instructions[i];
+            if (instruction->slot_id == slot_id && instruction->op == MIR_STORE){
+                if (!enqueued[b]){
+                    enqueued[b] = 1;
+                    queue[queue_tail++] = b;
+                }
+                break;
+            }
+        }
+    }
+    MirSsaStatus status = MIR_SSA_OK;
+    while (queue_head < queue_tail && status == MIR_SSA_OK){
+        size_t x = queue[queue_head++];
+        for (size_t y = 0; y < n; y++){
+            if (!ctx->dominance_frontier[x * n + y] || has_phi[y] || y == 0)
+                continue;
+            has_phi[y] = 1;
+            if (ctx->next_vreg == INT_MAX){
+                status = MIR_SSA_OUT_OF_MEMORY;
+                break;
+            }
+            int dest = ++ctx->next_vreg;
+            status = append_phi_info(ctx, y, slot_index, dest);
+            if (status == MIR_SSA_OK)
+                status = insert_phi(ctx, y, dest, function->slots[slot_index].kind);
+            if (!enqueued[y]){
+                enqueued[y] = 1;
+                queue[queue_tail++] = y;
+            }
+        }
+    }
+    free(has_phi);
+    free(enqueued);
+    free(queue);
+    return status;
+}
+static int phi_slot_for_dest(const SsaFunction *ctx, int dest){
+    for (size_t i = 0; i < ctx->phi_count; i++){
+        if (ctx->phis[i].dest == dest)
+            return (int)ctx->phis[i].slot;
+    }
+    return -1;
+}
+static MirInstruction *find_phi_instruction(MirFunction *function, size_t block_index, int dest){
+    MirBasicBlock *block = &function->blocks[block_index];
+    for (size_t i = 0; i < block->instruction_count; i++){
+        if (block->instructions[i].op == MIR_PHI && block->instructions[i].destination == dest)
+            return &block->instructions[i];
+    }
+    return NULL;
+}
+static void rename_block(SsaFunction *ctx, size_t block_index){
+    if (ctx->status != MIR_SSA_OK)
+        return;
+    MirFunction *function = ctx->function;
+    size_t n = function->block_count;
+    size_t *saved = malloc((ctx->slot_count ? ctx->slot_count : 1) * sizeof(*saved));
+    if (!saved){
+        ctx->status = MIR_SSA_OUT_OF_MEMORY;
+        return;
+    }
+    for (size_t sl = 0; sl < ctx->slot_count; sl++)
+        saved[sl] = ctx->stacks[sl].count;
+    MirBasicBlock *block = &function->blocks[block_index];
+    for (size_t i = 0; i < block->instruction_count && block->instructions[i].op == MIR_PHI; i++){
+        int dest = block->instructions[i].destination;
+        int sl = phi_slot_for_dest(ctx, dest);
+        if (sl >= 0 && !stack_push(&ctx->stacks[sl], dest)){
+            ctx->status = MIR_SSA_OUT_OF_MEMORY;
+            free(saved);
+            return;
+        }
+    }
+    for (size_t i = 0; i < block->instruction_count && ctx->status == MIR_SSA_OK; i++){
+        MirInstruction *instruction = &block->instructions[i];
+        if (instruction->op != MIR_LOAD && instruction->op != MIR_STORE)
+            continue;
+        int sl = slot_index_of(function, instruction->slot_id);
+        if (sl < 0 || !ctx->eligible[sl])
+            continue;
+        if (instruction->op == MIR_LOAD){
+            int top = stack_top(&ctx->stacks[sl]);
+            if (top < 0){
+                ctx->status = MIR_SSA_NOT_SSA;
+                break;
+            }
+            instruction->op = MIR_MOV;
+            instruction->source1 = top;
+        } else {
+            if (ctx->next_vreg == INT_MAX){
+                ctx->status = MIR_SSA_OUT_OF_MEMORY;
+                break;
+            }
+            int fresh = ++ctx->next_vreg;
+            instruction->op = MIR_MOV;
+            instruction->destination = fresh;
+            if (!stack_push(&ctx->stacks[sl], fresh)){
+                ctx->status = MIR_SSA_OUT_OF_MEMORY;
+                break;
+            }
+        }
+        instruction->slot_id = -1;
+        free(instruction->name);
+        instruction->name = NULL;
+    }
+    if (ctx->status == MIR_SSA_OK){
+        for (size_t s = 0; s < block->successor_count && ctx->status == MIR_SSA_OK; s++){
+            int succ = block_index_of(function, block->successor_ids[s]);
+            if (succ < 0)
+                continue;
+            size_t pred_index = 0;
+            int found = 0;
+            const MirBasicBlock *succ_block = &function->blocks[succ];
+            for (size_t pi = 0; pi < succ_block->predecessor_count; pi++){
+                if (succ_block->predecessor_ids[pi] == function->blocks[block_index].id){
+                    pred_index = pi;
+                    found = 1;
+                }
+            }
+            if (!found)
+                continue;
+            for (size_t ph = 0; ph < ctx->phi_count; ph++){
+                if (ctx->phis[ph].block != (size_t)succ)
+                    continue;
+                int top = stack_top(&ctx->stacks[ctx->phis[ph].slot]);
+                MirInstruction *phi = find_phi_instruction(function, (size_t)succ, ctx->phis[ph].dest);
+                if (!phi){
+                    ctx->status = MIR_SSA_NOT_SSA;
+                    break;
+                }
+                /* No reaching definition on this predecessor path:
+                 * the phi is dead (a live use would contradict
+                 * must-definedness) and is pruned after renaming.
+                 * Leave the argument unfilled for now. */
+                if (top >= 0)
+                    phi->arguments[pred_index] = top;
+            }
+        }
+    }
+    for (size_t child = 0; child < n && ctx->status == MIR_SSA_OK; child++){
+        if (child != block_index && ctx->reachable[child] && ctx->idom[child] == (int)block_index)
+            rename_block(ctx, child);
+    }
+    for (size_t sl = 0; sl < ctx->slot_count; sl++)
+        ctx->stacks[sl].count = saved[sl];
+    free(saved);
+}
+static int instruction_uses_vreg(const MirInstruction *instruction, int vreg){
+    if (instruction->source1 == vreg || instruction->source2 == vreg)
+        return 1;
+    for (size_t a = 0; a < instruction->argument_count; a++){
+        if (instruction->arguments && instruction->arguments[a] == vreg)
+            return 1;
+    }
+    return 0;
+}
+static MirSsaStatus prune_dead_phis(SsaFunction *ctx){
+    MirFunction *function = ctx->function;
+    if (!ctx->phi_count)
+        return MIR_SSA_OK;
+    unsigned char *alive = calloc(ctx->phi_count, sizeof(*alive));
+    if (!alive)
+        return MIR_SSA_OUT_OF_MEMORY;
+    int changed = 1;
+    while (changed){
+        changed = 0;
+        for (size_t ph = 0; ph < ctx->phi_count; ph++){
+            if (alive[ph])
+                continue;
+            int dest = ctx->phis[ph].dest;
+            int used = 0;
+            for (size_t b = 0; b < function->block_count && !used; b++){
+                const MirBasicBlock *block = &function->blocks[b];
+                for (size_t i = 0; i < block->instruction_count && !used; i++){
+                    const MirInstruction *instruction = &block->instructions[i];
+                    if (instruction->op == MIR_PHI){
+                        int user_alive = 0;
+                        for (size_t up = 0; up < ctx->phi_count; up++){
+                            if (ctx->phis[up].dest == instruction->destination)
+                                user_alive = alive[up];
+                        }
+                        if (!user_alive)
+                            continue;
+                    }
+                    if (instruction_uses_vreg(instruction, dest))
+                        used = 1;
+                }
+            }
+            if (used){
+                alive[ph] = 1;
+                changed = 1;
+            }
+        }
+    }
+    for (size_t b = 0; b < function->block_count; b++){
+        MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count;){
+            MirInstruction *instruction = &block->instructions[i];
+            if (instruction->op != MIR_PHI){
+                i++;
+                continue;
+            }
+            size_t ph = 0;
+            int found = 0;
+            for (size_t p = 0; p < ctx->phi_count; p++){
+                if (ctx->phis[p].dest == instruction->destination){
+                    ph = p;
+                    found = 1;
+                }
+            }
+            if (!found || alive[ph]){
+                i++;
+                continue;
+            }
+            free(instruction->arguments);
+            memmove(&block->instructions[i], &block->instructions[i + 1],
+                    (block->instruction_count - i - 1) * sizeof(*block->instructions));
+            block->instruction_count--;
+        }
+    }
+    free(alive);
+    for (size_t b = 0; b < function->block_count; b++){
+        MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count; i++){
+            MirInstruction *instruction = &block->instructions[i];
+            if (instruction->op != MIR_PHI)
+                continue;
+            if (!instruction->arguments)
+                return MIR_SSA_NOT_SSA;
+            for (size_t a = 0; a < instruction->argument_count; a++){
+                if (instruction->arguments[a] >= 0)
+                    continue;
+                int pred = a < block->predecessor_count
+                    ? block_index_of(function, block->predecessor_ids[a]) : -1;
+                if (pred >= 0 && ctx->reachable[pred])
+                    return MIR_SSA_NOT_SSA;
+                /* Unreachable predecessor edge: placeholder arg. */
+                instruction->arguments[a] = instruction->destination;
+            }
+        }
+    }
+    return MIR_SSA_OK;
+}
+static int compute_max_vreg(const MirFunction *function){
+    int max_vreg = -1;
+    for (size_t p = 0; p < function->parameter_count; p++){
+        if (function->parameters[p].vreg > max_vreg)
+            max_vreg = function->parameters[p].vreg;
+    }
+    for (size_t b = 0; b < function->block_count; b++){
+        const MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count; i++){
+            const MirInstruction *instruction = &block->instructions[i];
+            if (instruction->destination > max_vreg)
+                max_vreg = instruction->destination;
+            if (instruction->source1 > max_vreg)
+                max_vreg = instruction->source1;
+            if (instruction->source2 > max_vreg)
+                max_vreg = instruction->source2;
+            for (size_t a = 0; a < instruction->argument_count; a++){
+                if (instruction->arguments && instruction->arguments[a] > max_vreg)
+                    max_vreg = instruction->arguments[a];
+            }
+        }
+    }
+    return max_vreg;
+}
+static MirSsaStatus ssa_build_function(const MirModule *module, MirFunction *function){
+    SsaFunction ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.function = function;
+    ctx.slot_count = function->slot_count;
+    ctx.status = MIR_SSA_OK;
+    ctx.next_vreg = compute_max_vreg(function);
+    size_t n = function->block_count;
+    if (!n)
+        return MIR_SSA_INVALID_MODULE;
+    ctx.reachable = calloc(n, sizeof(*ctx.reachable));
+    ctx.eligible = calloc(ctx.slot_count ? ctx.slot_count : 1, sizeof(*ctx.eligible));
+    ctx.stacks = calloc(ctx.slot_count ? ctx.slot_count : 1, sizeof(*ctx.stacks));
+    if (!ctx.reachable || !ctx.eligible || !ctx.stacks){
+        ctx.status = MIR_SSA_OUT_OF_MEMORY;
+        goto done;
+    }
+    compute_reachable(&ctx);
+    if (ctx.status == MIR_SSA_OK)
+        ctx.status = compute_dominators(&ctx);
+    if (ctx.status == MIR_SSA_OK && !compute_eligibility(module, &ctx) && ctx.status == MIR_SSA_OK)
+        goto done;
+    if (ctx.status == MIR_SSA_OK){
+        for (size_t sl = 0; sl < ctx.slot_count && ctx.status == MIR_SSA_OK; sl++){
+            if (ctx.eligible[sl])
+                ctx.status = place_phis(&ctx, sl);
+        }
+    }
+    if (ctx.status == MIR_SSA_OK){
+        for (size_t p = 0; p < function->parameter_count; p++){
+            int sl = -1;
+            for (size_t s = 0; s < ctx.slot_count; s++){
+                if (function->slots[s].variable_id == function->parameters[p].variable_id)
+                    sl = (int)s;
+            }
+            if (sl >= 0 && ctx.eligible[sl] && !stack_push(&ctx.stacks[sl], function->parameters[p].vreg))
+                ctx.status = MIR_SSA_OUT_OF_MEMORY;
+        }
+    }
+    if (ctx.status == MIR_SSA_OK)
+        rename_block(&ctx, 0);
+    if (ctx.status == MIR_SSA_OK)
+        ctx.status = prune_dead_phis(&ctx);
+    if (ctx.status == MIR_SSA_OK){
+        size_t position = 0;
+        for (size_t b = 0; b < n; b++){
+            function->blocks[b].start_index = position;
+            position += function->blocks[b].instruction_count;
+            function->blocks[b].end_index = position;
+        }
+    }
+done:
+    for (size_t sl = 0; sl < ctx.slot_count; sl++)
+        free(ctx.stacks ? ctx.stacks[sl].values : NULL);
+    free(ctx.stacks);
+    free(ctx.eligible);
+    free(ctx.reachable);
+    free(ctx.dominates);
+    free(ctx.dominance_frontier);
+    free(ctx.idom);
+    free(ctx.phis);
+    return ctx.status;
+}
+MirSsaStatus mir_ssa_build(MirModule *module){
+    if (!module)
+        return MIR_SSA_INVALID_MODULE;
+    if (mir_validate(module) != MIR_VALID_OK)
+        return MIR_SSA_INVALID_MODULE;
+    for (size_t f = 0; f < module->function_count; f++){
+        MirSsaStatus status = ssa_build_function(module, &module->functions[f]);
+        if (status != MIR_SSA_OK)
+            return status;
+    }
+    return MIR_SSA_OK;
+}
+MirSsaStatus mir_ssa_validate(const MirModule *module){
+    if (!module)
+        return MIR_SSA_INVALID_MODULE;
+    if (mir_validate(module) != MIR_VALID_OK)
+        return MIR_SSA_NOT_SSA;
+    for (size_t f = 0; f < module->function_count; f++){
+        const MirFunction *function = &module->functions[f];
+        for (size_t b = 0; b < function->block_count; b++){
+            const MirBasicBlock *block = &function->blocks[b];
+            for (size_t i = 0; i < block->instruction_count; i++){
+                const MirInstruction *phi = &block->instructions[i];
+                if (phi->op != MIR_PHI)
+                    continue;
+                int dest = phi->destination;
+                for (size_t p = 0; p < function->parameter_count; p++){
+                    if (function->parameters[p].vreg == dest)
+                        return MIR_SSA_NOT_SSA;
+                }
+                size_t defs = 0;
+                for (size_t ob = 0; ob < function->block_count; ob++){
+                    const MirBasicBlock *other_block = &function->blocks[ob];
+                    for (size_t oi = 0; oi < other_block->instruction_count; oi++){
+                        if (other_block->instructions[oi].destination == dest)
+                            defs++;
+                    }
+                }
+                if (defs != 1)
+                    return MIR_SSA_NOT_SSA;
+                for (size_t a = 0; a < phi->argument_count; a++){
+                    if (!phi->arguments || phi->arguments[a] < 0)
+                        return MIR_SSA_NOT_SSA;
+                }
+            }
+        }
+    }
+    return MIR_SSA_OK;
+}

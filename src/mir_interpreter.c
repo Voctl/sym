@@ -116,6 +116,7 @@ static int is_definition_op(MirOp op){
     case MIR_CALL:
     case MIR_FUNC_ADDR:
     case MIR_STR_ADDR:
+    case MIR_PHI:
     case MIR_INDIRECT_CALL:
         return 1;
     default:
@@ -167,6 +168,7 @@ static MirInterpreterStatus collect_regs(const MirFunction *function, int **ids_
                 if (status == MIR_INTERPRETER_OK)
                     status = push_id(&ids, &count, &capacity, instruction->source2);
                 break;
+            case MIR_PHI:
             case MIR_CALL:
                 for (size_t a = 0; a < instruction->argument_count && status == MIR_INTERPRETER_OK; a++)
                     status = push_id(&ids, &count, &capacity, instruction->arguments[a]);
@@ -612,6 +614,7 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
     }
     size_t block_id = 0;
     size_t pc = 0;
+    int prev_block_id = -1;
     int returned = 0;
     while (status == MIR_INTERPRETER_OK && !returned){
         if (block_id >= function->block_count){
@@ -634,6 +637,44 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
             ctx->diag->instruction_index = pc;
             ctx->diag->line = instruction->line;
             ctx->diag->column = instruction->column;
+        }
+        if (pc == 0 && instruction->op == MIR_PHI){
+            /* Phis execute in parallel on entry, using the value
+             * arriving from the predecessor block. */
+            size_t phi_count = 0;
+            while (phi_count < block->instruction_count &&
+                   block->instructions[phi_count].op == MIR_PHI)
+                phi_count++;
+            MirValue *values = malloc(phi_count * sizeof(*values));
+            if (!values){
+                status = MIR_INTERPRETER_OUT_OF_MEMORY;
+                break;
+            }
+            size_t pred_index = 0;
+            int found_pred = 0;
+            for (size_t p = 0; p < block->predecessor_count; p++){
+                if (block->predecessor_ids[p] == prev_block_id){
+                    pred_index = p;
+                    found_pred = 1;
+                }
+            }
+            if (!found_pred)
+                status = MIR_INTERPRETER_INVALID_MIR;
+            for (size_t k = 0; k < phi_count && status == MIR_INTERPRETER_OK; k++){
+                const MirInstruction *phi = &block->instructions[k];
+                if (phi->argument_count != block->predecessor_count)
+                    status = MIR_INTERPRETER_INVALID_MIR;
+                else
+                    status = reg_get(&frame, phi->arguments[pred_index], &values[k]);
+            }
+            for (size_t k = 0; k < phi_count && status == MIR_INTERPRETER_OK; k++)
+                status = reg_set(&frame, block->instructions[k].destination, values[k]);
+            free(values);
+            pc = phi_count;
+            ctx->steps += phi_count;
+            if (status == MIR_INTERPRETER_OK)
+                continue;
+            break;
         }
         switch (instruction->op){
         case MIR_ADDR: {
@@ -960,6 +1001,7 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
             if (instruction->label_id < 0 || (size_t)instruction->label_id >= function->block_count)
                 status = MIR_INTERPRETER_INVALID_MIR;
             else {
+                prev_block_id = (int)block_id;
                 block_id = (size_t)instruction->label_id;
                 pc = 0;
             }
@@ -971,11 +1013,13 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
                 if (instruction->label_id < 0 || (size_t)instruction->label_id >= function->block_count){
                     status = MIR_INTERPRETER_INVALID_MIR;
                 } else if (truthy(value)) {
+                    prev_block_id = (int)block_id;
                     block_id = (size_t)instruction->label_id;
                     pc = 0;
                 } else if (block_id + 1 >= function->block_count) {
                     status = MIR_INTERPRETER_INVALID_MIR;
                 } else {
+                    prev_block_id = (int)block_id;
                     block_id++;
                     pc = 0;
                 }

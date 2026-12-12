@@ -64,7 +64,12 @@ typedef enum {
     /* STR_ADDR: destination (int) is the address of string table
      * entry int_value; LOAD_MEM/STORE_MEM with int_value == 1 are
      * byte operations (char), otherwise word operations. */
-    MIR_STR_ADDR
+    MIR_STR_ADDR,
+    /* PHI: destination (int) is the phi result; arguments[i] is
+     * the incoming value from predecessor_ids[i] of the block.
+     * Phis appear only at the top of a block, in the SSA form
+     * built by mir_ssa_build(). */
+    MIR_PHI
 } MirOp;
 typedef struct {
     MirOp op;

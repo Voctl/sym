@@ -141,6 +141,15 @@ static MirValidateStatus validate_instruction_operands(const MirModule *module, 
         return instruction->destination >= 0 && instruction->function_id >= -2 ? MIR_VALID_OK : MIR_VALID_INVALID_INSTRUCTION;
     case MIR_STR_ADDR:
         return instruction->destination >= 0 && instruction->int_value >= 0 && (size_t)instruction->int_value < module->string_count ? MIR_VALID_OK : MIR_VALID_INVALID_INSTRUCTION;
+    case MIR_PHI: {
+        if (instruction->destination < 0 || !instruction->argument_count || !instruction->arguments)
+            return MIR_VALID_INVALID_INSTRUCTION;
+        for (size_t a = 0; a < instruction->argument_count; a++){
+            if (instruction->arguments[a] < 0)
+                return MIR_VALID_INVALID_INSTRUCTION;
+        }
+        return MIR_VALID_OK;
+    }
     case MIR_INDIRECT_CALL: {
         if (!instruction->name || !instruction->name[0] || instruction->destination < 0 || instruction->source1 < 0)
             return MIR_VALID_INVALID_CALL;
@@ -219,9 +228,17 @@ static MirValidateStatus validate_blocks(const MirFunction *function){
             return MIR_VALID_INVALID_BLOCK;
         if (!b && block->start_index != 0)
             return MIR_VALID_INVALID_BLOCK;
+        int seen_non_phi = 0;
         for (size_t i = 0; i < block->instruction_count; i++){
             MirOp op = block->instructions[i].op;
             int last = i + 1 == block->instruction_count;
+            if (op == MIR_PHI){
+                if (seen_non_phi || !block->predecessor_count ||
+                    block->instructions[i].argument_count != block->predecessor_count)
+                    return MIR_VALID_INVALID_BLOCK;
+            } else {
+                seen_non_phi = 1;
+            }
             if (is_terminator(op) && !last)
                 return MIR_VALID_INVALID_BLOCK;
             if (last && !is_terminator(op))
@@ -366,6 +383,7 @@ static int mir_instruction_definition(const MirInstruction *instruction){
     case MIR_CALL:
     case MIR_FUNC_ADDR:
     case MIR_STR_ADDR:
+    case MIR_PHI:
     case MIR_INDIRECT_CALL:
         return instruction->destination;
     default:
@@ -429,6 +447,8 @@ static int expected_dest_kind(const MirModule *module, const MirFunction *functi
         return MIR_VALUE_INT;
     case MIR_LOAD_MEM:
         return instruction->kind;
+    case MIR_PHI:
+        return (int)instruction->kind;
     case MIR_FUNC_ADDR:
     case MIR_STR_ADDR:
         return MIR_VALUE_INT;
@@ -498,6 +518,10 @@ static MirValidateStatus validate_registers(const MirModule *module, const MirFu
                 status = push_mir_id(&ids, &id_count, &id_capacity, instruction->source1);
                 if (status == MIR_VALID_OK)
                     status = push_mir_id(&ids, &id_count, &id_capacity, instruction->source2);
+                break;
+            case MIR_PHI:
+                for (size_t a = 0; a < instruction->argument_count && status == MIR_VALID_OK; a++)
+                    status = push_mir_id(&ids, &id_count, &id_capacity, instruction->arguments[a]);
                 break;
             case MIR_CALL:
                 for (size_t a = 0; a < instruction->argument_count && status == MIR_VALID_OK; a++)

@@ -1,0 +1,40 @@
+/*
+ * Copyright (c) 2026, Voctl
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#ifndef MIR_SSA_H
+#define MIR_SSA_H
+#include "mir.h"
+#include "mir_validate.h"
+/*
+ * SSA construction for MIR (first stage).
+ *
+ * mir_ssa_build() transforms eligible local slots into SSA
+ * form in place: every store defines a fresh virtual register,
+ * loads read the reaching definition, and MIR_PHI nodes are
+ * inserted at iterated dominance frontiers of definition
+ * blocks. Parameters seed the renaming stack with their
+ * parameter vreg. Slots that must stay in memory (captured,
+ * address-taken, aggregate/array, or not must-defined before
+ * every load) are left untouched, so the result is mixed
+ * memory/SSA MIR.
+ *
+ * The transformed module stays valid for the MIR validator
+ * and the MIR interpreter (phis execute in parallel on block
+ * entry). Lowering SSA through liveness, allocation and
+ * instruction selection (phi elimination on edges) is a
+ * later stage and is not wired into the native pipeline yet.
+ */
+typedef enum {
+    MIR_SSA_OK = 0,
+    MIR_SSA_INVALID_MODULE,
+    MIR_SSA_OUT_OF_MEMORY,
+    MIR_SSA_NOT_SSA
+} MirSsaStatus;
+MirSsaStatus mir_ssa_build(MirModule *module);
+/* Checks the SSA invariants mir_ssa_build() establishes:
+ * phi nodes sit at block tops with one argument per
+ * predecessor, phi destinations are defined exactly once,
+ * and every phi argument is filled in. */
+MirSsaStatus mir_ssa_validate(const MirModule *module);
+#endif
