@@ -6,6 +6,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 /*
  * SSA construction (stage 1): dominators, dominance
  * frontiers, phi placement and renaming for eligible slots.
@@ -921,6 +922,259 @@ static int compute_max_vreg(const MirFunction *function){
     }
     return max_vreg;
 }
+typedef struct {
+    int known;
+    MirValueKind kind;
+    int64_t integer;
+    double floating;
+} ConstVal;
+static int const_truthy(const ConstVal *value){
+    return value->kind == MIR_VALUE_FLOAT ? value->floating != 0.0 : value->integer != 0;
+}
+static int const_operand(const MirFunction *function, const ConstVal *values, int max_vreg, int vreg, ConstVal *out){
+    if (vreg < 0 || vreg > max_vreg || !values[vreg].known)
+        return 0;
+    if (count_definitions_of(function, vreg) != 1)
+        return 0;
+    *out = values[vreg];
+    return 1;
+}
+static void record_const(ConstVal *values, int vreg, MirValueKind kind, int64_t integer, double floating, int *changed){
+    ConstVal *slot = &values[vreg];
+    if (slot->known)
+        return;
+    slot->known = 1;
+    slot->kind = kind;
+    slot->integer = integer;
+    slot->floating = floating;
+    *changed = 1;
+}
+static void become_const_int(MirInstruction *instruction, int64_t value, MirValueKind kind){
+    free(instruction->name);
+    instruction->name = NULL;
+    instruction->op = MIR_CONST_INT;
+    instruction->int_value = value;
+    instruction->kind = kind;
+    instruction->source1 = -1;
+    instruction->source2 = -1;
+}
+static void become_const_float(MirInstruction *instruction, double value){
+    free(instruction->name);
+    instruction->name = NULL;
+    instruction->op = MIR_CONST_FLOAT;
+    instruction->float_value = value;
+    instruction->kind = MIR_VALUE_FLOAT;
+    instruction->source1 = -1;
+    instruction->source2 = -1;
+}
+static MirSsaStatus ssa_constant_fold(MirFunction *function){
+    int max_vreg = compute_max_vreg(function);
+    if (max_vreg < 0)
+        return MIR_SSA_OK;
+    ConstVal *values = calloc((size_t)max_vreg + 1, sizeof(*values));
+    if (!values)
+        return MIR_SSA_OUT_OF_MEMORY;
+    int changed = 1;
+    while (changed){
+        changed = 0;
+        for (size_t b = 0; b < function->block_count; b++){
+            MirBasicBlock *block = &function->blocks[b];
+            for (size_t i = 0; i < block->instruction_count; i++){
+                MirInstruction *instruction = &block->instructions[i];
+                int dest = instruction->destination;
+                if (dest < 0 || dest > max_vreg)
+                    continue;
+                int single = count_definitions_of(function, dest) == 1;
+                if (instruction->op == MIR_CONST_INT){
+                    if (single)
+                        record_const(values, dest,
+                            instruction->kind == MIR_VALUE_BOOL ? MIR_VALUE_BOOL : MIR_VALUE_INT,
+                            instruction->int_value, 0.0, &changed);
+                    continue;
+                }
+                if (instruction->op == MIR_CONST_FLOAT){
+                    if (single)
+                        record_const(values, dest, MIR_VALUE_FLOAT, 0, instruction->float_value, &changed);
+                    continue;
+                }
+                ConstVal left;
+                ConstVal right;
+                if (instruction->op == MIR_MOV){
+                    if (single && const_operand(function, values, max_vreg, instruction->source1, &left))
+                        record_const(values, dest, left.kind, left.integer, left.floating, &changed);
+                    continue;
+                }
+                int two = instruction->op == MIR_ADD || instruction->op == MIR_SUB ||
+                    instruction->op == MIR_MUL || instruction->op == MIR_CMP ||
+                    instruction->op == MIR_AND || instruction->op == MIR_OR;
+                int one = instruction->op == MIR_NEG || instruction->op == MIR_NOT ||
+                    instruction->op == MIR_FTOI || instruction->op == MIR_ITOF ||
+                    instruction->op == MIR_BTOI || instruction->op == MIR_ITOB ||
+                    instruction->op == MIR_TRUNC || instruction->op == MIR_TRUNC32;
+                if (!two && !one)
+                    continue;
+                if (!const_operand(function, values, max_vreg, instruction->source1, &left))
+                    continue;
+                if (two && !const_operand(function, values, max_vreg, instruction->source2, &right))
+                    continue;
+                int folded = 0;
+                switch (instruction->op){
+                case MIR_ADD:
+                case MIR_SUB:
+                case MIR_MUL:
+                    if (left.kind == MIR_VALUE_FLOAT && right.kind == MIR_VALUE_FLOAT){
+                        double result = instruction->op == MIR_ADD ? left.floating + right.floating
+                            : instruction->op == MIR_SUB ? left.floating - right.floating
+                            : left.floating * right.floating;
+                        if (isfinite(result)){
+                            become_const_float(instruction, result);
+                            folded = 1;
+                        }
+                    } else if (left.kind == right.kind){
+                        uint64_t result = instruction->op == MIR_ADD
+                            ? (uint64_t)left.integer + (uint64_t)right.integer
+                            : instruction->op == MIR_SUB ? (uint64_t)left.integer - (uint64_t)right.integer
+                            : (uint64_t)left.integer * (uint64_t)right.integer;
+                        int64_t signed_result;
+                        memcpy(&signed_result, &result, sizeof(signed_result));
+                        if (left.kind == MIR_VALUE_BOOL)
+                            signed_result = signed_result != 0;
+                        become_const_int(instruction, signed_result, left.kind);
+                        folded = 1;
+                    }
+                    break;
+                case MIR_AND:
+                case MIR_OR: {
+                    int outcome = instruction->op == MIR_AND
+                        ? const_truthy(&left) && const_truthy(&right)
+                        : const_truthy(&left) || const_truthy(&right);
+                    if (left.kind == MIR_VALUE_FLOAT && right.kind == MIR_VALUE_FLOAT){
+                        become_const_float(instruction, outcome ? 1.0 : 0.0);
+                    } else if (left.kind == right.kind){
+                        become_const_int(instruction, outcome ? 1 : 0, instruction->kind);
+                    } else {
+                        break;
+                    }
+                    folded = 1;
+                    break;
+                }
+                case MIR_CMP: {
+                    int outcome = 0;
+                    if (left.kind == MIR_VALUE_FLOAT && right.kind == MIR_VALUE_FLOAT){
+                        switch (instruction->binary_op){
+                        case BINARY_EQ: outcome = left.floating == right.floating; break;
+                        case BINARY_NE: outcome = left.floating != right.floating; break;
+                        case BINARY_LT: outcome = left.floating < right.floating; break;
+                        case BINARY_LE: outcome = left.floating <= right.floating; break;
+                        case BINARY_GT: outcome = left.floating > right.floating; break;
+                        case BINARY_GE: outcome = left.floating >= right.floating; break;
+                        default: break;
+                        }
+                    } else if (left.kind == right.kind){
+                        switch (instruction->binary_op){
+                        case BINARY_EQ: outcome = left.integer == right.integer; break;
+                        case BINARY_NE: outcome = left.integer != right.integer; break;
+                        case BINARY_LT: outcome = left.integer < right.integer; break;
+                        case BINARY_LE: outcome = left.integer <= right.integer; break;
+                        case BINARY_GT: outcome = left.integer > right.integer; break;
+                        case BINARY_GE: outcome = left.integer >= right.integer; break;
+                        default: break;
+                        }
+                    } else {
+                        break;
+                    }
+                    become_const_int(instruction, outcome ? 1 : 0, instruction->kind);
+                    folded = 1;
+                    break;
+                }
+                case MIR_NEG:
+                    if (left.kind == MIR_VALUE_BOOL){
+                        become_const_int(instruction, left.integer == 0, MIR_VALUE_BOOL);
+                        folded = 1;
+                    } else if (left.kind == MIR_VALUE_INT){
+                        uint64_t result = 0ULL - (uint64_t)left.integer;
+                        int64_t signed_result;
+                        memcpy(&signed_result, &result, sizeof(signed_result));
+                        become_const_int(instruction, signed_result, MIR_VALUE_INT);
+                        folded = 1;
+                    } else if (isfinite(-left.floating)){
+                        become_const_float(instruction, -left.floating);
+                        folded = 1;
+                    }
+                    break;
+                case MIR_NOT:
+                    if (left.kind == MIR_VALUE_BOOL){
+                        become_const_int(instruction, left.integer == 0, MIR_VALUE_BOOL);
+                    } else if (left.kind == MIR_VALUE_INT){
+                        become_const_int(instruction, left.integer == 0, MIR_VALUE_INT);
+                    } else {
+                        become_const_float(instruction, left.floating == 0.0 ? 1.0 : 0.0);
+                    }
+                    folded = 1;
+                    break;
+                case MIR_FTOI:
+                    if (left.kind == MIR_VALUE_FLOAT && isfinite(left.floating) &&
+                        left.floating < 9223372036854775808.0 && left.floating >= -9223372036854775808.0){
+                        become_const_int(instruction, (int64_t)left.floating, MIR_VALUE_INT);
+                        folded = 1;
+                    }
+                    break;
+                case MIR_ITOF:
+                    if (left.kind == MIR_VALUE_INT || left.kind == MIR_VALUE_BOOL){
+                        become_const_float(instruction,
+                            left.kind == MIR_VALUE_BOOL ? (left.integer ? 1.0 : 0.0) : (double)left.integer);
+                        folded = 1;
+                    }
+                    break;
+                case MIR_BTOI:
+                    if (left.kind == MIR_VALUE_BOOL){
+                        become_const_int(instruction, left.integer != 0, MIR_VALUE_INT);
+                        folded = 1;
+                    }
+                    break;
+                case MIR_ITOB:
+                    become_const_int(instruction, const_truthy(&left) ? 1 : 0, MIR_VALUE_BOOL);
+                    folded = 1;
+                    break;
+                case MIR_TRUNC32:
+                    if (left.kind == MIR_VALUE_INT){
+                        uint32_t bits = (uint32_t)left.integer;
+                        int64_t truncated = bits <= 2147483647u ? (int64_t)bits : (int64_t)bits - 4294967296LL;
+                        become_const_int(instruction, truncated, MIR_VALUE_INT);
+                        folded = 1;
+                    }
+                    break;
+                case MIR_TRUNC:
+                    if (left.kind == MIR_VALUE_INT){
+                        int width = (int)(instruction->int_value & 0xFF);
+                        int is_unsigned = (int)((instruction->int_value >> 8) & 1);
+                        if (width >= 1 && width <= 64){
+                            uint64_t bits = (uint64_t)left.integer & (width >= 64 ? ~0ULL : ((1ULL << width) - 1ULL));
+                            int64_t truncated = is_unsigned ? (int64_t)bits
+                                : (width < 64 && (bits & (1ULL << (width - 1)))) ? (int64_t)(bits | ~((1ULL << width) - 1ULL)) : (int64_t)bits;
+                            become_const_int(instruction, truncated, MIR_VALUE_INT);
+                            folded = 1;
+                        }
+                    }
+                    break;
+                default:
+                    break;
+                }
+                if (folded){
+                    changed = 1;
+                    if (single){
+                        if (instruction->op == MIR_CONST_FLOAT)
+                            record_const(values, dest, MIR_VALUE_FLOAT, 0, instruction->float_value, &changed);
+                        else
+                            record_const(values, dest, instruction->kind, instruction->int_value, 0.0, &changed);
+                    }
+                }
+            }
+        }
+    }
+    free(values);
+    return MIR_SSA_OK;
+}
 static MirSsaStatus ssa_build_function(const MirModule *module, MirFunction *function){
     SsaFunction ctx;
     memset(&ctx, 0, sizeof(ctx));
@@ -974,6 +1228,19 @@ static MirSsaStatus ssa_build_function(const MirModule *module, MirFunction *fun
         ctx.status = copy_propagate(function);
         if (ctx.status == MIR_SSA_OK)
             ctx.status = ssa_cse_and_dce(&ctx);
+        if (ctx.status == MIR_SSA_OK)
+            ctx.status = ssa_constant_fold(function);
+        if (ctx.status == MIR_SSA_OK){
+            size_t folded_position = 0;
+            for (size_t b = 0; b < n; b++){
+                function->blocks[b].start_index = folded_position;
+                folded_position += function->blocks[b].instruction_count;
+                function->blocks[b].end_index = folded_position;
+            }
+            ctx.status = copy_propagate(function);
+            if (ctx.status == MIR_SSA_OK)
+                ctx.status = ssa_cse_and_dce(&ctx);
+        }
     }
     if (ctx.status == MIR_SSA_OK){
         size_t position = 0;
