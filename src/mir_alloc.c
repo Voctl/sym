@@ -299,21 +299,16 @@ static int intervals_overlap(const Interval *left, const Interval *right){
     return segments_overlap(left->segments, left->segment_count, left->start, left->end,
                             right->segments, right->segment_count, right->start, right->end);
 }
-static const MirInstruction *instruction_at_position(const MirFunction *function, size_t position){
-    for (size_t b = 0; b < function->block_count; b++){
-        const MirBasicBlock *block = &function->blocks[b];
-        if (position >= block->start_index && position < block->end_index)
-            return &block->instructions[position - block->start_index];
-    }
-    return NULL;
+static const MirInstruction *instruction_at_position(const MirInstruction *const *by_position, size_t position_count, size_t position){
+    return position < position_count ? by_position[position] : NULL;
 }
-static int pair_touch_safe(const MirFunction *function, const Interval *left, const Interval *right){
+static int pair_touch_safe(const MirInstruction *const *by_position, size_t position_count, const Interval *left, const Interval *right){
     for (size_t i = 0; i < left->segment_count; i++){
         for (size_t j = 0; j < right->segment_count; j++){
             size_t start = left->segments[i].start > right->segments[j].start ? left->segments[i].start : right->segments[j].start;
             size_t end = left->segments[i].end < right->segments[j].end ? left->segments[i].end : right->segments[j].end;
             for (size_t pos = start; pos < end; pos++){
-                const MirInstruction *instruction = instruction_at_position(function, pos);
+                const MirInstruction *instruction = instruction_at_position(by_position, position_count, pos);
                 if (!instruction)
                     return 0;
                 int safe = (instruction->destination == left->vreg && instruction->source1 == right->vreg) ||
@@ -463,20 +458,49 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
         qsort(intervals, count, sizeof(*intervals), compare_intervals);
     if (status == MIR_ALLOC_OK && graph && graph->move_count){
         group_parent = malloc(count * sizeof(*group_parent));
-        if (!group_parent){
+        int *group_head = malloc(count * sizeof(*group_head));
+        int *group_tail = malloc(count * sizeof(*group_tail));
+        int *group_next = malloc(count * sizeof(*group_next));
+        int max_vreg = -1;
+        for (size_t i = 0; i < count; i++){
+            if (intervals[i].vreg > max_vreg)
+                max_vreg = intervals[i].vreg;
+        }
+        int *index_by_vreg = max_vreg >= 0 ? malloc(((size_t)max_vreg + 1) * sizeof(*index_by_vreg)) : NULL;
+        size_t total_instructions = 0;
+        for (size_t b = 0; b < function->block_count; b++)
+            total_instructions += function->blocks[b].instruction_count;
+        const MirInstruction **by_position = malloc((total_instructions ? total_instructions : 1) * sizeof(*by_position));
+        if (!group_parent || !group_head || !group_tail || !group_next || !index_by_vreg || !by_position){
+            free(group_head);
+            free(group_tail);
+            free(group_next);
+            free(index_by_vreg);
+            free(by_position);
             status = MIR_ALLOC_OUT_OF_MEMORY;
         } else {
-            for (size_t i = 0; i < count; i++)
+            for (size_t i = 0; i < count; i++){
                 group_parent[i] = (int)i;
+                group_head[i] = (int)i;
+                group_tail[i] = (int)i;
+                group_next[i] = -1;
+            }
+            for (int v = 0; v <= max_vreg; v++)
+                index_by_vreg[v] = -1;
+            for (size_t i = 0; i < count; i++)
+                index_by_vreg[intervals[i].vreg] = (int)i;
+            for (size_t b = 0; b < function->block_count; b++){
+                const MirBasicBlock *block = &function->blocks[b];
+                for (size_t i = 0; i < block->instruction_count; i++)
+                    by_position[block->start_index + i] = &block->instructions[i];
+            }
             for (size_t m = 0; m < graph->move_count; m++){
-                int dest = -1;
-                int source = -1;
-                for (size_t iv = 0; iv < count; iv++){
-                    if (intervals[iv].vreg == graph->moves[m].destination)
-                        dest = (int)iv;
-                    if (intervals[iv].vreg == graph->moves[m].source)
-                        source = (int)iv;
-                }
+                int dest_vreg = graph->moves[m].destination;
+                int source_vreg = graph->moves[m].source;
+                if (dest_vreg < 0 || dest_vreg > max_vreg || source_vreg < 0 || source_vreg > max_vreg)
+                    continue;
+                int dest = index_by_vreg[dest_vreg];
+                int source = index_by_vreg[source_vreg];
                 if (dest < 0 || source < 0 || intervals[dest].kind != intervals[source].kind)
                     continue;
                 int dest_root = dsu_find(group_parent, dest);
@@ -484,21 +508,25 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
                 if (dest_root == source_root)
                     continue;
                 int mergeable = 1;
-                for (size_t x = 0; x < count && mergeable; x++){
-                    if (dsu_find(group_parent, (int)x) != dest_root)
-                        continue;
-                    for (size_t y = 0; y < count; y++){
-                        if (dsu_find(group_parent, (int)y) != source_root)
-                            continue;
+                for (int x = group_head[dest_root]; x >= 0 && mergeable; x = group_next[x]){
+                    for (int y = group_head[source_root]; y >= 0; y = group_next[y]){
                         if (mir_interference_has_edge(graph, intervals[x].vreg, intervals[y].vreg) == 1 ||
-                            !pair_touch_safe(function, &intervals[x], &intervals[y]))
+                            !pair_touch_safe(by_position, total_instructions, &intervals[x], &intervals[y]))
                             mergeable = 0;
                     }
                 }
-                if (mergeable)
+                if (mergeable){
                     group_parent[dest_root] = source_root;
+                    group_next[group_tail[source_root]] = group_head[dest_root];
+                    group_tail[source_root] = group_tail[dest_root];
+                }
             }
         }
+        free(group_head);
+        free(group_tail);
+        free(group_next);
+        free(index_by_vreg);
+        free(by_position);
     }
     size_t active_count = 0;
     size_t spilled_count = 0;
