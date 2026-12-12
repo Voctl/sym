@@ -1536,22 +1536,46 @@ static int ir_loop_compare(const void *a, const void *b){
         return la->header_index > lb->header_index ? -1 : 1;
     return la->back_index < lb->back_index ? -1 : la->back_index > lb->back_index;
 }
-static int ir_temp_used_outside(const IrFunction *function, int temp, size_t lo, size_t hi){
-    for (size_t i = 0; i < function->instruction_count; i++){
-        if (i >= lo && i <= hi)
-            continue;
-        const IrInstruction *in = &function->instructions[i];
-        if (in->source1 == temp || in->source2 == temp)
+static int ir_is_pure_hoistable(const IrInstruction *in){
+    switch (in->op){
+    case IR_CONST:
+    case IR_MOV:
+    case IR_CAST:
+    case IR_TRUNC:
+    case IR_TRUNC32:
+        return 1;
+    case IR_UNARY:
+        return in->unary_op == UNARY_NEGATIVE || in->unary_op == UNARY_NOT || in->unary_op == UNARY_POSITIVE;
+    case IR_BINARY:
+        return in->binary_op == BINARY_ADD || in->binary_op == BINARY_SUB ||
+               in->binary_op == BINARY_MUL || in->binary_op == BINARY_EQ ||
+               in->binary_op == BINARY_NE || in->binary_op == BINARY_LT || in->binary_op == BINARY_LE ||
+               in->binary_op == BINARY_GT || in->binary_op == BINARY_GE;
+    default:
+        return 0;
+    }
+}
+static int ir_temp_defined_in_range(const IrFunction *function, int temp, size_t lo, size_t hi){
+    for (size_t i = lo; i <= hi && i < function->instruction_count; i++){
+        if (function->instructions[i].destination == temp)
             return 1;
-        for (size_t a = 0; a < in->argument_count; a++){
-            if (in->arguments[a] == temp)
-                return 1;
-        }
+    }
+    return 0;
+}
+static int ir_temp_in_set(const int *set, size_t count, int temp){
+    for (size_t i = 0; i < count; i++){
+        if (set[i] == temp)
+            return 1;
     }
     return 0;
 }
 static IrOptStatus ir_hoist_constants_function(IrFunction *function){
-    if (function->instruction_count > 120)
+    /* Hoisting lengthens lifetimes; in call-heavy functions
+     * the extra pressure can exhaust selector scratch
+     * registers, so only hoist in call-free small functions.
+     * R11/XMM15 are reserved scratch registers, which covers
+     * most remaining pressure. */
+    if (function->instruction_count > 160)
         return IR_OPT_OK;
     for (size_t i = 0; i < function->instruction_count; i++){
         if (function->instructions[i].op == IR_CALL || function->instructions[i].op == IR_INDIRECT_CALL)
@@ -1603,25 +1627,100 @@ static IrOptStatus ir_hoist_constants_function(IrFunction *function){
         size_t *indices = NULL;
         size_t count = 0;
         size_t capacity = 0;
+        int *invariant = NULL;
+        size_t invariant_count = 0;
+        size_t invariant_capacity = 0;
         int oom = 0;
-        for (size_t i = header + 1; i <= back && !oom && count < 4; i++){
-            IrInstruction *in = &function->instructions[i];
-            if (in->op != IR_CONST || in->destination == 0 || in->destination < 0)
-                continue;
-            if (ir_temp_used_outside(function, in->destination, header, back))
-                continue;
-            if (count == capacity){
-                size_t next = capacity ? capacity * 2 : 8;
-                size_t *grown = realloc(indices, next * sizeof(*grown));
-                if (!grown){
-                    oom = 1;
-                    break;
+        /* Fixpoint: repeatedly collect pure ops whose sources are
+         * already invariant (defined outside the loop or hoisted
+         * in an earlier round), up to 12 hoisted per loop. */
+        int changed = 1;
+        while (changed && !oom && count < 12){
+            changed = 0;
+            for (size_t i = header + 1; i <= back && !oom && count < 12; i++){
+                IrInstruction *in = &function->instructions[i];
+                if (in->destination == 0 || in->destination < 0)
+                    continue;
+                int already = 0;
+                for (size_t k = 0; k < count; k++){
+                    if (indices[k] == i)
+                        already = 1;
                 }
-                indices = grown;
-                capacity = next;
+                if (already)
+                    continue;
+                if (!ir_is_pure_hoistable(in))
+                    continue;
+                /* IR temps are not always single-assignment: a
+                 * temp id may be reused for another value later
+                 * in the loop. Only hoist destinations defined
+                 * exactly once in the whole function. */
+                int def_count = 0;
+                for (size_t j = 0; j < function->instruction_count; j++){
+                    if (function->instructions[j].destination == in->destination)
+                        def_count++;
+                }
+                if (def_count != 1)
+                    continue;
+                int sources_ok = 1;
+                int sources[2] = {in->source1, in->source2};
+                int source_count = (in->op == IR_CONST) ? 0 :
+                    (in->op == IR_BINARY && in->binary_op != BINARY_NE) ? 2 : 1;
+                if (in->op == IR_BINARY)
+                    source_count = 2;
+                if (in->op == IR_MOV || in->op == IR_CAST || in->op == IR_TRUNC || in->op == IR_TRUNC32 || in->op == IR_UNARY)
+                    source_count = 1;
+                for (int si = 0; si < source_count; si++){
+                    int src = sources[si];
+                    if (src < 0)
+                        continue;
+                    if (ir_temp_in_set(invariant, invariant_count, src))
+                        continue;
+                    if (ir_temp_defined_in_range(function, src, header, back)){
+                        sources_ok = 0;
+                        break;
+                    }
+                    int defined_before = 0;
+                    int src_defs = 0;
+                    for (size_t j = 0; j < function->instruction_count; j++){
+                        if (function->instructions[j].destination != src)
+                            continue;
+                        src_defs++;
+                        if (j < header)
+                            defined_before = 1;
+                    }
+                    if (!defined_before || src_defs != 1){
+                        sources_ok = 0;
+                        break;
+                    }
+                }
+                if (!sources_ok)
+                    continue;
+                if (count == capacity){
+                    size_t next = capacity ? capacity * 2 : 8;
+                    size_t *grown = realloc(indices, next * sizeof(*grown));
+                    if (!grown){
+                        oom = 1;
+                        break;
+                    }
+                    indices = grown;
+                    capacity = next;
+                }
+                indices[count++] = i;
+                changed = 1;
+                if (invariant_count == invariant_capacity){
+                    size_t next = invariant_capacity ? invariant_capacity * 2 : 16;
+                    int *grown = realloc(invariant, next * sizeof(*grown));
+                    if (!grown){
+                        oom = 1;
+                        break;
+                    }
+                    invariant = grown;
+                    invariant_capacity = next;
+                }
+                invariant[invariant_count++] = in->destination;
             }
-            indices[count++] = i;
         }
+        free(invariant);
         if (oom){
             free(indices);
             free(loops);

@@ -747,23 +747,117 @@ MirRewriteStatus mir_promote_locals(MirModule *module){
             }
             if (captured || !function->block_count)
                 continue;
-            /* Eligible only if the entry block stores before it loads:
-             * that store then dominates every load in the function. */
-            int eligible = 0;
-            const MirBasicBlock *entry = &function->blocks[0];
-            for (size_t i = 0; i < entry->instruction_count; i++){
-                const MirInstruction *instruction = &entry->instructions[i];
-                if (instruction->slot_id != slot_id)
-                    continue;
-                if (instruction->op == MIR_STORE){
-                    eligible = 1;
-                    break;
-                }
-                if (instruction->op == MIR_LOAD)
-                    break;
+            /* Eligible when every load is preceded by a store on
+             * all paths from the entry block (must-defined
+             * analysis over the CFG), or the slot is a parameter
+             * (seeded from the parameter vreg at entry). One
+             * promoted vreg redefined along paths replaces the
+             * slot faithfully, like a machine register. */
+            int has_param = 0;
+            for (size_t p = 0; p < function->parameter_count; p++){
+                if (function->parameters[p].variable_id == function->slots[sl].variable_id)
+                    has_param = 1;
             }
+            int *in_def = malloc(function->block_count * sizeof(*in_def));
+            if (!in_def){
+                free(promoted_ids);
+                return MIR_REWRITE_OUT_OF_MEMORY;
+            }
+            for (size_t b = 0; b < function->block_count; b++)
+                in_def[b] = b == 0 ? has_param : 1;
+            int changed = 1;
+            while (changed){
+                changed = 0;
+                for (size_t b = 1; b < function->block_count; b++){
+                    if (!function->blocks[b].reachable)
+                        continue;
+                    int next = 1;
+                    int seen_pred = 0;
+                    for (size_t pi = 0; pi < function->blocks[b].predecessor_count; pi++){
+                        int pred_id = function->blocks[b].predecessor_ids[pi];
+                        size_t pred = 0;
+                        int found_pred = 0;
+                        for (size_t pb = 0; pb < function->block_count; pb++){
+                            if (function->blocks[pb].id == pred_id){
+                                pred = pb;
+                                found_pred = 1;
+                            }
+                        }
+                        if (!found_pred || !function->blocks[pred].reachable)
+                            continue;
+                        seen_pred = 1;
+                        int pred_out = in_def[pred];
+                        for (size_t i = 0; i < function->blocks[pred].instruction_count && !pred_out; i++){
+                            const MirInstruction *instruction = &function->blocks[pred].instructions[i];
+                            if (instruction->slot_id == slot_id && instruction->op == MIR_STORE)
+                                pred_out = 1;
+                        }
+                        if (!pred_out)
+                            next = 0;
+                    }
+                    if (seen_pred && next != in_def[b]){
+                        in_def[b] = next;
+                        changed = 1;
+                    }
+                }
+            }
+            int eligible = 1;
+            for (size_t b = 0; b < function->block_count && eligible; b++){
+                if (!function->blocks[b].reachable)
+                    continue;
+                int defined = in_def[b];
+                for (size_t i = 0; i < function->blocks[b].instruction_count; i++){
+                    const MirInstruction *instruction = &function->blocks[b].instructions[i];
+                    if (instruction->slot_id != slot_id)
+                        continue;
+                    if (instruction->op == MIR_STORE)
+                        defined = 1;
+                    else if (instruction->op == MIR_LOAD && !defined)
+                        eligible = 0;
+                }
+            }
+            free(in_def);
             if (eligible)
                 promoted_ids[sl] = ++max_vreg;
+        }
+        /* Seed promoted parameter slots from the parameter vregs
+         * at the top of the entry block. */
+        for (size_t p = 0; p < function->parameter_count; p++){
+            int promoted = -1;
+            MirValueKind seed_kind = function->parameters[p].kind;
+            for (size_t sl = 0; sl < function->slot_count; sl++){
+                if (function->slots[sl].variable_id == function->parameters[p].variable_id){
+                    promoted = promoted_ids[sl];
+                    seed_kind = function->slots[sl].kind;
+                }
+            }
+            if (promoted < 0)
+                continue;
+            MirBasicBlock *entry = &function->blocks[0];
+            MirInstruction *grown = realloc(entry->instructions,
+                (entry->instruction_count + 1) * sizeof(*grown));
+            if (!grown){
+                free(promoted_ids);
+                return MIR_REWRITE_OUT_OF_MEMORY;
+            }
+            entry->instructions = grown;
+            memmove(&entry->instructions[1], &entry->instructions[0],
+                    entry->instruction_count * sizeof(*entry->instructions));
+            memset(&entry->instructions[0], 0, sizeof(entry->instructions[0]));
+            entry->instructions[0].op = MIR_MOV;
+            entry->instructions[0].destination = promoted;
+            entry->instructions[0].source1 = function->parameters[p].vreg;
+            entry->instructions[0].slot_id = -1;
+            entry->instructions[0].kind = seed_kind;
+            entry->instruction_count++;
+        }
+        {
+            size_t position = 0;
+            for (size_t b = 0; b < function->block_count; b++){
+                function->blocks[b].start_index = position;
+                position += function->blocks[b].instruction_count;
+                function->blocks[b].end_index = position;
+            }
         }
         for (size_t b = 0; b < function->block_count; b++){
             for (size_t i = 0; i < function->blocks[b].instruction_count; i++){

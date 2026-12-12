@@ -152,3 +152,30 @@ registers; frequent_calls keeps its inlining gain. Beating
 (GCC has SSA, vectorization and loop transforms we do not);
 the remaining gap is mostly `movsd` copy chains from
 two-address selection in straight-line float code.
+
+## Wider mem2reg + generalized LICM (2026-12)
+
+`mir_promote_locals` no longer requires a store in the entry
+block before any load. A must-defined analysis over the MIR
+CFG now admits a slot when every load is preceded by a store
+on all paths, or the slot is a parameter (seeded from the
+parameter vreg by a MOV at the top of the entry block).
+Branch-assigned locals and scalar parameters therefore stay
+in registers instead of round-tripping through stack slots.
+This is mem2reg in machine-register form (one vreg redefined
+along paths), not SSA construction with phi nodes.
+
+`ir_hoist_constants` now hoists pure ops (const, mov, casts,
+truncs, neg/not, add/sub/mul and comparisons) by fixpoint,
+still only in call-free functions under 160 instructions.
+IR temps are not always single-assignment, so candidates now
+require a destination defined exactly once in the function
+and single-definition sources; without that guard a hoisted
+temp reuse corrupted short-circuit expressions in loops
+(native differential failure, seed 987654321 iter 6).
+
+Benchmarks are within noise of the previous round
+(loop_sum ~3.2x vs C -O2, arithmetic ~5.4x, local_access
+~4.0x, frequent_calls ~5.4x, captures ~2.9x, fib ~6x);
+true SSA construction and auto-vectorization remain
+unimplemented.
