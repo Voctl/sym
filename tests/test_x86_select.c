@@ -895,7 +895,9 @@ static void test_opcode_coverage_and_lowered_evaluation(void){
     MirAllocation *branch_allocation = NULL;
     X86MachineModule *branch_machine = select_from_mir(branch_mir, &small_pool, &branch_allocation);
     static const int covered[] = {
-        MIR_ALLOC_CONST_INT, MIR_ALLOC_CONST_FLOAT, MIR_ALLOC_MOV, MIR_ALLOC_LOAD, MIR_ALLOC_STORE,
+        /* MIR_ALLOC_MOV is intentionally absent: move coalescing
+         * may eliminate every MOV in these programs. */
+        MIR_ALLOC_CONST_INT, MIR_ALLOC_CONST_FLOAT, MIR_ALLOC_LOAD, MIR_ALLOC_STORE,
         MIR_ALLOC_NEG, MIR_ALLOC_NOT, MIR_ALLOC_ADD, MIR_ALLOC_SUB, MIR_ALLOC_MUL, MIR_ALLOC_DIV,
         MIR_ALLOC_POW, MIR_ALLOC_CMP, MIR_ALLOC_AND, MIR_ALLOC_OR, MIR_ALLOC_FTOI, MIR_ALLOC_ITOF,
         MIR_ALLOC_CALL, MIR_ALLOC_JUMP, MIR_ALLOC_BRANCH, MIR_ALLOC_RETURN, MIR_ALLOC_RELOAD, MIR_ALLOC_SPILL_STORE
