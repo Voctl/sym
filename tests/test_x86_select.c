@@ -19,6 +19,7 @@
 #include "mir_liveness.h"
 #include "mir_lower.h"
 #include "mir_validate.h"
+#include "mir_ssa.h"
 static char *xstrdup(const char *text){
     size_t length = strlen(text);
     char *copy = malloc(length + 1);
@@ -1014,8 +1015,66 @@ static void test_invalid_operands_and_determinism(void){
     mir_allocation_free(allocation);
     mir_module_free(mir);
 }
+static int machine_has_scaled_operand(const X86MachineModule *module, int scale){
+    for (size_t f = 0; f < module->function_count; f++){
+        for (size_t b = 0; b < module->functions[f].block_count; b++){
+            for (size_t i = 0; i < module->functions[f].blocks[b].instruction_count; i++){
+                const X86Instruction *instruction = &module->functions[f].blocks[b].instructions[i];
+                for (size_t o = 0; o < instruction->operand_count; o++){
+                    const X86Operand *operand = &instruction->operands[o];
+                    if (operand->kind == X86_OPERAND_MEMORY && operand->index >= 0 && operand->scale == scale)
+                        return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+static void test_mov_selection_and_scaled_addressing(void){
+    /* A move whose source stays live after the copy cannot be
+     * coalesced away, so the selector must emit it. */
+    MirModule *mir = hand_module(1);
+    MirFunction *function = hand_function(mir, 0, "main", MIR_VALUE_INT);
+    MirBasicBlock *block = hand_block(function, 5);
+    hand_instr(block, 0, MIR_CONST_INT, 0, -1, -1);
+    block->instructions[0].int_value = 40;
+    block->instructions[0].kind = MIR_VALUE_INT;
+    hand_instr(block, 1, MIR_MOV, 1, 0, -1);
+    block->instructions[1].kind = MIR_VALUE_INT;
+    hand_instr(block, 2, MIR_CONST_INT, 0, -1, -1);
+    block->instructions[2].int_value = 2;
+    block->instructions[2].kind = MIR_VALUE_INT;
+    hand_instr(block, 3, MIR_ADD, 2, 1, 0);
+    block->instructions[3].kind = MIR_VALUE_INT;
+    hand_instr(block, 4, MIR_RETURN, -1, 2, -1);
+    hand_finalize(function);
+    MirPhysicalRegister pool_regs[] = {{X86_RCX, MIR_VALUE_INT}, {X86_RSI, MIR_VALUE_INT}, {X86_RDI, MIR_VALUE_INT}};
+    MirRegisterPool pool = {pool_regs, 3};
+    MirAllocation *allocation = NULL;
+    X86MachineModule *machine = select_from_mir(mir, &pool, &allocation);
+    assert(machine_has_alloc_op(machine, MIR_ALLOC_MOV));
+    x86_machine_free(machine);
+    mir_allocation_free(allocation);
+    mir_module_free(mir);
+    /* Array indexing folds base + index*8 into the memory operand. */
+    /* Execution of the scaled form is covered by the native
+     * driver array tests; the selection emulator has no LEA. */
+    MirModule *array_mir = lower_mir("{ let a: [i64; 4] = [10, 20, 30, 40]; let s: i64 = 0; let i: i64 = 0; while (i < 4) { s = s + a[i]; i = i + 1 } s }");
+    assert(mir_ssa_build(array_mir) == MIR_SSA_OK);
+    assert(mir_ssa_eliminate_phis(array_mir) == MIR_SSA_OK);
+    assert(mir_promote_locals(array_mir) == MIR_REWRITE_OK);
+    MirPhysicalRegister small_regs[] = {{X86_RCX, MIR_VALUE_INT}, {X86_RSI, MIR_VALUE_INT}, {X86_RDI, MIR_VALUE_INT}, {X86_R8, MIR_VALUE_INT}, {X86_R9, MIR_VALUE_INT}, {X86_RBX, MIR_VALUE_INT}, {X86_R12, MIR_VALUE_INT}, {X86_R13, MIR_VALUE_INT}, {X86_R14, MIR_VALUE_INT}, {X86_R15, MIR_VALUE_INT}, {X86_XMM1, MIR_VALUE_FLOAT}, {X86_XMM2, MIR_VALUE_FLOAT}};
+    MirRegisterPool small_pool = {small_regs, 12};
+    MirAllocation *array_allocation = NULL;
+    X86MachineModule *array_machine = select_from_mir(array_mir, &small_pool, &array_allocation);
+    assert(machine_has_scaled_operand(array_machine, 8));
+    x86_machine_free(array_machine);
+    mir_allocation_free(array_allocation);
+    mir_module_free(array_mir);
+}
 int main(void){
     test_hand_ops_selection_and_evaluation();
+    test_mov_selection_and_scaled_addressing();
     test_opcode_coverage_and_lowered_evaluation();
     test_immediate_and_division_conflict();
     test_invalid_operands_and_determinism();

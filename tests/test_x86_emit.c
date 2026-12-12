@@ -682,8 +682,39 @@ static void test_execution(void){
     x86_emitted_free(emitted);
 }
 #endif
+static void test_scaled_addressing(void){
+    {
+        ONE_INSTR_MODULE(instrs, tinstr(X86_MOV));
+        X86Operand mem = tmem(X86_RCX, 0);
+        mem.index = X86_RDX;
+        mem.scale = 8;
+        instrs[0].operands[0] = tgp(X86_RAX);
+        instrs[0].operands[1] = mem;
+        instrs[0].operand_count = 2;
+        instrs[0].width_bits = 64;
+        static const uint8_t expected[] = {0x48, 0x8B, 0x44, 0xD1, 0x00, 0xC3};
+        emitted = emit_ok(module); expect_prefix(emitted, expected, sizeof(expected));
+        x86_emitted_free(emitted);
+        x86_machine_free(module);
+    }
+    {
+        ONE_INSTR_MODULE(instrs, tinstr(X86_MOV));
+        X86Operand mem = tmem(X86_R8, 32);
+        mem.index = X86_R9;
+        mem.scale = 4;
+        instrs[0].operands[0] = tgp(X86_RAX);
+        instrs[0].operands[1] = mem;
+        instrs[0].operand_count = 2;
+        instrs[0].width_bits = 64;
+        static const uint8_t expected[] = {0x4B, 0x8B, 0x44, 0x88, 0x20, 0xC3};
+        emitted = emit_ok(module); expect_prefix(emitted, expected, sizeof(expected));
+        x86_emitted_free(emitted);
+        x86_machine_free(module);
+    }
+}
 int main(void){
     test_exact_encodings_gp();
+    test_scaled_addressing();
     test_exact_encodings_sse();
     test_branches_calls_and_constants();
     test_invalid_and_large();
