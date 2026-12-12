@@ -56,6 +56,7 @@ static int instruction_definition(const MirInstruction *instruction){
     case MIR_CALL:
     case MIR_FUNC_ADDR:
     case MIR_STR_ADDR:
+    case MIR_PHI:
     case MIR_INDIRECT_CALL:
         return instruction->destination;
     default:
@@ -217,6 +218,14 @@ static MirLivenessStatus collect_regs(const MirFunction *function, int **ids_out
             int definition = instruction_definition(instruction);
             if (definition >= 0)
                 status = push_id(&ids, &count, &capacity, definition);
+            if (instruction->op == MIR_PHI){
+                /* Phi arguments are uses on predecessor edges;
+                 * collect them here even though the generic use
+                 * count below treats phis as use-free in their
+                 * own block. */
+                for (size_t a = 0; a < instruction->argument_count && status == MIR_LIVENESS_OK; a++)
+                    status = push_id(&ids, &count, &capacity, instruction->arguments[a]);
+            }
             size_t uses = instruction_use_count(instruction);
             for (size_t u = 0; u < uses && status == MIR_LIVENESS_OK; u++)
                 status = push_id(&ids, &count, &capacity, instruction_use_at(instruction, u));
@@ -379,6 +388,29 @@ static MirLivenessStatus analyze_function(const MirFunction *function, MirFuncti
                     continue;
                 for (size_t w = 0; w < words; w++)
                     scratch_out[w] |= live_in[(size_t)target * words + w];
+                /* Phi arguments of the successor are used at the
+                 * end of this predecessor block. */
+                const MirBasicBlock *target_block = &function->blocks[target];
+                size_t pred_index = 0;
+                int found_pred = 0;
+                for (size_t pi = 0; pi < target_block->predecessor_count; pi++){
+                    if (target_block->predecessor_ids[pi] == block->id){
+                        pred_index = pi;
+                        found_pred = 1;
+                    }
+                }
+                if (found_pred){
+                    for (size_t i = 0; i < target_block->instruction_count; i++){
+                        const MirInstruction *phi = &target_block->instructions[i];
+                        if (phi->op != MIR_PHI)
+                            break;
+                        if (pred_index >= phi->argument_count)
+                            continue;
+                        int column = reg_column(ids, reg_count, phi->arguments[pred_index]);
+                        if (column >= 0)
+                            bit_set(scratch_out, (size_t)column);
+                    }
+                }
             }
             memcpy(scratch_in, &use_bits[b * words], words * sizeof(*scratch_in));
             for (size_t w = 0; w < words; w++)
@@ -415,12 +447,27 @@ static MirLivenessStatus analyze_function(const MirFunction *function, MirFuncti
                 }
             }
             size_t uses = instruction_use_count(instruction);
-            for (size_t u = 0; u < uses; u++){
+            for (size_t u = 0; u < uses && status == MIR_LIVENESS_OK; u++){
                 int column = reg_column(ids, reg_count, instruction_use_at(instruction, u));
                 if (column >= 0){
                     MirRegisterLiveness *reg = &out->registers[column];
                     reg->has_use = 1;
                     reg->last_use = (int64_t)position;
+                }
+            }
+            if (instruction->op == MIR_PHI){
+                for (size_t a = 0; a < instruction->argument_count; a++){
+                    int column = reg_column(ids, reg_count, instruction->arguments[a]);
+                    if (column < 0)
+                        continue;
+                    int64_t use_position = (int64_t)position;
+                    int pred = a < block->predecessor_count ? block->predecessor_ids[a] : -1;
+                    if (pred >= 0 && (size_t)pred < block_count && function->blocks[pred].end_index)
+                        use_position = (int64_t)(function->blocks[pred].end_index - 1);
+                    MirRegisterLiveness *reg = &out->registers[column];
+                    reg->has_use = 1;
+                    if (use_position > reg->last_use)
+                        reg->last_use = use_position;
                 }
             }
         }
