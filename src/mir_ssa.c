@@ -600,6 +600,113 @@ static MirSsaStatus prune_dead_phis(SsaFunction *ctx){
     }
     return MIR_SSA_OK;
 }
+static size_t count_definitions_of(const MirFunction *function, int vreg){
+    size_t count = 0;
+    for (size_t b = 0; b < function->block_count; b++){
+        const MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count; i++){
+            if (block->instructions[i].destination == vreg)
+                count++;
+        }
+    }
+    return count;
+}
+static size_t count_uses_of(const MirFunction *function, int vreg){
+    size_t count = 0;
+    for (size_t b = 0; b < function->block_count; b++){
+        const MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count; i++){
+            const MirInstruction *instruction = &block->instructions[i];
+            if (instruction->source1 == vreg)
+                count++;
+            if (instruction->source2 == vreg)
+                count++;
+            for (size_t a = 0; a < instruction->argument_count; a++){
+                if (instruction->arguments && instruction->arguments[a] == vreg)
+                    count++;
+            }
+        }
+    }
+    return count;
+}
+static size_t replace_uses_of(MirFunction *function, int from, int to){
+    size_t replaced = 0;
+    for (size_t b = 0; b < function->block_count; b++){
+        MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count; i++){
+            MirInstruction *instruction = &block->instructions[i];
+            if (instruction->source1 == from){
+                instruction->source1 = to;
+                replaced++;
+            }
+            if (instruction->source2 == from){
+                instruction->source2 = to;
+                replaced++;
+            }
+            for (size_t a = 0; a < instruction->argument_count; a++){
+                if (instruction->arguments && instruction->arguments[a] == from){
+                    instruction->arguments[a] = to;
+                    replaced++;
+                }
+            }
+        }
+    }
+    return replaced;
+}
+static long long definition_position(const MirFunction *function, int vreg){
+    for (size_t b = 0; b < function->block_count; b++){
+        const MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count; i++){
+            if (block->instructions[i].destination == vreg)
+                return (long long)(block->start_index + i);
+        }
+    }
+    return -1;
+}
+static MirSsaStatus copy_propagate(MirFunction *function){
+    int changed = 1;
+    while (changed){
+        changed = 0;
+        for (size_t b = 0; b < function->block_count; b++){
+            MirBasicBlock *block = &function->blocks[b];
+            for (size_t i = 0; i < block->instruction_count; i++){
+                MirInstruction *instruction = &block->instructions[i];
+                if (instruction->op != MIR_MOV)
+                    continue;
+                int dest = instruction->destination;
+                int source = instruction->source1;
+                if (dest < 0 || source < 0 || dest == source)
+                    continue;
+                if (count_definitions_of(function, dest) != 1 ||
+                    count_definitions_of(function, source) != 1)
+                    continue;
+                long long source_pos = definition_position(function, source);
+                long long dest_pos = (long long)(block->start_index + i);
+                if (source_pos < 0 || source_pos >= dest_pos)
+                    continue;
+                if (replace_uses_of(function, dest, source))
+                    changed = 1;
+            }
+        }
+    }
+    for (size_t b = 0; b < function->block_count; b++){
+        MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count;){
+            MirInstruction *instruction = &block->instructions[i];
+            if (instruction->op == MIR_MOV && instruction->destination >= 0 &&
+                count_uses_of(function, instruction->destination) == 0){
+                free(instruction->name);
+                free(instruction->arguments);
+                memmove(&block->instructions[i], &block->instructions[i + 1],
+                        (block->instruction_count - i - 1) * sizeof(*block->instructions));
+                block->instruction_count--;
+            } else {
+                i++;
+            }
+        }
+    }
+    return MIR_SSA_OK;
+}
 static int compute_max_vreg(const MirFunction *function){
     int max_vreg = -1;
     for (size_t p = 0; p < function->parameter_count; p++){
@@ -667,6 +774,15 @@ static MirSsaStatus ssa_build_function(const MirModule *module, MirFunction *fun
         rename_block(&ctx, 0);
     if (ctx.status == MIR_SSA_OK)
         ctx.status = prune_dead_phis(&ctx);
+    if (ctx.status == MIR_SSA_OK){
+        size_t position = 0;
+        for (size_t b = 0; b < n; b++){
+            function->blocks[b].start_index = position;
+            position += function->blocks[b].instruction_count;
+            function->blocks[b].end_index = position;
+        }
+        ctx.status = copy_propagate(function);
+    }
     if (ctx.status == MIR_SSA_OK){
         size_t position = 0;
         for (size_t b = 0; b < n; b++){
