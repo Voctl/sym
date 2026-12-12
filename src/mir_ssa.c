@@ -794,11 +794,28 @@ static MirSsaStatus ssa_cse_and_dce(SsaFunction *ctx){
                         if (instruction->op == MIR_CONST_FLOAT &&
                             memcmp(&cand->float_value, &instruction->float_value, sizeof(double)) != 0)
                             continue;
-                        int dominates = cand->block == b ? cand->index < i
-                            : ctx->dominates[b * n + cand->block];
+                        /* Same-block CSE only: the candidate was
+                         * appended earlier in this sweep of this
+                         * block, so it dominates the match and its
+                         * live range stays local to the block. */
+                        int dominates = cand->block == b;
                         if (!dominates || cand->dest == dest)
                             continue;
                         if (count_definitions_of(function, cand->dest) != 1)
+                            continue;
+                        int stale = 0;
+                        for (size_t cb = 0; cb < function->block_count && !stale; cb++){
+                            const MirBasicBlock *cblock = &function->blocks[cb];
+                            for (size_t ci = 0; ci < cblock->instruction_count; ci++){
+                                const MirInstruction *current = &cblock->instructions[ci];
+                                if (current->destination != cand->dest)
+                                    continue;
+                                if (current->op != cand->op || current->kind != cand->kind ||
+                                    current->source1 != cand->source1 || current->source2 != cand->source2)
+                                    stale = 1;
+                            }
+                        }
+                        if (stale)
                             continue;
                         match = cand;
                         break;
@@ -807,15 +824,18 @@ static MirSsaStatus ssa_cse_and_dce(SsaFunction *ctx){
                 if (instruction->op == MIR_CONST_INT || instruction->op == MIR_CONST_FLOAT){
                     for (size_t c = 0; c < candidate_count; c++){
                         const CseCandidate *cand = &candidates[c];
-                        if (cand->op != instruction->op)
+                        if (cand->op != instruction->op || cand->kind != instruction->kind)
                             continue;
                         if (instruction->op == MIR_CONST_INT && cand->int_value != instruction->int_value)
                             continue;
                         if (instruction->op == MIR_CONST_FLOAT &&
                             memcmp(&cand->float_value, &instruction->float_value, sizeof(double)) != 0)
                             continue;
-                        int dominates = cand->block == b ? cand->index < i
-                            : ctx->dominates[b * n + cand->block];
+                        /* Same-block CSE only: the candidate was
+                         * appended earlier in this sweep of this
+                         * block, so it dominates the match and its
+                         * live range stays local to the block. */
+                        int dominates = cand->block == b;
                         if (!dominates || cand->dest == dest)
                             continue;
                         if (count_definitions_of(function, cand->dest) != 1)
