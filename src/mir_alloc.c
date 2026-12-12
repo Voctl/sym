@@ -779,52 +779,10 @@ static int is_move_pair(const MirFunctionInterference *graph, int left, int righ
     }
     return 0;
 }
-static int move_connected(const MirFunctionInterference *graph, int left, int right){
-    if (!graph)
+static int move_connected_dsu(const int *parent, int parent_size, int left, int right){
+    if (!parent || left < 0 || right < 0 || left >= parent_size || right >= parent_size)
         return 0;
-    if (is_move_pair(graph, left, right))
-        return 1;
-    size_t capacity = graph->move_count * 2 + 2;
-    int *visited = malloc(capacity * sizeof(*visited));
-    int *stack = malloc(capacity * sizeof(*stack));
-    if (!visited || !stack){
-        free(visited);
-        free(stack);
-        return 0;
-    }
-    size_t visited_count = 0;
-    size_t stack_count = 0;
-    int found = 0;
-    stack[stack_count++] = left;
-    visited[visited_count++] = left;
-    while (stack_count && !found){
-        int current = stack[--stack_count];
-        for (size_t i = 0; i < graph->move_count; i++){
-            int other = -1;
-            if (graph->moves[i].destination == current)
-                other = graph->moves[i].source;
-            else if (graph->moves[i].source == current)
-                other = graph->moves[i].destination;
-            if (other < 0)
-                continue;
-            if (other == right){
-                found = 1;
-                break;
-            }
-            int seen = 0;
-            for (size_t v = 0; v < visited_count; v++){
-                if (visited[v] == other)
-                    seen = 1;
-            }
-            if (!seen && visited_count < capacity){
-                visited[visited_count++] = other;
-                stack[stack_count++] = other;
-            }
-        }
-    }
-    free(visited);
-    free(stack);
-    return found;
+    return dsu_find((int *)parent, left) == dsu_find((int *)parent, right);
 }
 MirAllocStatus mir_allocation_validate(const MirModule *module, const MirRegisterPool *pool, const MirAllocation *allocation){
     if (!module)
@@ -860,6 +818,33 @@ MirAllocStatus mir_allocation_validate(const MirModule *module, const MirRegiste
         const MirFunctionAllocation *fn_alloc = &allocation->functions[f];
         const MirFunctionLiveness *fn_live = &live->functions[f];
         const MirFunctionInterference *fn_graph = &graph->functions[f];
+        int *move_parent = NULL;
+        int move_parent_size = 0;
+        if (fn_graph->move_count){
+            int max_vreg = -1;
+            for (size_t r = 0; r < fn_live->register_count; r++){
+                if (fn_live->registers[r].vreg > max_vreg)
+                    max_vreg = fn_live->registers[r].vreg;
+            }
+            if (max_vreg >= 0){
+                move_parent_size = max_vreg + 1;
+                move_parent = malloc((size_t)move_parent_size * sizeof(*move_parent));
+                if (move_parent){
+                    for (int v = 0; v < move_parent_size; v++)
+                        move_parent[v] = v;
+                    for (size_t m = 0; m < fn_graph->move_count; m++){
+                        int dest = fn_graph->moves[m].destination;
+                        int source = fn_graph->moves[m].source;
+                        if (dest >= 0 && dest < move_parent_size && source >= 0 && source < move_parent_size){
+                            int dest_root = dsu_find(move_parent, dest);
+                            int source_root = dsu_find(move_parent, source);
+                            if (dest_root != source_root)
+                                move_parent[dest_root] = source_root;
+                        }
+                    }
+                }
+            }
+        }
         if (fn_alloc->function_id != function->id){
             status = MIR_ALLOC_INVALID_ALLOCATION;
             break;
@@ -875,6 +860,7 @@ MirAllocStatus mir_allocation_validate(const MirModule *module, const MirRegiste
             free(kinds);
             free(starts);
             free(ends);
+            free(move_parent);
             status = MIR_ALLOC_OUT_OF_MEMORY;
             break;
         }
@@ -938,7 +924,7 @@ MirAllocStatus mir_allocation_validate(const MirModule *module, const MirRegiste
                     continue;
                 if (left->location == MIR_LOCATION_REGISTER && right->location == MIR_LOCATION_REGISTER &&
                     left->physical_register == right->physical_register &&
-                    !move_connected(fn_graph, left->vreg, right->vreg)){
+                    !(move_connected_dsu(move_parent, move_parent_size, left->vreg, right->vreg) || is_move_pair(fn_graph, left->vreg, right->vreg))){
                     /* Move counterparts may share a register even
                      * though their segments touch at the copy; the
                      * interference-edge check below still applies. */
@@ -969,6 +955,7 @@ MirAllocStatus mir_allocation_validate(const MirModule *module, const MirRegiste
         free(kinds);
         free(starts);
         free(ends);
+        free(move_parent);
     }
     mir_liveness_free(live);
     mir_interference_free(graph);
