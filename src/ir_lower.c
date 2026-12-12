@@ -66,6 +66,9 @@ typedef struct {
     int hidden_result_id;
     int next_agg;
     int next_label;
+    int loop_break_labels[128];
+    int loop_continue_labels[128];
+    int loop_depth;
     int next_variable_id;
     int result_temp;
     int function_id;
@@ -3229,13 +3232,83 @@ static void lower_stmt(Lowerer *ctx, const Stmt *stmt){
         emit_branch(ctx, condition, label_body);
         emit_jump(ctx, label_exit);
         emit_label(ctx, label_body);
+        if (ctx->loop_depth >= 128){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        ctx->loop_break_labels[ctx->loop_depth] = label_exit;
+        ctx->loop_continue_labels[ctx->loop_depth] = label_condition;
+        ctx->loop_depth++;
         lower_stmt(ctx, stmt->as.while_statement.body);
+        ctx->loop_depth--;
         if (ctx->status != IR_LOWER_OK)
             return;
         emit_jump(ctx, label_condition);
         emit_label(ctx, label_exit);
         return;
     }
+    case STMT_FOR: {
+        int label_condition = new_label(ctx);
+        int label_body = new_label(ctx);
+        int label_step = new_label(ctx);
+        int label_exit = new_label(ctx);
+        if (label_condition < 0 || label_body < 0 || label_step < 0 || label_exit < 0)
+            return;
+        if (ctx->loop_depth >= 128){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        scope_enter(ctx);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        emit_const_kind(ctx, ctx->result_temp, temp_kind_of(ctx, ctx->result_temp));
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        if (stmt->as.for_statement.init)
+            lower_stmt(ctx, stmt->as.for_statement.init);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        emit_label(ctx, label_condition);
+        if (stmt->as.for_statement.condition){
+            int condition = -1;
+            lower_expr(ctx, stmt->as.for_statement.condition, &condition);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+            emit_branch(ctx, condition, label_body);
+            emit_jump(ctx, label_exit);
+        }
+        emit_label(ctx, label_body);
+        ctx->loop_break_labels[ctx->loop_depth] = label_exit;
+        ctx->loop_continue_labels[ctx->loop_depth] = label_step;
+        ctx->loop_depth++;
+        lower_stmt(ctx, stmt->as.for_statement.body);
+        ctx->loop_depth--;
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        emit_label(ctx, label_step);
+        if (stmt->as.for_statement.step)
+            lower_stmt(ctx, stmt->as.for_statement.step);
+        if (ctx->status != IR_LOWER_OK)
+            return;
+        emit_jump(ctx, label_condition);
+        emit_label(ctx, label_exit);
+        scope_exit(ctx);
+        return;
+    }
+    case STMT_BREAK:
+        if (ctx->loop_depth <= 0){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        emit_jump(ctx, ctx->loop_break_labels[ctx->loop_depth - 1]);
+        return;
+    case STMT_CONTINUE:
+        if (ctx->loop_depth <= 0){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        emit_jump(ctx, ctx->loop_continue_labels[ctx->loop_depth - 1]);
+        return;
     case STMT_EXTERN: {
         if (!stmt->as.function.name || !stmt->as.function.name[0]){
             ctx->status = IR_LOWER_INVALID_AST;

@@ -39,6 +39,7 @@ typedef struct {
     int in_function;
     int typed;
     int function_depth;
+    int loop_depth;
     TypeDiagnostic *diag;
 } Checker;
 static void diag_expr(Checker *checker, TypecheckStatus status, const Expr *expr, SymTypeRef expected, SymTypeRef actual){
@@ -1378,6 +1379,7 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
         const char *saved_function = checker->current_function;
         int saved_in_function = checker->in_function;
         int saved_typed = checker->typed;
+        int saved_loop_depth = checker->loop_depth;
         int fn_typed = checker->typed || !sym_type_ref_is_invalid(stmt->as.function.return_type);
         for (size_t pi = 0; pi < count && !fn_typed; pi++){
             if (stmt->as.function.parameter_types && !sym_type_ref_is_invalid(stmt->as.function.parameter_types[pi]))
@@ -1387,12 +1389,14 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
         checker->current_function = stmt->as.function.name;
         checker->in_function = 1;
         checker->typed = fn_typed;
+        checker->loop_depth = 0;
         checker->function_depth++;
         if (!var_scope_enter(checker)){
             checker->current_return = saved_return;
             checker->current_function = saved_function;
             checker->in_function = saved_in_function;
             checker->typed = saved_typed;
+            checker->loop_depth = saved_loop_depth;
             checker->function_depth = saved_depth;
             diag_stmt(checker, TYPECHECK_OUT_OF_MEMORY, stmt, scalar_ref(SYM_TYPE_INVALID), scalar_ref(SYM_TYPE_INVALID));
             return TYPECHECK_OUT_OF_MEMORY;
@@ -1413,6 +1417,7 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
         checker->current_function = saved_function;
         checker->in_function = saved_in_function;
         checker->typed = saved_typed;
+        checker->loop_depth = saved_loop_depth;
         checker->function_depth = saved_depth;
         return status;
     }
@@ -1445,8 +1450,43 @@ static TypecheckStatus check_stmt(Checker *checker, const Stmt *stmt){
             diag_expr(checker, TYPECHECK_TYPE_MISMATCH, stmt->as.while_statement.condition, scalar_ref(SYM_TYPE_BOOL), type);
             return TYPECHECK_TYPE_MISMATCH;
         }
-        return check_stmt(checker, stmt->as.while_statement.body);
+        checker->loop_depth++;
+        status = check_stmt(checker, stmt->as.while_statement.body);
+        checker->loop_depth--;
+        return status;
     }
+    case STMT_FOR: {
+        if (!var_scope_enter(checker))
+            return TYPECHECK_OUT_OF_MEMORY;
+        TypecheckStatus status = TYPECHECK_OK;
+        if (stmt->as.for_statement.init)
+            status = check_stmt(checker, stmt->as.for_statement.init);
+        if (status == TYPECHECK_OK && stmt->as.for_statement.condition){
+            SymTypeRef type = invalid_ref();
+            int literal = 0;
+            status = check_expr(checker, stmt->as.for_statement.condition, &type, &literal);
+            if (status == TYPECHECK_OK && checker->typed && !ref_is(type, SYM_TYPE_BOOL)){
+                diag_expr(checker, TYPECHECK_TYPE_MISMATCH, stmt->as.for_statement.condition, scalar_ref(SYM_TYPE_BOOL), type);
+                status = TYPECHECK_TYPE_MISMATCH;
+            }
+        }
+        if (status == TYPECHECK_OK){
+            checker->loop_depth++;
+            status = check_stmt(checker, stmt->as.for_statement.body);
+            checker->loop_depth--;
+        }
+        if (status == TYPECHECK_OK && stmt->as.for_statement.step)
+            status = check_stmt(checker, stmt->as.for_statement.step);
+        var_scope_exit(checker);
+        return status;
+    }
+    case STMT_BREAK:
+    case STMT_CONTINUE:
+        if (checker->loop_depth <= 0){
+            diag_stmt(checker, TYPECHECK_INVALID_EXPRESSION, stmt, invalid_ref(), invalid_ref());
+            return TYPECHECK_INVALID_EXPRESSION;
+        }
+        return TYPECHECK_OK;
     case STMT_ASSIGN: {
         if (!stmt->as.assign.name || !stmt->as.assign.name[0] || !stmt->as.assign.value){
             diag_stmt(checker, TYPECHECK_INVALID_EXPRESSION, stmt, invalid_ref(), invalid_ref());

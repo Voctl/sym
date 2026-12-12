@@ -1506,6 +1506,10 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
             if (++loop_iterations > MAX_LOOP_ITERATIONS)
                 return EVAL_LOOP_LIMIT;
             status = eval_statement_node(stmt->as.while_statement.body, env, &last, depth + 1);
+            if (status == EVAL_BREAK)
+                break;
+            if (status == EVAL_CONTINUE)
+                continue;
             if (status == EVAL_RETURN){
                 *result = last;
                 return status;
@@ -1513,6 +1517,66 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
             if (status != EVAL_OK)
                 return status;
         }
+        *result = last;
+        return EVAL_OK;
+    }
+    case STMT_BREAK:
+        *result = 0.0;
+        return EVAL_BREAK;
+    case STMT_CONTINUE:
+        *result = 0.0;
+        return EVAL_CONTINUE;
+    case STMT_FOR: {
+        Environment local;
+        environment_init_scope(&local, env);
+        double last = 0.0;
+        EvalStatus status = EVAL_OK;
+        if (stmt->as.for_statement.init){
+            status = eval_statement_node(stmt->as.for_statement.init, &local, &last, depth + 1);
+            if (status != EVAL_OK && status != EVAL_BREAK && status != EVAL_CONTINUE){
+                environment_free(&local);
+                return status;
+            }
+            if (status == EVAL_BREAK || status == EVAL_CONTINUE)
+                status = EVAL_OK;
+        }
+        for (;;){
+            if (stmt->as.for_statement.condition){
+                double condition = 0.0;
+                status = eval_node(stmt->as.for_statement.condition, &local, &condition, depth + 1);
+                if (status != EVAL_OK){
+                    environment_free(&local);
+                    return status;
+                }
+                if (condition == 0.0)
+                    break;
+            }
+            if (++loop_iterations > MAX_LOOP_ITERATIONS){
+                environment_free(&local);
+                return EVAL_LOOP_LIMIT;
+            }
+            status = eval_statement_node(stmt->as.for_statement.body, &local, &last, depth + 1);
+            if (status == EVAL_BREAK){
+                status = EVAL_OK;
+                break;
+            }
+            if (status != EVAL_OK && status != EVAL_CONTINUE){
+                environment_free(&local);
+                return status;
+            }
+            if (stmt->as.for_statement.step){
+                status = eval_statement_node(stmt->as.for_statement.step, &local, &last, depth + 1);
+                if (status == EVAL_BREAK){
+                    status = EVAL_OK;
+                    break;
+                }
+                if (status != EVAL_OK && status != EVAL_CONTINUE){
+                    environment_free(&local);
+                    return status;
+                }
+            }
+        }
+        environment_free(&local);
         *result = last;
         return EVAL_OK;
     }

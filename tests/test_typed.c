@@ -230,6 +230,14 @@ static void test_typed_execution(void){
     check_typecheck("{ let c: char = 'a'; c + 1 }", TYPECHECK_OK);
     check_typecheck("{ let p: *char = null; let s: *const char = p; s }", TYPECHECK_OK);
     check_three("fn add(a: i64, b: i64) -> i64 { return a + b; } { let f = add; f(20, 22) }", 42);
+    check_three("{ let t: i64 = 0; for (let i: i64 = 0; i < 5; i = i + 1) { t = t + i; } t }", 10);
+    check_three("{ let t: i64 = 0; for (let i: i64 = 0; i < 10; i = i + 1) { if (i == 3) { continue; } if (i == 8) { break; } t = t + i; } t }", 25);
+    check_three("{ let t: i64 = 0; let j: i64 = 0; while (j < 10) { j = j + 1; if (j == 2) { continue; } if (j == 5) { break; } t = t + 1; } t }", 3);
+    check_three("{ let t: i64 = 0; for (let i: i64 = 0; i < 3; i = i + 1) { for (let j: i64 = 0; j < 3; j = j + 1) { if (j == 1) { break; } t = t + 1; } } t }", 3);
+    check_three("{ let n: i64 = 0; for (;;) { n = n + 1; if (n == 4) { break; } } n }", 4);
+    check_typecheck("{ break; }", TYPECHECK_INVALID_EXPRESSION);
+    check_typecheck("{ continue; }", TYPECHECK_INVALID_EXPRESSION);
+    check_typecheck("fn f() -> i64 { while (true) { fn g() -> i64 { break; } } return 0; }", TYPECHECK_INVALID_EXPRESSION);
     check_three("{ let b: *u8 = alloc(4); b[0] = 65; b[1] = 66; to_i64(b[0]) + to_i64(b[1]) }", 131);
     check_three("struct P { x: i64, y: i64 } { let p: *P = alloc(16); p.x = 20; p.y = 22; free(p); p.x + p.y }", 42);
     check_three("{ let b: *u8 = alloc(0); if (b == null) { 42 } else { 0 } }", 42);

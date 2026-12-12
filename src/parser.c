@@ -1192,6 +1192,83 @@ static Stmt *parse_while(Parser *parser, Token token){
     return stmt;
 }
 
+static int for_clause_kind_ok(const Stmt *stmt){
+    return !stmt || stmt->kind == STMT_LET || stmt->kind == STMT_EXPRESSION ||
+           stmt->kind == STMT_ASSIGN || stmt->kind == STMT_ASSIGN_INDEX ||
+           stmt->kind == STMT_ASSIGN_DEREF || stmt->kind == STMT_ASSIGN_FIELD;
+}
+/* For statement: for (init; cond; step) block. The init is a let,
+ * assignment, or expression statement (its own semicolon is the
+ * separator) or empty; an empty condition means true; the step
+ * is an assignment/expression statement or empty. */
+static Stmt *parse_for(Parser *parser, Token token){
+    Stmt *init = NULL;
+    Expr *condition = NULL;
+    Stmt *step = NULL;
+    Stmt *body = NULL;
+    if (!match(parser, TOKEN_LPAREN)){
+        set_error_expected(parser, "'('");
+        return NULL;
+    }
+    if (match(parser, TOKEN_SEMICOLON)){
+        init = NULL;
+    } else {
+        init = parser_parse_statement(parser);
+        if (!init)
+            return NULL;
+        if (!for_clause_kind_ok(init)){
+            set_error_expected(parser, "for initializer");
+            goto fail;
+        }
+    }
+    if (match(parser, TOKEN_SEMICOLON)){
+        condition = NULL;
+    } else {
+        condition = parser_parse_expression(parser);
+        if (!condition)
+            goto fail;
+        if (!match(parser, TOKEN_SEMICOLON)){
+            set_error_expected(parser, "';'");
+            goto fail;
+        }
+    }
+    if (check(parser, TOKEN_RPAREN)){
+        step = NULL;
+    } else {
+        step = parser_parse_statement(parser);
+        if (!step)
+            goto fail;
+        if (!for_clause_kind_ok(step)){
+            set_error_expected(parser, "for step");
+            goto fail;
+        }
+    }
+    if (!match(parser, TOKEN_RPAREN)){
+        set_error_expected(parser, "')'");
+        goto fail;
+    }
+    if (!check(parser, TOKEN_LBRACE)){
+        set_error_expected(parser, "'{'");
+        goto fail;
+    }
+    body = parse_block(parser);
+    if (!body)
+        goto fail;
+    {
+        Stmt *stmt = located_stmt(stmt_for(init, condition, step, body), token);
+        if (!stmt)
+            goto fail;
+        match(parser, TOKEN_SEMICOLON);
+        return stmt;
+    }
+fail:
+    stmt_free(init);
+    expr_free(condition);
+    stmt_free(step);
+    stmt_free(body);
+    return NULL;
+}
+
 /* Return statement: return [expression]; TOKEN_RETURN already consumed */
 static Stmt *parse_return(Parser *parser, Token token){
     Expr *value = NULL;
@@ -1221,6 +1298,25 @@ Stmt *parser_parse_statement(Parser *parser){
         Token token = parser->current;
         advance(parser);
         return parse_while(parser, token);
+    }
+    if (check(parser, TOKEN_FOR)){
+        Token token = parser->current;
+        advance(parser);
+        return parse_for(parser, token);
+    }
+    if (check(parser, TOKEN_BREAK)){
+        Token token = parser->current;
+        advance(parser);
+        Stmt *stmt = located_stmt(stmt_break(), token);
+        match(parser, TOKEN_SEMICOLON);
+        return stmt;
+    }
+    if (check(parser, TOKEN_CONTINUE)){
+        Token token = parser->current;
+        advance(parser);
+        Stmt *stmt = located_stmt(stmt_continue(), token);
+        match(parser, TOKEN_SEMICOLON);
+        return stmt;
     }
     if (check(parser, TOKEN_IF)){
         Token token = parser->current;

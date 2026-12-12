@@ -369,6 +369,31 @@ Stmt *stmt_while(Expr *condition, Stmt *body){
     stmt->as.while_statement.body = body;
     return stmt;
 }
+Stmt *stmt_for(Stmt *init, Expr *condition, Stmt *step, Stmt *body){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->kind = STMT_FOR;
+    stmt->as.for_statement.init = init;
+    stmt->as.for_statement.condition = condition;
+    stmt->as.for_statement.step = step;
+    stmt->as.for_statement.body = body;
+    return stmt;
+}
+Stmt *stmt_break(void){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->kind = STMT_BREAK;
+    return stmt;
+}
+Stmt *stmt_continue(void){
+    Stmt *stmt = calloc(1, sizeof(*stmt));
+    if (!stmt)
+        return NULL;
+    stmt->kind = STMT_CONTINUE;
+    return stmt;
+}
 Stmt *stmt_return(Expr *value){
     Stmt *stmt = calloc(1, sizeof(*stmt));
     if (!stmt)
@@ -412,6 +437,15 @@ void stmt_free(Stmt *stmt){
         expr_free(stmt->as.if_statement.condition);
         stmt_free(stmt->as.if_statement.then_branch);
         stmt_free(stmt->as.if_statement.else_branch);
+        break;
+    case STMT_FOR:
+        stmt_free(stmt->as.for_statement.init);
+        expr_free(stmt->as.for_statement.condition);
+        stmt_free(stmt->as.for_statement.step);
+        stmt_free(stmt->as.for_statement.body);
+        break;
+    case STMT_BREAK:
+    case STMT_CONTINUE:
         break;
     case STMT_ASSIGN_DEREF:
         expr_free(stmt->as.assign_deref.pointer);

@@ -169,10 +169,15 @@ conventions coincide for scalars); aggregate signatures must
 match their convention exactly.
 
 Control flow consists of `if` with an optional `else` (including
-`else if` chains), `while`, and `return`. There is no `for` loop
-and no `break` or `continue` yet; both are candidates for later
-increments, and adding them requires defining their interaction
-with the loop budget described below. Blocks introduce scopes.
+`else if` chains), `while`, `for`, `break`, `continue`, and
+`return`. A `for` loop is `for (init; condition; step) block`
+where each clause may be empty (an empty condition is true); the
+initializer may be a `let` scoped to the loop, an assignment, or
+an expression statement, and the step runs after every
+iteration, including after `continue`. `break` and `continue`
+apply to the innermost enclosing loop and are errors outside
+one (a nested function resets the loop context). Loops share
+the iteration budget described below. Blocks introduce scopes.
 `let` declares a variable in the current scope; assignment
 (`x = expr;`) resolves to the nearest enclosing binding and is an
 error if none exists. Shadowing in an inner block is legal and

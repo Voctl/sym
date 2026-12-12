@@ -59,7 +59,10 @@ typedef enum {
     // conditional things
     TOKEN_IF,       /* if */
     TOKEN_ELSE,     /* else */
-    TOKEN_WHILE,    /* while */
+    TOKEN_WHILE,
+    TOKEN_FOR,
+    TOKEN_BREAK,
+    TOKEN_CONTINUE,    /* while */
     TOKEN_TRUE,     /* true */
     TOKEN_FALSE,    /* false */
 

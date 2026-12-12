@@ -355,6 +355,18 @@ static void test_function_pointers(void){
     snprintf(source, sizeof(source), "%sfn main() -> i32 { if (fp_apply_d(dbl, 21.0) != 42.0) { return 6; } let p: P = P { x: 20, y: 22 }; if (fp_sum_via(add, p) != 42) { return 7; } let r: P = fp_make_via(add, 20, 22); if (r.x != 42 || r.y != 21) { return 8; } return 0; }", decls);
     compile_extern_exit(compiler, lib_obj, "sym_driver_fp_agg.sym", source, 0);
 }
+static void test_for_loops(void){
+    const char *compiler = find_compiler();
+    assert(compiler != NULL);
+    compile_and_exit(compiler, "sym_driver_for_basic.sym",
+        "fn main() -> i32 { let total: i64 = 0; for (let i: i64 = 0; i < 10; i = i + 1) { if (i == 3) { continue; } if (i == 8) { break; } total = total + i; } if (total != 25) { return 1; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_for_nested.sym",
+        "fn main() -> i32 { let t: i64 = 0; for (let i: i64 = 0; i < 4; i = i + 1) { for (let j: i64 = 0; j < 4; j = j + 1) { if (j == 2) { break; } t = t + 1; } } if (t != 8) { return 1; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_for_empty.sym",
+        "fn main() -> i32 { let n: i64 = 0; for (;;) { n = n + 1; if (n == 4) { break; } } if (n != 4) { return 1; } let k: i64 = 0; for (; k < 3; k = k + 1) { n = n + 1; } if (n != 7) { return 2; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_break_nested_fn.sym",
+        "fn main() -> i32 { let n: i64 = 0; fn inc(x: i64) -> i64 { return x + 1; } for (let i: i64 = 0; i < 3; i = i + 1) { n = inc(n); } if (n != 3) { return 1; } return 0; }", 0);
+}
 static void test_alloc(void){
     const char *compiler = find_compiler();
     assert(compiler != NULL);
@@ -566,6 +578,7 @@ int main(void){
     test_function_pointers();
     test_strings();
     test_alloc();
+    test_for_loops();
     test_layout_matches_c();
     test_object_only_and_dumps();
     test_io_program();

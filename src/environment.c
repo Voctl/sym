@@ -456,6 +456,52 @@ static Stmt *clone_stmt(const Stmt *stmt){
         }
         break;
     }
+    case STMT_FOR: {
+        Stmt *init = NULL;
+        Expr *condition = NULL;
+        Stmt *step = NULL;
+        if (stmt->as.for_statement.init){
+            init = clone_stmt(stmt->as.for_statement.init);
+            if (!init)
+                return NULL;
+        }
+        if (stmt->as.for_statement.condition){
+            condition = clone_expr(stmt->as.for_statement.condition);
+            if (!condition){
+                stmt_free(init);
+                return NULL;
+            }
+        }
+        if (stmt->as.for_statement.step){
+            step = clone_stmt(stmt->as.for_statement.step);
+            if (!step){
+                stmt_free(init);
+                expr_free(condition);
+                return NULL;
+            }
+        }
+        Stmt *body = clone_stmt(stmt->as.for_statement.body);
+        if (!body){
+            stmt_free(init);
+            expr_free(condition);
+            stmt_free(step);
+            return NULL;
+        }
+        copy = stmt_for(init, condition, step, body);
+        if (!copy){
+            stmt_free(init);
+            expr_free(condition);
+            stmt_free(step);
+            stmt_free(body);
+        }
+        break;
+    }
+    case STMT_BREAK:
+        copy = stmt_break();
+        break;
+    case STMT_CONTINUE:
+        copy = stmt_continue();
+        break;
     case STMT_RETURN: {
         Expr *value = NULL;
         if (stmt->as.return_statement.value){

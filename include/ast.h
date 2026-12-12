@@ -83,7 +83,10 @@ typedef enum {
     STMT_ASSIGN_INDEX,
     STMT_ASSIGN_FIELD,
     STMT_WHILE,
-    STMT_RETURN
+    STMT_RETURN,
+    STMT_FOR,
+    STMT_BREAK,
+    STMT_CONTINUE
 } StmtKind;
 typedef struct Stmt Stmt;
 struct Stmt {
@@ -143,6 +146,7 @@ struct Stmt {
             Expr *condition;
             Stmt *body;
         } while_statement;
+        struct { Stmt *init; Expr *condition; Stmt *step; Stmt *body; } for_statement;
         struct {
             Expr *value;
         } return_statement;
@@ -176,5 +180,8 @@ Stmt *stmt_assign_field(Expr *base, const char *field, size_t field_length, Expr
 Stmt *stmt_aggregate_decl(const char *name, size_t length, int nominal_id, int is_union, int is_enum, SymType underlying);
 Stmt *stmt_while(Expr *condition, Stmt *body);
 Stmt *stmt_return(Expr *value);
+Stmt *stmt_for(Stmt *init, Expr *condition, Stmt *step, Stmt *body);
+Stmt *stmt_break(void);
+Stmt *stmt_continue(void);
 void stmt_free(Stmt *stmt);
 #endif

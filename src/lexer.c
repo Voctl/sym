@@ -118,6 +118,12 @@ static TokenKind identifier_type(const char *start, size_t length){
         return TOKEN_ELSE;
     if (length == 5 && memcmp(start, "while", 5) == 0)
         return TOKEN_WHILE;
+    if (length == 3 && memcmp(start, "for", 3) == 0)
+        return TOKEN_FOR;
+    if (length == 5 && memcmp(start, "break", 5) == 0)
+        return TOKEN_BREAK;
+    if (length == 8 && memcmp(start, "continue", 8) == 0)
+        return TOKEN_CONTINUE;
     if (length == 4 && memcmp(start, "true", 4) == 0)
         return TOKEN_TRUE;
     if (length == 5 && memcmp(start, "false", 5) == 0)

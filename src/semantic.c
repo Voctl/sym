@@ -294,6 +294,24 @@ static SemanticStatus analyze_stmt(const Stmt *stmt, Environment *scope, int in_
             return status;
         return analyze_stmt(stmt->as.while_statement.body, scope, in_function, diag, function_name);
     }
+    case STMT_FOR: {
+        Environment local;
+        environment_init_scope(&local, scope);
+        SemanticStatus status = SEMANTIC_OK;
+        if (stmt->as.for_statement.init)
+            status = analyze_stmt(stmt->as.for_statement.init, &local, in_function, diag, function_name);
+        if (status == SEMANTIC_OK && stmt->as.for_statement.condition)
+            status = analyze_expr(stmt->as.for_statement.condition, &local, diag, function_name);
+        if (status == SEMANTIC_OK)
+            status = analyze_stmt(stmt->as.for_statement.body, &local, in_function, diag, function_name);
+        if (status == SEMANTIC_OK && stmt->as.for_statement.step)
+            status = analyze_stmt(stmt->as.for_statement.step, &local, in_function, diag, function_name);
+        environment_free(&local);
+        return status;
+    }
+    case STMT_BREAK:
+    case STMT_CONTINUE:
+        return SEMANTIC_OK;
     case STMT_RETURN: {
         if (!in_function){
             diag_set_stmt(diag, SEMANTIC_INVALID_RETURN, stmt, function_name);

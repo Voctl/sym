@@ -183,6 +183,13 @@ interpreters. One-byte integer pointer indexing (`*i8`, `*u8`,
 which also fixed word-store clobbering of narrow struct
 fields. `bool` fields keep their documented word deviation.
 
+## Done: for loops, break, and continue (Task 34)
+
+C-shaped `for (init; cond; step)` with a loop-scoped initializer
+variable, empty clauses allowed, and `break`/`continue` bound to
+the innermost loop in all four execution paths; breaking a loop
+from inside a nested function is a checker error.
+
 ## Next: C library examples
 
 A sym program calling a libc function that takes a struct by
