@@ -12,6 +12,8 @@
 #include "mir_interpreter.h"
 #include "mir_ssa.h"
 #include "mir_validate.h"
+#include "mir_liveness.h"
+#include "mir_interference.h"
 static MirModule *make_mir(const char *source){
     Lexer lexer;
     Parser parser;
@@ -77,6 +79,50 @@ static void test_other_control_flow(void){
     check_ssa("{ let x = 1; { x = 2 }; x }", 2, 0);
     check_ssa("{ let x = 10; let y = 20; x + y * 2 }", 50, 0);
 }
+static int set_contains(const int *values, size_t count, int value){
+    for (size_t i = 0; i < count; i++){
+        if (values[i] == value)
+            return 1;
+    }
+    return 0;
+}
+static void test_liveness_phi_edges(void){
+    MirModule *mir = make_mir("{ let i = 0; let acc = 0; while (i < 5) { acc = acc + i; i = i + 1 } acc }");
+    assert(mir_ssa_build(mir) == MIR_SSA_OK);
+    MirLiveness *live = NULL;
+    assert(mir_liveness_analyze(mir, &live) == MIR_LIVENESS_OK);
+    const MirFunction *function = &mir->functions[0];
+    const MirFunctionLiveness *fn_live = &live->functions[0];
+    int checked_phis = 0;
+    for (size_t b = 0; b < function->block_count; b++){
+        const MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count; i++){
+            const MirInstruction *phi = &block->instructions[i];
+            if (phi->op != MIR_PHI)
+                continue;
+            checked_phis++;
+            const MirRegisterLiveness *dest = NULL;
+            for (size_t r = 0; r < fn_live->register_count; r++){
+                if (fn_live->registers[r].vreg == phi->destination)
+                    dest = &fn_live->registers[r];
+            }
+            assert(dest != NULL && dest->has_definition && dest->segment_count > 0);
+            for (size_t a = 0; a < phi->argument_count; a++){
+                int pred = block->predecessor_ids[a];
+                assert(pred >= 0 && (size_t)pred < fn_live->block_count);
+                const MirRegisterSet *live_out = &fn_live->blocks[pred].live_out;
+                assert(set_contains(live_out->registers, live_out->register_count, phi->arguments[a]));
+            }
+        }
+    }
+    assert(checked_phis >= 2);
+    mir_liveness_free(live);
+    MirInterference *graph = NULL;
+    assert(mir_interference_build(mir, &graph) == MIR_INTERFERE_OK);
+    assert(graph != NULL && graph->function_count == mir->function_count);
+    mir_interference_free(graph);
+    mir_module_free(mir);
+}
 static void test_invalid_input(void){
     assert(mir_ssa_build(NULL) == MIR_SSA_INVALID_MODULE);
     assert(mir_ssa_validate(NULL) == MIR_SSA_INVALID_MODULE);
@@ -89,6 +135,7 @@ int main(void){
     test_loop_carried_phi();
     test_parameter_seed();
     test_other_control_flow();
+    test_liveness_phi_edges();
     test_invalid_input();
     puts("mir ssa tests passed");
     return 0;
