@@ -548,6 +548,7 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
             status = emit_rm(ctx, op0->reg, op1, 0, 0);
         return status;
     }
+    case X86_MUL:
     case X86_IDIV:
     case X86_NEG:
     case X86_NOT: {
@@ -555,7 +556,7 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
             return X86_EMIT_INVALID_INSTRUCTION;
         if (op0->kind == X86_OPERAND_IMMEDIATE || op0->kind == X86_OPERAND_LABEL)
             return X86_EMIT_INVALID_OPERAND;
-        int digit = instruction->op == X86_IDIV ? 7 : instruction->op == X86_NEG ? 3 : 2;
+        int digit = instruction->op == X86_MUL ? 4 : instruction->op == X86_IDIV ? 7 : instruction->op == X86_NEG ? 3 : 2;
         X86EmitStatus status = emit_rex(ctx, op0->width_bits == 64, (X86Reg)-1, op0, 0);
         if (status == X86_EMIT_OK)
             status = emit_byte(ctx, 0xF7);
@@ -569,6 +570,26 @@ static X86EmitStatus encode_instruction(EmitCtx *ctx, const X86MachineFunction *
                 status = X86_EMIT_INVALID_OPERAND;
             }
         }
+        return status;
+    }
+    case X86_SHL:
+    case X86_SHR:
+    case X86_SAR: {
+        if (instruction->operand_count != 2)
+            return X86_EMIT_INVALID_INSTRUCTION;
+        if (op0->kind == X86_OPERAND_IMMEDIATE || op0->kind == X86_OPERAND_LABEL ||
+            op1->kind != X86_OPERAND_IMMEDIATE)
+            return X86_EMIT_INVALID_OPERAND;
+        int digit = instruction->op == X86_SHL ? 4 : instruction->op == X86_SHR ? 5 : 7;
+        X86EmitStatus status = emit_rex(ctx, op0->width_bits == 64, (X86Reg)-1, op0, 0);
+        if (status == X86_EMIT_OK)
+            status = emit_byte(ctx, 0xC1);
+        if (status == X86_EMIT_OK && op0->kind == X86_OPERAND_REGISTER)
+            status = emit_modrm(ctx, 3, digit, reg_encoding(op0->reg));
+        else if (status == X86_EMIT_OK)
+            status = X86_EMIT_INVALID_OPERAND;
+        if (status == X86_EMIT_OK)
+            status = emit_byte(ctx, (uint8_t)(op1->immediate & 0xFF));
         return status;
     }
     case X86_CQO:

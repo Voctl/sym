@@ -20,6 +20,10 @@ const char *x86_mnemonic_name(X86Mnemonic op){
     case X86_ADD: return "add";
     case X86_SUB: return "sub";
     case X86_IMUL: return "imul";
+    case X86_MUL: return "mul";
+    case X86_SHL: return "shl";
+    case X86_SHR: return "shr";
+    case X86_SAR: return "sar";
     case X86_IDIV: return "idiv";
     case X86_CQO: return "cqo";
     case X86_NEG: return "neg";
@@ -315,8 +319,16 @@ static X86MachineStatus validate_instruction(const X86MachineModule *module, con
         if (instruction->operands[0].kind == X86_OPERAND_IMMEDIATE || instruction->operands[0].kind == X86_OPERAND_LABEL)
             return X86_MACHINE_INVALID_OPERAND;
         return X86_MACHINE_OK;
+    case X86_MUL:
     case X86_IDIV:
         if (instruction->operand_count != 1 || instruction->operands[0].kind == X86_OPERAND_IMMEDIATE)
+            return X86_MACHINE_INVALID_OPERAND;
+        return X86_MACHINE_OK;
+    case X86_SHL:
+    case X86_SHR:
+    case X86_SAR:
+        if (instruction->operand_count != 2 || instruction->operands[0].kind == X86_OPERAND_IMMEDIATE ||
+            instruction->operands[1].kind != X86_OPERAND_IMMEDIATE)
             return X86_MACHINE_INVALID_OPERAND;
         return X86_MACHINE_OK;
     case X86_PUSH:
