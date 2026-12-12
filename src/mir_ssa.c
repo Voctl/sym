@@ -757,9 +757,25 @@ static int cse_is_two_source(MirOp op){
         return 0;
     }
 }
+static int compute_max_vreg(const MirFunction *function);
 static MirSsaStatus ssa_cse_and_dce(SsaFunction *ctx){
     MirFunction *function = ctx->function;
     size_t n = function->block_count;
+    int max_vreg = compute_max_vreg(function);
+    size_t *def_counts = NULL;
+    if (max_vreg >= 0){
+        def_counts = calloc((size_t)max_vreg + 1, sizeof(*def_counts));
+        if (!def_counts)
+            return MIR_SSA_OUT_OF_MEMORY;
+        for (size_t b = 0; b < n; b++){
+            const MirBasicBlock *block = &function->blocks[b];
+            for (size_t i = 0; i < block->instruction_count; i++){
+                int dest = block->instructions[i].destination;
+                if (dest >= 0 && dest <= max_vreg)
+                    def_counts[dest]++;
+            }
+        }
+    }
     int changed = 1;
     while (changed){
         changed = 0;
@@ -776,13 +792,13 @@ static MirSsaStatus ssa_cse_and_dce(SsaFunction *ctx){
                 if (!cse_is_pure(instruction->op) || instruction->destination < 0)
                     continue;
                 int dest = instruction->destination;
-                if (count_definitions_of(function, dest) != 1)
+                if ((def_counts ? def_counts[dest] != 1 : count_definitions_of(function, dest) != 1))
                     continue;
                 const CseCandidate *match = NULL;
                 if (instruction->op != MIR_CONST_INT && instruction->op != MIR_CONST_FLOAT &&
-                    count_definitions_of(function, instruction->source1) == 1 &&
+                    (def_counts && instruction->source1 >= 0 && instruction->source1 <= max_vreg ? def_counts[instruction->source1] == 1 : count_definitions_of(function, instruction->source1) == 1) &&
                     (!cse_is_two_source(instruction->op) ||
-                     count_definitions_of(function, instruction->source2) == 1)){
+                     (def_counts && instruction->source2 >= 0 && instruction->source2 <= max_vreg ? def_counts[instruction->source2] == 1 : count_definitions_of(function, instruction->source2) == 1))){
                     for (size_t c = 0; c < candidate_count; c++){
                         const CseCandidate *cand = &candidates[c];
                         if (cand->op != instruction->op || cand->kind != instruction->kind ||
@@ -802,7 +818,7 @@ static MirSsaStatus ssa_cse_and_dce(SsaFunction *ctx){
                         int dominates = cand->block == b;
                         if (!dominates || cand->dest == dest)
                             continue;
-                        if (count_definitions_of(function, cand->dest) != 1)
+                        if ((def_counts && cand->dest >= 0 && cand->dest <= max_vreg ? def_counts[cand->dest] != 1 : count_definitions_of(function, cand->dest) != 1))
                             continue;
                         int stale = 0;
                         for (size_t cb = 0; cb < function->block_count && !stale; cb++){
@@ -839,7 +855,7 @@ static MirSsaStatus ssa_cse_and_dce(SsaFunction *ctx){
                         int dominates = cand->block == b;
                         if (!dominates || cand->dest == dest)
                             continue;
-                        if (count_definitions_of(function, cand->dest) != 1)
+                        if ((def_counts && cand->dest >= 0 && cand->dest <= max_vreg ? def_counts[cand->dest] != 1 : count_definitions_of(function, cand->dest) != 1))
                             continue;
                         match = cand;
                         break;
@@ -875,8 +891,10 @@ static MirSsaStatus ssa_cse_and_dce(SsaFunction *ctx){
             }
         }
         free(candidates);
-        if (status != MIR_SSA_OK)
+        if (status != MIR_SSA_OK){
+            free(def_counts);
             return status;
+        }
     }
     for (size_t b = 0; b < n; b++){
         MirBasicBlock *block = &function->blocks[b];
@@ -896,6 +914,7 @@ static MirSsaStatus ssa_cse_and_dce(SsaFunction *ctx){
             }
         }
     }
+    free(def_counts);
     return MIR_SSA_OK;
 }
 static int compute_max_vreg(const MirFunction *function){

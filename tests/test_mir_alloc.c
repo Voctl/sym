@@ -460,6 +460,44 @@ static void test_allocation_validator_rejects(void){
     mir_allocation_free(allocation);
     mir_module_free(module);
 }
+static void test_validator_transitive_moves(void){
+    /* %0 is redefined after %1 = mov %0, so %0 and %1 interfere
+     * and cannot coalesce. %2 = mov %1 is a direct move pair with
+     * %1 (may share), but %2 and %0 are only transitively
+     * move-connected (via %1) and interfere directly, so sharing
+     * between %2 and %0 must stay invalid. */
+    MirModule *module = hand_module(1);
+    MirFunction *function = hand_function(module, 0, "main", MIR_VALUE_INT);
+    MirBasicBlock *block = hand_block(function, 6);
+    hand_instr(block, 0, MIR_CONST_INT, 0, -1, -1);
+    block->instructions[0].int_value = 1;
+    block->instructions[0].kind = MIR_VALUE_INT;
+    hand_instr(block, 1, MIR_MOV, 1, 0, -1);
+    block->instructions[1].kind = MIR_VALUE_INT;
+    hand_instr(block, 2, MIR_CONST_INT, 0, -1, -1);
+    block->instructions[2].int_value = 2;
+    block->instructions[2].kind = MIR_VALUE_INT;
+    hand_instr(block, 3, MIR_MOV, 2, 1, -1);
+    block->instructions[3].kind = MIR_VALUE_INT;
+    hand_instr(block, 4, MIR_ADD, 3, 2, 0);
+    block->instructions[4].kind = MIR_VALUE_INT;
+    hand_instr(block, 5, MIR_RETURN, -1, 3, -1);
+    hand_finalize(function);
+    MirPhysicalRegister pool_regs[] = {{10, MIR_VALUE_INT}, {11, MIR_VALUE_INT}, {12, MIR_VALUE_INT}};
+    MirRegisterPool pool = {pool_regs, 3};
+    MirAllocation *allocation = allocate_ok(module, &pool);
+    MirFunctionAllocation *fn = &allocation->functions[0];
+    assert(mutable_assignment(fn, 0)->physical_register != mutable_assignment(fn, 1)->physical_register);
+    mutable_assignment(fn, 2)->physical_register = mutable_assignment(fn, 0)->physical_register;
+    assert(mir_allocation_validate(module, &pool, allocation) == MIR_ALLOC_INVALID_ALLOCATION);
+    mir_allocation_free(allocation);
+    allocation = allocate_ok(module, &pool);
+    fn = &allocation->functions[0];
+    mutable_assignment(fn, 2)->physical_register = mutable_assignment(fn, 1)->physical_register;
+    assert(mir_allocation_validate(module, &pool, allocation) == MIR_ALLOC_OK);
+    mir_allocation_free(allocation);
+    mir_module_free(module);
+}
 static void test_invalid_pools_and_inputs(void){
     MirAllocation *out = (MirAllocation *)1;
     MirModule *module = make_straightline();
@@ -528,6 +566,7 @@ int main(void){
     test_lowered_parameters_calls_captures();
     test_large_and_deterministic();
     test_allocation_validator_rejects();
+    test_validator_transitive_moves();
     test_invalid_pools_and_inputs();
     puts("mir allocation tests passed");
     return 0;
