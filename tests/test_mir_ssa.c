@@ -130,6 +130,34 @@ static void test_liveness_phi_edges(void){
     mir_interference_free(graph);
     mir_module_free(mir);
 }
+static size_t count_op(const MirModule *module, MirOp op){
+    size_t count = 0;
+    for (size_t f = 0; f < module->function_count; f++){
+        const MirFunction *function = &module->functions[f];
+        for (size_t b = 0; b < function->block_count; b++){
+            for (size_t i = 0; i < function->blocks[b].instruction_count; i++){
+                if (function->blocks[b].instructions[i].op == op)
+                    count++;
+            }
+        }
+    }
+    return count;
+}
+static void test_cse(void){
+    MirModule *mir = make_mir("{ let x = 3; let y = x * x + x * x; y }");
+    assert(mir_ssa_build(mir) == MIR_SSA_OK);
+    assert(count_op(mir, MIR_MUL) == 1);
+    double value = 0.0;
+    assert(mir_interpret(mir, &value) == MIR_INTERPRETER_OK);
+    assert(value == 18);
+    mir_module_free(mir);
+    mir = make_mir("{ let i = 0; let a = 0; while (i < 4) { a = a + (i * i + i * i); i = i + 1 } a }");
+    assert(mir_ssa_build(mir) == MIR_SSA_OK);
+    assert(count_op(mir, MIR_MUL) == 1);
+    assert(mir_interpret(mir, &value) == MIR_INTERPRETER_OK);
+    assert(value == 28);
+    mir_module_free(mir);
+}
 static void test_invalid_input(void){
     assert(mir_ssa_build(NULL) == MIR_SSA_INVALID_MODULE);
     assert(mir_ssa_validate(NULL) == MIR_SSA_INVALID_MODULE);
@@ -143,6 +171,7 @@ int main(void){
     test_parameter_seed();
     test_other_control_flow();
     test_liveness_phi_edges();
+    test_cse();
     test_invalid_input();
     puts("mir ssa tests passed");
     return 0;
