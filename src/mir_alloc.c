@@ -294,6 +294,28 @@ static int find_free_physical(const MirRegisterPool *pool, const Interval *inter
     }
     return -1;
 }
+static int interval_conflicts_with_graph(const MirFunctionInterference *graph, const Interval *intervals, size_t count, int vreg, int physical_index){
+    if (!graph)
+        return 0;
+    for (size_t i = 0; i < count; i++){
+        if (intervals[i].physical_index == physical_index &&
+            mir_interference_has_edge(graph, vreg, intervals[i].vreg) == 1)
+            return 1;
+    }
+    return 0;
+}
+static int interval_conflicts_excluding(const MirFunctionInterference *graph, const Interval *intervals, size_t count, int vreg, int physical_index, size_t exclude_index){
+    if (!graph)
+        return 0;
+    for (size_t i = 0; i < count; i++){
+        if (i == exclude_index)
+            continue;
+        if (intervals[i].physical_index == physical_index &&
+            mir_interference_has_edge(graph, vreg, intervals[i].vreg) == 1)
+            return 1;
+    }
+    return 0;
+}
 static MirAllocStatus take_spill_slot(int **free_slots, size_t *free_count, size_t *free_capacity, int *next_spill, int *slot_out){
     (void)free_slots;
     (void)free_capacity;
@@ -401,7 +423,7 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
                         if (intervals[active[a]].physical_index == candidate)
                             in_use = 1;
                     }
-                    if (!in_use)
+                    if (!in_use && !interval_conflicts_with_graph(graph, intervals, count, current->vreg, candidate))
                         physical = candidate;
                     break;
                 }
@@ -409,6 +431,8 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
         }
         if (physical < 0)
             physical = find_free_physical(pool, intervals, active, active_count, current->kind);
+        if (physical >= 0 && interval_conflicts_with_graph(graph, intervals, count, current->vreg, physical))
+            physical = -1;
         if (physical >= 0){
             current->physical_index = physical;
             active[active_count++] = idx;
@@ -428,10 +452,23 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
             }
         }
         int slot = -1;
-        status = take_spill_slot(&free_slots, &free_count, &free_capacity, &next_spill, &slot);
-        if (status != MIR_ALLOC_OK)
-            break;
-        if (candidate != SIZE_MAX && candidate_end > current->end){
+        int steal_victim = candidate != SIZE_MAX && candidate_end > current->end &&
+            !interval_conflicts_excluding(graph, intervals, count, current->vreg, intervals[candidate].physical_index, candidate);
+        if (steal_victim){
+            /* A victim's hull starts in the past, so it may overlap
+             * the previous holder of a recycled slot; victims
+             * always take a fresh slot. */
+            if (next_spill == INT_MAX){
+                status = MIR_ALLOC_OUT_OF_MEMORY;
+                break;
+            }
+            slot = next_spill++;
+        } else {
+            status = take_spill_slot(&free_slots, &free_count, &free_capacity, &next_spill, &slot);
+            if (status != MIR_ALLOC_OK)
+                break;
+        }
+        if (steal_victim){
             Interval *victim = &intervals[candidate];
             current->physical_index = victim->physical_index;
             victim->physical_index = -1;
@@ -656,11 +693,13 @@ MirAllocStatus mir_allocation_validate(const MirModule *module, const MirRegiste
                 if (!overlap)
                     continue;
                 if (left->location == MIR_LOCATION_REGISTER && right->location == MIR_LOCATION_REGISTER &&
-                    left->physical_register == right->physical_register)
+                    left->physical_register == right->physical_register){
                     status = MIR_ALLOC_INVALID_ALLOCATION;
+                }
                 if (left->location == MIR_LOCATION_SPILL && right->location == MIR_LOCATION_SPILL &&
-                    left->spill_slot == right->spill_slot)
+                    left->spill_slot == right->spill_slot){
                     status = MIR_ALLOC_INVALID_ALLOCATION;
+                }
                 if (status != MIR_ALLOC_OK)
                     break;
             }

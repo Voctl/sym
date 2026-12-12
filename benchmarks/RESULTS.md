@@ -87,3 +87,33 @@ recursion heavily at -O3.
 - `int` type and full mem2reg/SSA rename are separate architectural
   tasks (excluded here by design).
 - Tail calls: `fib`'s frame setup/teardown runs on every call.
+
+
+## Inlining + allocator interference guard (2026-12)
+
+`ir_inline_small` inlines small (<= 40 instructions),
+capture-free, non-recursive top-level functions at direct
+call sites before IR optimization, substituting never-stored
+parameters with the caller's argument temps. The allocator
+now also rejects physical-register candidates that conflict
+with an existing assignment in the interference graph (not
+just live-interval overlap), and spill victims always take a
+fresh spill slot (a recycled slot can overlap the victim's
+hull). Both changes fix latent cases the validator rejected
+once intervals lengthened.
+
+Measured on this machine (medians move with load; compare
+`min`): frequent_calls 15.4ms -> 13.6ms min (-12%), other
+benchmarks within noise. Loop-invariant constant hoisting
+was implemented and removed again: hoisted constants exhaust
+the selector's scratch registers in call-heavy functions
+(`select: no temporary register`), so it needs a selector
+fallback (stack parking) at every scratch site first.
+
+Beating `cc -O2` across the board is not a realistic target
+for this backend (GCC does SSA, inlining, vectorization and
+loop transforms we do not have); the gap that remains is
+mostly `movsd` copy chains from two-address selection in
+straight-line float code. The realistic next step there is
+copy-aware interval splitting in the allocator or a small
+machine-level peephole, measured before and after.

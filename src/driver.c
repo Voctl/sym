@@ -370,6 +370,15 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         }
     }
     {
+        IrOptStatus inline_status = ir_inline_small(ir);
+        if (inline_status != IR_OPT_OK){
+            stage = SYM_STAGE_IR_OPTIMIZE;
+            status = SYM_DRIVER_OUT_OF_MEMORY;
+            set_diag(diagnostic, stage, status, ir_opt_status_string(inline_status), 0, 0);
+            goto done;
+        }
+    }
+    {
         IrValidateStatus validate_status = ir_validate(ir);
         if (validate_status == IR_VALID_OUT_OF_MEMORY){
             stage = SYM_STAGE_IR_VALIDATE;

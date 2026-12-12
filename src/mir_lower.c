@@ -214,7 +214,8 @@ static MirLowerStatus build_slots(const IrFunction *function, MirFunction *out){
     }
     for (size_t i = 0; i < function->instruction_count && status == MIR_LOWER_OK; i++){
         const IrInstruction *instruction = &function->instructions[i];
-        if ((instruction->op == IR_LOAD || instruction->op == IR_STORE || instruction->op == IR_DECLARE) &&
+        if ((instruction->op == IR_LOAD || instruction->op == IR_STORE || instruction->op == IR_DECLARE ||
+             instruction->op == IR_ADDR) &&
             !append_temp_id(&variables, &count, &capacity, instruction->variable_id))
             status = MIR_LOWER_OUT_OF_MEMORY;
     }

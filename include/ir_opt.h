@@ -21,6 +21,11 @@ typedef struct {
 } IrOptOptions;
 IrOptOptions ir_opt_default_options(void);
 IrOptStatus ir_optimize_module(const IrModule *input, const IrOptOptions *options, IrModule **result);
+/* Inlines small, non-recursive, capture-free top-level
+ * functions at their direct call sites, in place. Called by
+ * the driver between IR lowering and optimization so the
+ * optimizer can fold the inlined bodies. */
+IrOptStatus ir_inline_small(IrModule *module);
 IrOptStatus ir_optimize_function(const IrFunction *input, const IrOptOptions *options, IrFunction **result);
 const char *ir_opt_status_string(IrOptStatus status);
 #endif

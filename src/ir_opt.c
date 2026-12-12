@@ -986,6 +986,479 @@ IrOptOptions ir_opt_default_options(void){
     options.algebraic = 1;
     return options;
 }
+
+/* ---- Small-function inlining (driver opt-in pass) ---- */
+typedef struct {
+    int *ids;
+    int *mapped;
+    size_t count;
+    size_t capacity;
+} IdMap;
+static int idmap_get(IdMap *map, int id, int *is_new){
+    for (size_t i = 0; i < map->count; i++){
+        if (map->ids[i] == id){
+            *is_new = 0;
+            return map->mapped[i];
+        }
+    }
+    *is_new = 1;
+    return -1;
+}
+static int idmap_put(IdMap *map, int id, int mapped){
+    if (map->count == map->capacity){
+        size_t next = map->capacity ? map->capacity * 2 : 16;
+        int *ids = realloc(map->ids, next * sizeof(*ids));
+        int *mapped = realloc(map->mapped, next * sizeof(*mapped));
+        if (!ids || !mapped){
+            free(ids ? ids : map->ids);
+            free(mapped ? mapped : map->mapped);
+            map->ids = NULL;
+            map->mapped = NULL;
+            map->count = 0;
+            map->capacity = 0;
+            return 0;
+        }
+        map->ids = ids;
+        map->mapped = mapped;
+        map->capacity = next;
+    }
+    map->ids[map->count] = id;
+    map->mapped[map->count] = mapped;
+    map->count++;
+    return 1;
+}
+static void idmap_free(IdMap *map){
+    free(map->ids);
+    free(map->mapped);
+    memset(map, 0, sizeof(*map));
+}
+static int inline_reaches(const IrModule *module, size_t from, size_t target, unsigned char *visited){
+    if (visited[from])
+        return 0;
+    visited[from] = 1;
+    const IrFunction *fn = &module->functions[from];
+    for (size_t i = 0; i < fn->instruction_count; i++){
+        const IrInstruction *in = &fn->instructions[i];
+        if (in->op != IR_CALL || in->function_id < 0)
+            continue;
+        for (size_t t = 0; t < module->function_count; t++){
+            if (module->functions[t].id == in->function_id &&
+                inline_reaches(module, t, target, visited))
+                return 1;
+        }
+    }
+    return 0;
+}
+static int inline_eligible(const IrModule *module, size_t callee_index){
+    const IrFunction *callee = &module->functions[callee_index];
+    if (callee->lexical_parent_id > 0 || callee->capture_count || callee->return_is_aggregate)
+        return 0;
+    /* Direct callees must also be capture-free top-level
+     * functions: inlining removes this frame from the static
+     * link chain, so a nested capturing callee would break. */
+    for (size_t i = 0; i < callee->instruction_count; i++){
+        const IrInstruction *in = &callee->instructions[i];
+        if (in->op != IR_CALL || in->function_id < 0)
+            continue;
+        for (size_t t = 0; t < module->function_count; t++){
+            if (module->functions[t].id == in->function_id &&
+                (module->functions[t].capture_count || module->functions[t].lexical_parent_id > 0))
+                return 0;
+        }
+    }
+    if (!callee->instruction_count || callee->instruction_count > 40)
+        return 0;
+    unsigned char *visited = calloc(module->function_count ? module->function_count : 1, 1);
+    if (!visited)
+        return 0;
+    visited[callee_index] = 1;
+    int reaches_self = 0;
+    for (size_t i = 0; i < callee->instruction_count && !reaches_self; i++){
+        const IrInstruction *in = &callee->instructions[i];
+        if (in->op != IR_CALL || in->function_id < 0)
+            continue;
+        for (size_t t = 0; t < module->function_count; t++){
+            if (module->functions[t].id == in->function_id &&
+                inline_reaches(module, t, callee_index, visited)){
+                reaches_self = 1;
+                break;
+            }
+            if (t == callee_index && module->functions[t].id == in->function_id)
+                reaches_self = 1;
+        }
+    }
+    free(visited);
+    return !reaches_self;
+}
+static int inline_max_temp(const IrFunction *function){
+    int best = -1;
+    for (size_t i = 0; i < function->instruction_count; i++)
+        if (function->instructions[i].destination > best)
+            best = function->instructions[i].destination;
+    return best;
+}
+static int inline_max_var(const IrFunction *function){
+    int best = -1;
+    for (size_t i = 0; i < function->instruction_count; i++)
+        if (function->instructions[i].variable_id > best)
+            best = function->instructions[i].variable_id;
+    for (size_t i = 0; i < function->parameter_count; i++)
+        if (function->parameter_ids && function->parameter_ids[i] > best)
+            best = function->parameter_ids[i];
+    return best;
+}
+static int inline_max_label(const IrFunction *function){
+    int best = -1;
+    for (size_t i = 0; i < function->instruction_count; i++)
+        if (function->instructions[i].op == IR_LABEL && function->instructions[i].label > best)
+            best = function->instructions[i].label;
+    return best;
+}
+static int inline_remap_temp(IdMap *map, int *next_temp, int id){
+    if (id < 0)
+        return -1;
+    int is_new = 0;
+    int mapped = idmap_get(map, id, &is_new);
+    if (!is_new)
+        return mapped;
+    mapped = (*next_temp)++;
+    if (!idmap_put(map, id, mapped))
+        return -2;
+    return mapped;
+}
+static int *inline_remap_ptr(IdMap *map, int *next, int *value){
+    if (*value < 0)
+        return value;
+    int mapped = inline_remap_temp(map, next, *value);
+    if (mapped >= 0)
+        *value = mapped;
+    return value;
+}
+
+static IrInstruction *inline_make_instr(IrOp op){
+    IrInstruction *instruction = calloc(1, sizeof(*instruction));
+    if (!instruction)
+        return NULL;
+    instruction->op = op;
+    instruction->destination = -1;
+    instruction->source1 = -1;
+    instruction->source2 = -1;
+    instruction->label = -1;
+    instruction->variable_id = -1;
+    instruction->function_id = -1;
+    return instruction;
+}
+static void inline_free_list(IrInstruction **items, size_t count){
+    for (size_t i = 0; i < count; i++){
+        IrInstruction *in = items[i];
+        free(in->name);
+        free(in->arguments);
+        free(in->argument_sizes);
+        free(in->argument_classes);
+        free(in);
+    }
+    free(items);
+}
+static int inline_push(IrInstruction ***items, size_t *count, size_t *capacity, IrInstruction *instruction){
+    if (*count == *capacity){
+        size_t next = *capacity ? *capacity * 2 : 32;
+        IrInstruction **grown = realloc(*items, next * sizeof(*grown));
+        if (!grown)
+            return 0;
+        *items = grown;
+        *capacity = next;
+    }
+    (*items)[(*count)++] = instruction;
+    return 1;
+}
+IrOptStatus ir_inline_small(IrModule *module){
+    if (!module)
+        return IR_OPT_INVALID_MODULE;
+    for (size_t ci = 0; ci < module->function_count; ci++){
+        IrFunction *caller = &module->functions[ci];
+        int inlined_here = 0;
+        int progress = 1;
+        while (progress && inlined_here < 16){
+            progress = 0;
+            size_t site = 0;
+            size_t callee_index = 0;
+            int found = 0;
+            for (size_t i = 0; i < caller->instruction_count && !found; i++){
+                IrInstruction *call = &caller->instructions[i];
+                if (call->op != IR_CALL || call->function_id < 0)
+                    continue;
+                for (size_t t = 0; t < module->function_count; t++){
+                    if (module->functions[t].id == call->function_id){
+                        if (call->argument_count == module->functions[t].parameter_count &&
+                            inline_eligible(module, t)){
+                            site = i;
+                            callee_index = t;
+                            found = 1;
+                        }
+                        break;
+                    }
+                }
+            }
+            if (!found)
+                break;
+            IrFunction *callee = &module->functions[callee_index];
+            IrInstruction *call = &caller->instructions[site];
+            int call_dest = call->destination;
+            int *call_args = NULL;
+            size_t call_arg_count = call->argument_count;
+            if (call_arg_count){
+                call_args = malloc(call_arg_count * sizeof(*call_args));
+                if (!call_args)
+                    return IR_OPT_OUT_OF_MEMORY;
+                memcpy(call_args, call->arguments, call_arg_count * sizeof(*call_args));
+            }
+            int next_temp = inline_max_temp(caller) + 1;
+            int next_var = inline_max_var(caller) + 1;
+            int next_label = inline_max_label(caller) + 1;
+            int label_exit = next_label++;
+            IdMap tempmap = {0};
+            IdMap labelmap = {0};
+            IdMap varmap = {0};
+            IrInstruction **list = NULL;
+            size_t list_count = 0;
+            size_t list_capacity = 0;
+            int oom = 0;
+            /* Parameters never stored in the callee are substituted
+             * directly: LOADs of them become MOVs from the caller's
+             * argument temp, avoiding a slot round-trip. */
+            unsigned char *param_substituted = NULL;
+            if (callee->parameter_count){
+                param_substituted = calloc(callee->parameter_count, 1);
+                if (!param_substituted)
+                    oom = 1;
+                for (size_t pi = 0; pi < callee->parameter_count && !oom; pi++){
+                    int stored = 0;
+                    for (size_t ii = 0; ii < callee->instruction_count; ii++){
+                        const IrInstruction *cand = &callee->instructions[ii];
+                        if (cand->op == IR_STORE && cand->variable_id == callee->parameter_ids[pi])
+                            stored = 1;
+                    }
+                    param_substituted[pi] = stored ? 0 : 1;
+                }
+            }
+            /* Parameter stores: callee param variables get the caller's argument temps. */
+            for (size_t pi = 0; pi < callee->parameter_count && !oom; pi++){
+                if (param_substituted && param_substituted[pi])
+                    continue;
+                int is_new = 0;
+                int mapped_var = idmap_get(&varmap, callee->parameter_ids[pi], &is_new);
+                if (is_new){
+                    mapped_var = next_var++;
+                    if (!idmap_put(&varmap, callee->parameter_ids[pi], mapped_var))
+                        oom = 1;
+                }
+                IrInstruction *store = inline_make_instr(IR_STORE);
+                if (!store){
+                    oom = 1;
+                    break;
+                }
+                store->op = IR_DECLARE;
+                store->variable_id = mapped_var;
+                store->source1 = call_args[pi];
+                if (callee->parameter_sizes && callee->parameter_sizes[pi])
+                    store->array_length = (callee->parameter_sizes[pi] + 7) / 8;
+                int kind = callee->parameter_kinds ? callee->parameter_kinds[pi] : 0;
+                store->is_int = kind == 1;
+                store->is_bool = kind == 2;
+                store->name = copy_string(callee->parameters[pi]);
+                if (!store->name)
+                    oom = 1;
+                else if (!inline_push(&list, &list_count, &list_capacity, store))
+                    oom = 1;
+                if (oom && store->name){
+                    /* store already owned by list on push success only */
+                }
+                if (oom && !store->name)
+                    free(store);
+            }
+            for (size_t i = 0; i < callee->instruction_count && !oom; i++){
+                const IrInstruction *src = &callee->instructions[i];
+                if (src->op == IR_RETURN){
+                    if (!callee->return_is_aggregate){
+                        IrInstruction *mov = inline_make_instr(IR_MOV);
+                        if (!mov){
+                            oom = 1;
+                            break;
+                        }
+                        mov->destination = call_dest;
+                        int mapped_src = inline_remap_temp(&tempmap, &next_temp, src->source1);
+                        if (mapped_src == -2){
+                            free(mov);
+                            oom = 1;
+                            break;
+                        }
+                        mov->source1 = mapped_src;
+                        mov->is_int = src->is_int;
+                        mov->is_bool = src->is_bool;
+                        if (!inline_push(&list, &list_count, &list_capacity, mov)){
+                            free(mov);
+                            oom = 1;
+                            break;
+                        }
+                    }
+                    IrInstruction *jump = inline_make_instr(IR_JUMP);
+                    if (!jump){
+                        oom = 1;
+                        break;
+                    }
+                    jump->label = label_exit;
+                    if (!inline_push(&list, &list_count, &list_capacity, jump)){
+                        free(jump);
+                        oom = 1;
+                        break;
+                    }
+                    continue;
+                }
+                if (src->op == IR_LOAD && param_substituted){
+                    int substituted = 0;
+                    int subst_arg = -1;
+                    for (size_t pi = 0; pi < callee->parameter_count; pi++){
+                        if (param_substituted[pi] && callee->parameter_ids[pi] == src->variable_id){
+                            substituted = 1;
+                            subst_arg = call_args[pi];
+                            break;
+                        }
+                    }
+                    if (substituted){
+                        IrInstruction *mov = inline_make_instr(IR_MOV);
+                        if (!mov){
+                            oom = 1;
+                            break;
+                        }
+                        int mapped_dest = inline_remap_temp(&tempmap, &next_temp, src->destination);
+                        if (mapped_dest == -2){
+                            free(mov);
+                            oom = 1;
+                            break;
+                        }
+                        mov->destination = mapped_dest;
+                        mov->source1 = subst_arg;
+                        mov->is_int = src->is_int;
+                        mov->is_bool = src->is_bool;
+                        if (!inline_push(&list, &list_count, &list_capacity, mov)){
+                            free(mov);
+                            oom = 1;
+                            break;
+                        }
+                        continue;
+                    }
+                }
+                IrInstruction *clone = clone_instruction(src);
+                if (!clone){
+                    oom = 1;
+                    break;
+                }
+                if (clone->destination >= 0){
+                    int mapped = inline_remap_temp(&tempmap, &next_temp, clone->destination);
+                    if (mapped == -2){ free(clone->name); free(clone->arguments); free(clone->argument_sizes); free(clone->argument_classes); free(clone); oom = 1; break; }
+                    clone->destination = mapped;
+                }
+                if (clone->source1 >= 0 && src->op != IR_CONST){
+                    int mapped = inline_remap_temp(&tempmap, &next_temp, clone->source1);
+                    if (mapped == -2){ free(clone->name); free(clone->arguments); free(clone->argument_sizes); free(clone->argument_classes); free(clone); oom = 1; break; }
+                    clone->source1 = mapped;
+                }
+                if ((src->op == IR_BINARY || src->op == IR_STORE_MEM) && clone->source2 >= 0){
+                    int mapped = inline_remap_temp(&tempmap, &next_temp, clone->source2);
+                    if (mapped == -2){ free(clone->name); free(clone->arguments); free(clone->argument_sizes); free(clone->argument_classes); free(clone); oom = 1; break; }
+                    clone->source2 = mapped;
+                }
+                if (clone->variable_id >= 0 && (src->op == IR_LOAD || src->op == IR_STORE || src->op == IR_DECLARE || src->op == IR_ADDR)){
+                    int is_new = 0;
+                    int mapped_var = idmap_get(&varmap, clone->variable_id, &is_new);
+                    if (is_new){
+                        mapped_var = next_var++;
+                        if (!idmap_put(&varmap, clone->variable_id, mapped_var)){
+                            free(clone->name); free(clone->arguments); free(clone->argument_sizes); free(clone->argument_classes); free(clone);
+                            oom = 1;
+                            break;
+                        }
+                    }
+                    clone->variable_id = mapped_var;
+                }
+                if (src->op == IR_LABEL || src->op == IR_JUMP || src->op == IR_BRANCH){
+                    int is_new = 0;
+                    int mapped_label = idmap_get(&labelmap, clone->label, &is_new);
+                    if (is_new){
+                        mapped_label = next_label++;
+                        if (!idmap_put(&labelmap, clone->label, mapped_label)){
+                            free(clone->name); free(clone->arguments); free(clone->argument_sizes); free(clone->argument_classes); free(clone);
+                            oom = 1;
+                            break;
+                        }
+                    }
+                    clone->label = mapped_label;
+                }
+                for (size_t a = 0; a < clone->argument_count; a++){
+                    int mapped = inline_remap_temp(&tempmap, &next_temp, clone->arguments[a]);
+                    if (mapped == -2){
+                        free(clone->name); free(clone->arguments); free(clone->argument_sizes); free(clone->argument_classes); free(clone);
+                        oom = 1;
+                        break;
+                    }
+                    clone->arguments[a] = mapped;
+                }
+                if (oom)
+                    break;
+                if (!inline_push(&list, &list_count, &list_capacity, clone)){
+                    free(clone->name); free(clone->arguments); free(clone->argument_sizes); free(clone->argument_classes); free(clone);
+                    oom = 1;
+                    break;
+                }
+            }
+            if (!oom){
+                IrInstruction *exit_label = inline_make_instr(IR_LABEL);
+                if (!exit_label)
+                    oom = 1;
+                else {
+                    exit_label->label = label_exit;
+                    if (!inline_push(&list, &list_count, &list_capacity, exit_label))
+                        oom = 1;
+                }
+            }
+            free(param_substituted);
+            idmap_free(&tempmap);
+            idmap_free(&labelmap);
+            idmap_free(&varmap);
+            free(call_args);
+            if (oom){
+                inline_free_list(list, list_count);
+                return IR_OPT_OUT_OF_MEMORY;
+            }
+            /* Splice: caller[0..site) + list + caller(site+1..). */
+            size_t old_count = caller->instruction_count;
+            IrInstruction *next = malloc((old_count - 1 + list_count) * sizeof(*next));
+            if (!next){
+                inline_free_list(list, list_count);
+                return IR_OPT_OUT_OF_MEMORY;
+            }
+            memcpy(next, caller->instructions, site * sizeof(*next));
+            free(caller->instructions[site].name);
+            free(caller->instructions[site].arguments);
+            free(caller->instructions[site].argument_sizes);
+            free(caller->instructions[site].argument_classes);
+            for (size_t i = 0; i < list_count; i++){
+                next[site + i] = *list[i];
+                free(list[i]);
+            }
+            free(list);
+            memcpy(next + site + list_count, caller->instructions + site + 1,
+                   (old_count - site - 1) * sizeof(*next));
+            free(caller->instructions);
+            caller->instructions = next;
+            caller->instruction_count = old_count - 1 + list_count;
+            inlined_here++;
+            progress = 1;
+        }
+    }
+    return IR_OPT_OK;
+}
+
 IrOptStatus ir_optimize_module(const IrModule *input, const IrOptOptions *options, IrModule **result){
     if (result)
         *result = NULL;
@@ -1041,3 +1514,4 @@ const char *ir_opt_status_string(IrOptStatus status){
     }
     return "invalid module";
 }
+
