@@ -549,14 +549,44 @@ static IrValidateStatus collect_temps(const IrFunction *function, int **ids_out,
     *count_out = unique;
     return IR_VALID_OK;
 }
-static int has_successor(const IrFunction *function, const LabelEntry *labels, size_t label_count, size_t from, size_t to){
-    size_t successors[2];
-    size_t count = instruction_successors(function, labels, label_count, from, successors);
+/* Predecessor lists over instructions, built once so the
+ * definite-assignment analyses below are O(n + edges) per
+ * iteration instead of rescanning every instruction pair. */
+static IrValidateStatus build_predecessors(const IrFunction *function, const LabelEntry *labels, size_t label_count,
+                                           size_t **offsets_out, int **items_out){
+    size_t count = function->instruction_count;
+    size_t *offsets = calloc(count + 1, sizeof(*offsets));
+    if (!offsets)
+        return IR_VALID_OUT_OF_MEMORY;
     for (size_t i = 0; i < count; i++){
-        if (successors[i] == to)
-            return 1;
+        size_t successors[2];
+        size_t successor_count = instruction_successors(function, labels, label_count, i, successors);
+        for (size_t s = 0; s < successor_count; s++)
+            offsets[successors[s] + 1]++;
     }
-    return 0;
+    for (size_t i = 0; i < count; i++)
+        offsets[i + 1] += offsets[i];
+    size_t total = offsets[count];
+    int *items = malloc((total ? total : 1) * sizeof(*items));
+    size_t *cursor = malloc((count ? count : 1) * sizeof(*cursor));
+    if (!items || !cursor){
+        free(offsets);
+        free(items);
+        free(cursor);
+        return IR_VALID_OUT_OF_MEMORY;
+    }
+    for (size_t i = 0; i < count; i++)
+        cursor[i] = offsets[i];
+    for (size_t i = 0; i < count; i++){
+        size_t successors[2];
+        size_t successor_count = instruction_successors(function, labels, label_count, i, successors);
+        for (size_t s = 0; s < successor_count; s++)
+            items[cursor[successors[s]]++] = (int)i;
+    }
+    free(cursor);
+    *offsets_out = offsets;
+    *items_out = items;
+    return IR_VALID_OK;
 }
 static int use_is_defined(const unsigned long long *in_bits, int column){
     return (in_bits[column / 64] >> (column % 64)) & 1ULL;
@@ -615,7 +645,11 @@ static IrValidateStatus validate_temporary_uses(const IrFunction *function, IrVa
     unsigned long long *in_bits = NULL;
     unsigned long long *scratch = NULL;
     size_t words = 0;
+    size_t *pred_offsets = NULL;
+    int *pred_items = NULL;
     status = compute_reachable(function, labels, label_count, &reachable);
+    if (status == IR_VALID_OK)
+        status = build_predecessors(function, labels, label_count, &pred_offsets, &pred_items);
     if (status == IR_VALID_OK)
         status = collect_temps(function, &ids, &id_count);
     if (status == IR_VALID_OK && id_count){
@@ -640,8 +674,9 @@ static IrValidateStatus validate_temporary_uses(const IrFunction *function, IrVa
                     continue;
                 memset(scratch, 0xFF, words * sizeof(*scratch));
                 int first = 1;
-                for (size_t p = 0; p < count; p++){
-                    if (!reachable[p] || !has_successor(function, labels, label_count, p, i))
+                for (size_t pp = pred_offsets[i]; pp < pred_offsets[i + 1]; pp++){
+                    size_t p = (size_t)pred_items[pp];
+                    if (!reachable[p])
                         continue;
                     int definition = instruction_definition(&function->instructions[p]);
                     int def_column = definition >= 0 ? temp_column(ids, id_count, definition) : -1;
@@ -695,7 +730,11 @@ static IrValidateStatus validate_variable_bindings(const IrFunction *function, I
     size_t id_capacity = 0;
     unsigned long long *in_bits = NULL;
     unsigned long long *scratch = NULL;
+    size_t *pred_offsets = NULL;
+    int *pred_items = NULL;
     status = compute_reachable(function, labels, label_count, &reachable);
+    if (status == IR_VALID_OK)
+        status = build_predecessors(function, labels, label_count, &pred_offsets, &pred_items);
     for (size_t i = 0; i < function->parameter_count && status == IR_VALID_OK; i++)
         status = push_temp(&ids, &id_count, &id_capacity, function->parameter_ids[i]);
     for (size_t i = 0; i < function->capture_count && status == IR_VALID_OK; i++){
@@ -774,8 +813,9 @@ static IrValidateStatus validate_variable_bindings(const IrFunction *function, I
                     continue;
                 memset(scratch, 0xFF, words * sizeof(*scratch));
                 int first = 1;
-                for (size_t p = 0; p < count; p++){
-                    if (!reachable[p] || !has_successor(function, labels, label_count, p, i))
+                for (size_t pp = pred_offsets[i]; pp < pred_offsets[i + 1]; pp++){
+                    size_t p = (size_t)pred_items[pp];
+                    if (!reachable[p])
                         continue;
                     const IrInstruction *pred = &function->instructions[p];
                     int def_column = -1;
@@ -822,6 +862,8 @@ static IrValidateStatus validate_variable_bindings(const IrFunction *function, I
     free(ids);
     free(reachable);
     free(labels);
+    free(pred_offsets);
+    free(pred_items);
     return status;
 }
 
