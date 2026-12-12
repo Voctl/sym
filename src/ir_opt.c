@@ -7,6 +7,8 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <time.h>
 #include <string.h>
 #include "ir_opt.h"
 #include "ir_validate.h"
@@ -548,11 +550,19 @@ static IrOptStatus copy_pass(IrFunction *function){
     }
     int *copy_source = malloc(id_count * sizeof(*copy_source));
     unsigned char *copy_valid = calloc(id_count, sizeof(*copy_valid));
-    if (!copy_source || !copy_valid){
+    int *copy_head = malloc(id_count * sizeof(*copy_head));
+    int *copy_next = malloc(id_count * sizeof(*copy_next));
+    if (!copy_source || !copy_valid || !copy_head || !copy_next){
         free(copy_source);
         free(copy_valid);
+        free(copy_head);
+        free(copy_next);
         free(ids);
         return IR_OPT_OUT_OF_MEMORY;
+    }
+    for (size_t k = 0; k < id_count; k++){
+        copy_head[k] = -1;
+        copy_next[k] = -1;
     }
     for (size_t i = 0; i < function->instruction_count; i++){
         IrInstruction *instruction = &function->instructions[i];
@@ -586,21 +596,27 @@ static IrOptStatus copy_pass(IrFunction *function){
         int definition = instruction_definition_opt(instruction);
         int def_column = definition >= 0 ? temp_column_opt(ids, id_count, definition) : -1;
         if (def_column >= 0){
-            for (size_t k = 0; k < id_count; k++){
-                if (copy_valid[k] && (k == (size_t)def_column || copy_source[k] == def_column))
+            copy_valid[def_column] = 0;
+            for (int k = copy_head[def_column]; k >= 0; k = copy_next[k]){
+                if (copy_valid[k] && copy_source[k] == def_column)
                     copy_valid[k] = 0;
             }
+            copy_head[def_column] = -1;
             if (instruction->op == IR_MOV){
                 int source_column = temp_column_opt(ids, id_count, instruction->source1);
                 if (source_column >= 0 && source_column != def_column){
                     copy_source[def_column] = source_column;
                     copy_valid[def_column] = 1;
+                    copy_next[def_column] = copy_head[source_column];
+                    copy_head[source_column] = def_column;
                 }
             }
         }
     }
     free(copy_valid);
     free(copy_source);
+    free(copy_head);
+    free(copy_next);
     free(ids);
     return IR_OPT_OK;
 }
@@ -819,157 +835,196 @@ static int is_removable_dead(const IrInstruction *instruction){
         return 0;
     }
 }
-static IrOptStatus dead_pass(IrFunction *function){
-    int removed_any = 1;
-    while (removed_any){
-        removed_any = 0;
-        size_t count = function->instruction_count;
-        if (!count)
-            return IR_OPT_OK;
-        int *ids = NULL;
-        size_t id_count = 0;
-        IrOptStatus status = collect_temp_ids(function, &ids, &id_count);
-        if (status != IR_OPT_OK)
-            return status;
-        if (!id_count){
-            free(ids);
-            return IR_OPT_OK;
-        }
-        OptLabel *labels = NULL;
-        size_t label_count = 0;
-        for (size_t i = 0; i < count; i++){
-            if (function->instructions[i].op == IR_LABEL)
-                label_count++;
-        }
-        if (label_count){
-            labels = malloc(label_count * sizeof(*labels));
-            if (!labels){
-                free(ids);
+static IrOptStatus append_use_temp(int **buffer, size_t *capacity, size_t *count, int temp){
+    if (*count == *capacity){
+        size_t next = *capacity ? *capacity * 2 : 16;
+        int *grown = realloc(*buffer, next * sizeof(*grown));
+        if (!grown)
+            return IR_OPT_OUT_OF_MEMORY;
+        *buffer = grown;
+        *capacity = next;
+    }
+    (*buffer)[(*count)++] = temp;
+    return IR_OPT_OK;
+}
+static IrOptStatus collect_instr_uses(const IrInstruction *instruction, int **buffer, size_t *capacity, size_t *count){
+    *count = 0;
+    switch (instruction->op){
+    case IR_MOV:
+    case IR_STORE:
+    case IR_DECLARE:
+    case IR_UNARY:
+    case IR_BRANCH:
+    case IR_RETURN:
+    case IR_CAST:
+    case IR_TRUNC32:
+    case IR_LOAD_MEM:
+    case IR_TRUNC:
+        return append_use_temp(buffer, capacity, count, instruction->source1);
+    case IR_STORE_MEM:
+    case IR_BINARY:
+        if (append_use_temp(buffer, capacity, count, instruction->source1) != IR_OPT_OK)
+            return IR_OPT_OUT_OF_MEMORY;
+        return append_use_temp(buffer, capacity, count, instruction->source2);
+    case IR_INDIRECT_CALL:
+        if (append_use_temp(buffer, capacity, count, instruction->source1) != IR_OPT_OK)
+            return IR_OPT_OUT_OF_MEMORY;
+        for (size_t a = 0; a < instruction->argument_count; a++){
+            if (append_use_temp(buffer, capacity, count, instruction->arguments[a]) != IR_OPT_OK)
                 return IR_OPT_OUT_OF_MEMORY;
-            }
-            size_t next = 0;
-            for (size_t i = 0; i < count; i++){
-                if (function->instructions[i].op == IR_LABEL){
-                    labels[next].label = function->instructions[i].label;
-                    labels[next].index = i;
-                    next++;
+        }
+        return IR_OPT_OK;
+    case IR_CALL:
+        for (size_t a = 0; a < instruction->argument_count; a++){
+            if (append_use_temp(buffer, capacity, count, instruction->arguments[a]) != IR_OPT_OK)
+                return IR_OPT_OUT_OF_MEMORY;
+        }
+        return IR_OPT_OK;
+    default:
+        return IR_OPT_OK;
+    }
+}
+/* Mark-and-sweep dead code elimination: side-effecting and
+ * non-removable instructions arelive roots; liveness propagates
+ * through uses to definitions. One worklist pass replaces the
+ * previous repeated whole-function liveness analyses. */
+static IrOptStatus dead_pass(IrFunction *function){
+    size_t count = function->instruction_count;
+    if (!count)
+        return IR_OPT_OK;
+    int *ids = NULL;
+    size_t id_count = 0;
+    IrOptStatus status = collect_temp_ids(function, &ids, &id_count);
+    if (status != IR_OPT_OK)
+        return status;
+    if (!id_count){
+        free(ids);
+        return IR_OPT_OK;
+    }
+    int *def_head = malloc(id_count * sizeof(*def_head));
+    int *def_next = malloc(count * sizeof(*def_next));
+    unsigned char *live = calloc(count, sizeof(*live));
+    size_t *stack = malloc(count * sizeof(*stack));
+    int *use_temps = NULL;
+    size_t use_capacity = 0;
+    if (!def_head || !def_next || !live || !stack){
+        free(def_head);
+        free(def_next);
+        free(live);
+        free(stack);
+        free(ids);
+        return IR_OPT_OUT_OF_MEMORY;
+    }
+    for (size_t c = 0; c < id_count; c++)
+        def_head[c] = -1;
+    for (size_t i = 0; i < count; i++){
+        def_next[i] = -1;
+        int definition = instruction_definition_opt(&function->instructions[i]);
+        int column = definition >= 0 ? temp_column_opt(ids, id_count, definition) : -1;
+        if (column >= 0){
+            def_next[i] = def_head[column];
+            def_head[column] = (int)i;
+        }
+    }
+    size_t depth = 0;
+    for (size_t i = 0; i < count; i++){
+        if (!is_removable_dead(&function->instructions[i])){
+            live[i] = 1;
+            stack[depth++] = i;
+        }
+    }
+    while (depth && status == IR_OPT_OK){
+        size_t index = stack[--depth];
+        size_t use_count = 0;
+        status = collect_instr_uses(&function->instructions[index], &use_temps, &use_capacity, &use_count);
+        for (size_t u = 0; u < use_count && status == IR_OPT_OK; u++){
+            int column = temp_column_opt(ids, id_count, use_temps[u]);
+            if (column < 0)
+                continue;
+            for (int def = def_head[column]; def >= 0; def = def_next[def]){
+                if (!live[def]){
+                    live[def] = 1;
+                    stack[depth++] = (size_t)def;
                 }
             }
-            if (label_count > 1)
-                qsort(labels, label_count, sizeof(*labels), compare_opt_labels);
         }
-        size_t words = (id_count + 63) / 64;
-        if (count > SIZE_MAX / (words * sizeof(unsigned long long))){
-            free(labels);
-            free(ids);
-            return IR_OPT_OUT_OF_MEMORY;
-        }
-        unsigned long long *live_in = calloc(count * words, sizeof(*live_in));
-        unsigned long long *live_out = calloc(count * words, sizeof(*live_out));
-        if (!live_in || !live_out){
-            free(live_in);
-            free(live_out);
-            free(labels);
-            free(ids);
-            return IR_OPT_OUT_OF_MEMORY;
-        }
-        int changed = 1;
-        while (changed){
-            changed = 0;
-            for (size_t rev = count; rev > 0; rev--){
-                size_t i = rev - 1;
-                const IrInstruction *instruction = &function->instructions[i];
-                unsigned long long *out_bits = &live_out[i * words];
-                memset(out_bits, 0, words * sizeof(*out_bits));
-                size_t successors[2];
-                size_t successor_count = 0;
-                if (instruction->op == IR_JUMP || instruction->op == IR_BRANCH){
-                    OptLabel key;
-                    key.label = instruction->label;
-                    key.index = 0;
-                    const OptLabel *found = label_count ? bsearch(&key, labels, label_count, sizeof(*labels), compare_opt_labels) : NULL;
-                    if (found)
-                        successors[successor_count++] = found->index;
-                    if (instruction->op == IR_BRANCH && i + 1 < count)
-                        successors[successor_count++] = i + 1;
-                } else if (instruction->op != IR_RETURN && i + 1 < count){
-                    successors[successor_count++] = i + 1;
-                }
-                for (size_t s = 0; s < successor_count; s++){
-                    for (size_t w = 0; w < words; w++)
-                        out_bits[w] |= live_in[successors[s] * words + w];
-                }
-                unsigned long long *in_bits = &live_in[i * words];
-                for (size_t w = 0; w < words; w++){
-                    unsigned long long before = in_bits[w];
-                    in_bits[w] = out_bits[w];
-                    int definition = instruction_definition_opt(instruction);
-                    if (definition >= 0){
-                        int column = temp_column_opt(ids, id_count, definition);
-                        if (column >= 0 && (int)(column / 64) == (int)w)
-                            in_bits[w] &= ~(1ULL << (column % 64));
-                    }
-                    for (size_t c = 0; c < id_count; c++){
-                        if (instruction_uses_temp(instruction, ids[c]) && (int)(c / 64) == (int)w)
-                            in_bits[w] |= 1ULL << (c % 64);
-                    }
-                    if (in_bits[w] != before)
-                        changed = 1;
-                }
-            }
-        }
+    }
+    if (status == IR_OPT_OK){
         size_t kept = 0;
         for (size_t i = 0; i < count; i++){
             IrInstruction *instruction = &function->instructions[i];
-            int definition = instruction_definition_opt(instruction);
-            int column = definition >= 0 ? temp_column_opt(ids, id_count, definition) : -1;
-            int live = column >= 0 && ((live_out[i * words + column / 64] >> (column % 64)) & 1ULL);
-            if (is_removable_dead(instruction) && column >= 0 && !live){
+            if (is_removable_dead(instruction) && !live[i]){
                 free(instruction->name);
                 free(instruction->arguments);
-                removed_any = 1;
             } else {
                 function->instructions[kept++] = *instruction;
             }
         }
         function->instruction_count = kept;
-        free(live_out);
-        free(live_in);
-        free(labels);
-        free(ids);
-        if (kept == count)
-            break;
     }
-    return IR_OPT_OK;
+    free(use_temps);
+    free(def_head);
+    free(def_next);
+    free(live);
+    free(stack);
+    free(ids);
+    return status;
 }
+static double ir_profile_now(void){
+    struct timespec ts;
+    timespec_get(&ts, TIME_UTC);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+static void ir_profile_pass(const char *name, double started, const IrFunction *function){
+    static int enabled = -1;
+    if (enabled < 0)
+        enabled = getenv("SYM_PROFILE") != NULL;
+    if (enabled)
+        fprintf(stderr, "ir_opt pass=%s ms=%.3f instrs=%zu\n", name,
+                (ir_profile_now() - started) * 1e3, function->instruction_count);
+}
+#define IR_PROFILE_BEGIN() double profile_started_ = ir_profile_now()
+#define IR_PROFILE_END(name) ir_profile_pass(name, profile_started_, function)
 static IrOptStatus optimize_function_inplace(IrFunction *function, const IrOptOptions *options){
     if (options->unreachable_code){
+        IR_PROFILE_BEGIN();
         IrOptStatus status = unreachable_pass(function);
+        IR_PROFILE_END("unreachable");
         if (status != IR_OPT_OK)
             return status;
     }
     if (options->constant_folding){
+        IR_PROFILE_BEGIN();
         IrOptStatus status = fold_pass(function);
+        IR_PROFILE_END("fold");
         if (status != IR_OPT_OK)
             return status;
     }
     if (options->constant_propagation){
+        IR_PROFILE_BEGIN();
         IrOptStatus status = propagate_pass(function);
+        IR_PROFILE_END("propagate");
         if (status != IR_OPT_OK)
             return status;
     }
     if (options->copy_propagation){
+        IR_PROFILE_BEGIN();
         IrOptStatus status = copy_pass(function);
+        IR_PROFILE_END("copy");
         if (status != IR_OPT_OK)
             return status;
     }
     if (options->algebraic){
+        IR_PROFILE_BEGIN();
         IrOptStatus status = algebraic_pass(function);
+        IR_PROFILE_END("algebraic");
         if (status != IR_OPT_OK)
             return status;
     }
     if (options->dead_code){
+        IR_PROFILE_BEGIN();
         IrOptStatus status = dead_pass(function);
+        IR_PROFILE_END("dead");
         if (status != IR_OPT_OK)
             return status;
     }
