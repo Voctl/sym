@@ -56,6 +56,13 @@ static void check_ssa(const char *source, double expected, int expect_phi){
     double after = 0.0;
     assert(mir_interpret(mir, &after) == MIR_INTERPRETER_OK);
     assert(after == expected);
+    assert(mir_ssa_eliminate_phis(mir) == MIR_SSA_OK);
+    assert(count_phis(mir) == 0);
+    assert(mir_validate(mir) == MIR_VALID_OK);
+    assert(mir_ssa_validate(mir) == MIR_SSA_OK);
+    double eliminated = 0.0;
+    assert(mir_interpret(mir, &eliminated) == MIR_INTERPRETER_OK);
+    assert(eliminated == expected);
     mir_module_free(mir);
 }
 static void test_branch_merge_phi(void){
