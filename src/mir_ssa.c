@@ -707,6 +707,176 @@ static MirSsaStatus copy_propagate(MirFunction *function){
     }
     return MIR_SSA_OK;
 }
+typedef struct {
+    int dest;
+    MirOp op;
+    int source1;
+    int source2;
+    int64_t int_value;
+    double float_value;
+    MirValueKind kind;
+    BinaryOp binary_op;
+    size_t block;
+    size_t index;
+} CseCandidate;
+static int cse_is_pure(MirOp op){
+    switch (op){
+    case MIR_CONST_INT:
+    case MIR_CONST_FLOAT:
+    case MIR_MOV:
+    case MIR_NEG:
+    case MIR_NOT:
+    case MIR_ADD:
+    case MIR_SUB:
+    case MIR_MUL:
+    case MIR_CMP:
+    case MIR_AND:
+    case MIR_OR:
+    case MIR_FTOI:
+    case MIR_ITOF:
+    case MIR_BTOI:
+    case MIR_ITOB:
+    case MIR_TRUNC32:
+    case MIR_TRUNC:
+        return 1;
+    default:
+        return 0;
+    }
+}
+static int cse_is_two_source(MirOp op){
+    switch (op){
+    case MIR_ADD:
+    case MIR_SUB:
+    case MIR_MUL:
+    case MIR_CMP:
+    case MIR_AND:
+    case MIR_OR:
+        return 1;
+    default:
+        return 0;
+    }
+}
+static MirSsaStatus ssa_cse_and_dce(SsaFunction *ctx){
+    MirFunction *function = ctx->function;
+    size_t n = function->block_count;
+    int changed = 1;
+    while (changed){
+        changed = 0;
+        CseCandidate *candidates = NULL;
+        size_t candidate_count = 0;
+        size_t candidate_capacity = 0;
+        MirSsaStatus status = MIR_SSA_OK;
+        for (size_t b = 0; b < n && status == MIR_SSA_OK; b++){
+            if (!ctx->reachable[b])
+                continue;
+            MirBasicBlock *block = &function->blocks[b];
+            for (size_t i = 0; i < block->instruction_count; i++){
+                MirInstruction *instruction = &block->instructions[i];
+                if (!cse_is_pure(instruction->op) || instruction->destination < 0)
+                    continue;
+                int dest = instruction->destination;
+                if (count_definitions_of(function, dest) != 1)
+                    continue;
+                const CseCandidate *match = NULL;
+                if (instruction->op != MIR_CONST_INT && instruction->op != MIR_CONST_FLOAT &&
+                    count_definitions_of(function, instruction->source1) == 1 &&
+                    (!cse_is_two_source(instruction->op) ||
+                     count_definitions_of(function, instruction->source2) == 1)){
+                    for (size_t c = 0; c < candidate_count; c++){
+                        const CseCandidate *cand = &candidates[c];
+                        if (cand->op != instruction->op || cand->kind != instruction->kind ||
+                            cand->source1 != instruction->source1 || cand->source2 != instruction->source2)
+                            continue;
+                        if (instruction->op == MIR_CMP && cand->binary_op != instruction->binary_op)
+                            continue;
+                        if (instruction->op == MIR_CONST_INT && cand->int_value != instruction->int_value)
+                            continue;
+                        if (instruction->op == MIR_CONST_FLOAT &&
+                            memcmp(&cand->float_value, &instruction->float_value, sizeof(double)) != 0)
+                            continue;
+                        int dominates = cand->block == b ? cand->index < i
+                            : ctx->dominates[b * n + cand->block];
+                        if (!dominates || cand->dest == dest)
+                            continue;
+                        if (count_definitions_of(function, cand->dest) != 1)
+                            continue;
+                        match = cand;
+                        break;
+                    }
+                }
+                if (instruction->op == MIR_CONST_INT || instruction->op == MIR_CONST_FLOAT){
+                    for (size_t c = 0; c < candidate_count; c++){
+                        const CseCandidate *cand = &candidates[c];
+                        if (cand->op != instruction->op)
+                            continue;
+                        if (instruction->op == MIR_CONST_INT && cand->int_value != instruction->int_value)
+                            continue;
+                        if (instruction->op == MIR_CONST_FLOAT &&
+                            memcmp(&cand->float_value, &instruction->float_value, sizeof(double)) != 0)
+                            continue;
+                        int dominates = cand->block == b ? cand->index < i
+                            : ctx->dominates[b * n + cand->block];
+                        if (!dominates || cand->dest == dest)
+                            continue;
+                        if (count_definitions_of(function, cand->dest) != 1)
+                            continue;
+                        match = cand;
+                        break;
+                    }
+                }
+                if (match){
+                    int replacement = match->dest;
+                    if (replace_uses_of(function, dest, replacement))
+                        changed = 1;
+                    continue;
+                }
+                if (candidate_count == candidate_capacity){
+                    size_t next = candidate_capacity ? candidate_capacity * 2 : 32;
+                    CseCandidate *grown = realloc(candidates, next * sizeof(*grown));
+                    if (!grown){
+                        status = MIR_SSA_OUT_OF_MEMORY;
+                        break;
+                    }
+                    candidates = grown;
+                    candidate_capacity = next;
+                }
+                CseCandidate *cand = &candidates[candidate_count++];
+                cand->dest = dest;
+                cand->op = instruction->op;
+                cand->source1 = instruction->source1;
+                cand->source2 = instruction->source2;
+                cand->int_value = instruction->int_value;
+                cand->float_value = instruction->float_value;
+                cand->kind = instruction->kind;
+                cand->binary_op = instruction->binary_op;
+                cand->block = b;
+                cand->index = i;
+            }
+        }
+        free(candidates);
+        if (status != MIR_SSA_OK)
+            return status;
+    }
+    for (size_t b = 0; b < n; b++){
+        MirBasicBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count;){
+            MirInstruction *instruction = &block->instructions[i];
+            if (cse_is_pure(instruction->op) && instruction->destination >= 0 &&
+                count_uses_of(function, instruction->destination) == 0){
+                free(instruction->name);
+                free(instruction->arguments);
+                free(instruction->argument_sizes);
+                free(instruction->argument_classes);
+                memmove(&block->instructions[i], &block->instructions[i + 1],
+                        (block->instruction_count - i - 1) * sizeof(*block->instructions));
+                block->instruction_count--;
+            } else {
+                i++;
+            }
+        }
+    }
+    return MIR_SSA_OK;
+}
 static int compute_max_vreg(const MirFunction *function){
     int max_vreg = -1;
     for (size_t p = 0; p < function->parameter_count; p++){
@@ -782,6 +952,8 @@ static MirSsaStatus ssa_build_function(const MirModule *module, MirFunction *fun
             function->blocks[b].end_index = position;
         }
         ctx.status = copy_propagate(function);
+        if (ctx.status == MIR_SSA_OK)
+            ctx.status = ssa_cse_and_dce(&ctx);
     }
     if (ctx.status == MIR_SSA_OK){
         size_t position = 0;
