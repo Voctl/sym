@@ -479,12 +479,50 @@ static void test_invalid_pools_and_inputs(void){
     mir_allocation_free(NULL);
     mir_module_free(module);
 }
+static void test_disjoint_segments_share(void){
+    /* %0 is live in b0 and in b2, with a hole over b1 (a returning
+     * branch that defines %2); the hulls overlap but execution
+     * segments do not, so one register suffices with no spills. */
+    MirModule *module = hand_module(1);
+    MirFunction *function = hand_function(module, 0, "main", MIR_VALUE_FLOAT);
+    MirBasicBlock *b0 = hand_block(function, 3);
+    hand_instr(b0, 0, MIR_CONST_FLOAT, 0, -1, -1);
+    b0->instructions[0].float_value = 3.0;
+    hand_instr(b0, 1, MIR_CONST_INT, 1, -1, -1);
+    b0->instructions[1].int_value = 1;
+    b0->instructions[1].kind = MIR_VALUE_INT;
+    hand_instr(b0, 2, MIR_BRANCH, -1, 1, -1);
+    b0->instructions[2].label_id = 2;
+    MirBasicBlock *b1 = hand_block(function, 3);
+    hand_instr(b1, 0, MIR_CONST_FLOAT, 2, -1, -1);
+    b1->instructions[0].float_value = 4.0;
+    hand_instr(b1, 1, MIR_ADD, 3, 2, 2);
+    hand_instr(b1, 2, MIR_RETURN, -1, 3, -1);
+    MirBasicBlock *b2 = hand_block(function, 2);
+    hand_instr(b2, 0, MIR_ADD, 4, 0, 0);
+    hand_instr(b2, 1, MIR_RETURN, -1, 4, -1);
+    hand_finalize(function);
+    MirPhysicalRegister pool_regs[] = {{200, MIR_VALUE_FLOAT}, {201, MIR_VALUE_FLOAT}, {10, MIR_VALUE_INT}};
+    MirRegisterPool pool = {pool_regs, 3};
+    MirAllocation *allocation = allocate_ok(module, &pool);
+    const MirFunctionAllocation *fn = &allocation->functions[0];
+    const MirVRegAssignment *a0 = assignment_of(fn, 0);
+    const MirVRegAssignment *a2 = assignment_of(fn, 2);
+    assert(a0 != NULL && a2 != NULL);
+    assert(a0->location == MIR_LOCATION_REGISTER);
+    assert(a2->location == MIR_LOCATION_REGISTER);
+    assert(a0->physical_register == a2->physical_register);
+    assert(fn->spilled_register_count == 0);
+    mir_allocation_free(allocation);
+    mir_module_free(module);
+}
 int main(void){
     test_straightline_spill_choice();
     test_nonoverlapping_share();
     test_empty_pool_spills_and_reuse();
     test_register_classes();
     test_branch_hull_conservative();
+    test_disjoint_segments_share();
     test_loop_spill_victim();
     test_unreachable_shares_after_expiry();
     test_lowered_parameters_calls_captures();
