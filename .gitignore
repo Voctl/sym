@@ -7,3 +7,6 @@
 /tests/.build/
 /runtime/*.a
 /runtime/*.o
+
+# Benchmark harness and results (kept locally, not tracked)
+/benchmarks/
