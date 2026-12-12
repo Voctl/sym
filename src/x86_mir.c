@@ -210,7 +210,8 @@ static X86MachineStatus validate_operand(const X86MachineModule *module, const X
                 if (pool->registers[i].id == (int)operand->reg)
                     found = 1;
             }
-            if (!found && operand->reg != X86_RAX && operand->reg != X86_XMM0)
+            if (!found && operand->reg != X86_RAX && operand->reg != X86_XMM0 &&
+                operand->reg != X86_R11 && operand->reg != X86_XMM15)
                 return X86_MACHINE_INVALID_REGISTER;
         }
         if (is_destination && operand->virtual_register >= 0 && info->reserved)

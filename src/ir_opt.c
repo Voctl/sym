@@ -1515,3 +1515,153 @@ const char *ir_opt_status_string(IrOptStatus status){
     return "invalid module";
 }
 
+
+/* Loop-invariant constant hoisting at IR level: IR_CONST
+ * definitions inside a loop whose uses are all inside the loop
+ * move to just before the loop header label. Constants are
+ * pure and single-assignment in IR, so this is safe wherever
+ * the loop preheader dominates the uses (structured loops
+ * from our lowering always enter through the fallthrough).
+ * Guarded to call-free, small functions: hoisting lengthens
+ * constant lifetimes, and in call-heavy functions the extra
+ * pressure can exhaust the selector's scratch registers. */
+typedef struct {
+    size_t header_index;
+    size_t back_index;
+} IrLoopRange;
+static int ir_loop_compare(const void *a, const void *b){
+    const IrLoopRange *la = a;
+    const IrLoopRange *lb = b;
+    if (la->header_index != lb->header_index)
+        return la->header_index > lb->header_index ? -1 : 1;
+    return la->back_index < lb->back_index ? -1 : la->back_index > lb->back_index;
+}
+static int ir_temp_used_outside(const IrFunction *function, int temp, size_t lo, size_t hi){
+    for (size_t i = 0; i < function->instruction_count; i++){
+        if (i >= lo && i <= hi)
+            continue;
+        const IrInstruction *in = &function->instructions[i];
+        if (in->source1 == temp || in->source2 == temp)
+            return 1;
+        for (size_t a = 0; a < in->argument_count; a++){
+            if (in->arguments[a] == temp)
+                return 1;
+        }
+    }
+    return 0;
+}
+static IrOptStatus ir_hoist_constants_function(IrFunction *function){
+    if (function->instruction_count > 120)
+        return IR_OPT_OK;
+    for (size_t i = 0; i < function->instruction_count; i++){
+        if (function->instructions[i].op == IR_CALL || function->instructions[i].op == IR_INDIRECT_CALL)
+            return IR_OPT_OK;
+    }
+    IrLoopRange *loops = NULL;
+    size_t loop_count = 0;
+    size_t loop_capacity = 0;
+    for (size_t i = 0; i < function->instruction_count; i++){
+        const IrInstruction *in = &function->instructions[i];
+        int target_label = -1;
+        if (in->op == IR_JUMP)
+            target_label = in->label;
+        else if (in->op == IR_BRANCH)
+            target_label = in->label;
+        else
+            continue;
+        size_t header_index = 0;
+        int found = 0;
+        for (size_t j = 0; j < i; j++){
+            if (function->instructions[j].op == IR_LABEL &&
+                function->instructions[j].label == target_label){
+                header_index = j;
+                found = 1;
+                break;
+            }
+        }
+        if (!found)
+            continue;
+        if (loop_count == loop_capacity){
+            size_t next = loop_capacity ? loop_capacity * 2 : 8;
+            IrLoopRange *grown = realloc(loops, next * sizeof(*grown));
+            if (!grown){
+                free(loops);
+                return IR_OPT_OUT_OF_MEMORY;
+            }
+            loops = grown;
+            loop_capacity = next;
+        }
+        loops[loop_count].header_index = header_index;
+        loops[loop_count].back_index = i;
+        loop_count++;
+    }
+    if (loop_count > 1)
+        qsort(loops, loop_count, sizeof(*loops), ir_loop_compare);
+    for (size_t li = 0; li < loop_count; li++){
+        size_t header = loops[li].header_index;
+        size_t back = loops[li].back_index;
+        size_t *indices = NULL;
+        size_t count = 0;
+        size_t capacity = 0;
+        int oom = 0;
+        for (size_t i = header + 1; i <= back && !oom && count < 4; i++){
+            IrInstruction *in = &function->instructions[i];
+            if (in->op != IR_CONST || in->destination == 0 || in->destination < 0)
+                continue;
+            if (ir_temp_used_outside(function, in->destination, header, back))
+                continue;
+            if (count == capacity){
+                size_t next = capacity ? capacity * 2 : 8;
+                size_t *grown = realloc(indices, next * sizeof(*grown));
+                if (!grown){
+                    oom = 1;
+                    break;
+                }
+                indices = grown;
+                capacity = next;
+            }
+            indices[count++] = i;
+        }
+        if (oom){
+            free(indices);
+            free(loops);
+            return IR_OPT_OUT_OF_MEMORY;
+        }
+        if (!count){
+            free(indices);
+            continue;
+        }
+        IrInstruction *moved = malloc(count * sizeof(*moved));
+        if (!moved){
+            free(indices);
+            free(loops);
+            return IR_OPT_OUT_OF_MEMORY;
+        }
+        for (size_t k = 0; k < count; k++)
+            moved[k] = function->instructions[indices[k]];
+        for (size_t k = count; k > 0; k--){
+            size_t at = indices[k - 1];
+            memmove(&function->instructions[at], &function->instructions[at + 1],
+                    (function->instruction_count - at - 1) * sizeof(*function->instructions));
+            function->instruction_count--;
+        }
+        memmove(&function->instructions[header + count], &function->instructions[header],
+                (function->instruction_count - header) * sizeof(*function->instructions));
+        memcpy(&function->instructions[header], moved, count * sizeof(*moved));
+        function->instruction_count += count;
+        free(moved);
+        free(indices);
+    }
+    free(loops);
+    return IR_OPT_OK;
+}
+IrOptStatus ir_hoist_constants(IrModule *module){
+    if (!module)
+        return IR_OPT_INVALID_MODULE;
+    for (size_t i = 0; i < module->function_count; i++){
+        IrOptStatus status = ir_hoist_constants_function(&module->functions[i]);
+        if (status != IR_OPT_OK)
+            return status;
+    }
+    return IR_OPT_OK;
+}

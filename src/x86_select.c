@@ -225,6 +225,19 @@ static int choose_live_scratch(const MirAllocatedFunction *function, const MirRe
     }
     const MirRegisterSet *before = &scratch->live_before_all[instr_index];
     const MirRegisterSet *after = &scratch->live_after_all[instr_index];
+    {
+        /* Reserved scratch registers: never allocated by the
+         * default mapping, but liveness-checked here so custom
+         * pools that do allocate them stay correct. */
+        int reserved = kind == MIR_VALUE_FLOAT ? (int)X86_XMM15 : (int)X86_R11;
+        int skip = 0;
+        for (size_t e = 0; e < excluded_count; e++){
+            if (excluded[e] == reserved)
+                skip = 1;
+        }
+        if (!skip && !phys_mapped_vreg_live(function, reserved, before, after))
+            return reserved;
+    }
     for (size_t p = 0; p < pool->register_count; p++){
         if (pool->registers[p].kind != kind)
             continue;

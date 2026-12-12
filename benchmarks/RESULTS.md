@@ -117,3 +117,38 @@ mostly `movsd` copy chains from two-address selection in
 straight-line float code. The realistic next step there is
 copy-aware interval splitting in the allocator or a small
 machine-level peephole, measured before and after.
+
+## Inlining, LICM, reserved scratch, allocator guard (2026-12)
+
+`ir_inline_small` inlines small (<= 40 instructions),
+capture-free, non-recursive top-level functions at direct
+call sites before IR optimization; never-stored parameters
+are substituted with the caller's argument temps instead of
+round-tripping through a slot. `ir_hoist_constants` hoists
+loop-invariant IR constants to loop preheaders, but only in
+call-free functions under 120 instructions: hoisting
+lengthens constant lifetimes and, in call-heavy functions,
+exhausted the selector's scratch registers. R11 and XMM15
+are now reserved scratch registers (removed from the default
+allocation mapping; the selector prefers them when free), and
+the allocator rejects physical candidates that conflict with
+an existing assignment in the interference graph, with spill
+victims always taking a fresh spill slot.
+
+Measured medians on this machine (ratios vs C -O2):
+
+| benchmark | before | after | ratio now |
+|---|---:|---:|---:|
+| fib(32) | 25.4ms | 25.5ms | 5.7x |
+| loop_sum 20M | 80.1ms | 75.4ms | 3.2x |
+| arithmetic 2M | 14.7ms | 15.1ms | 5.4x |
+| local_access 5M | 47.2ms | 34.2ms | 4.2x |
+| frequent_calls 2M | 13.5ms | 13.1ms | 5.2x |
+| captures 0.5M | 3.0ms | 2.7ms | 3.0x |
+
+local_access gains ~28% from hoisted constants staying in
+registers; frequent_calls keeps its inlining gain. Beating
+`cc -O2` outright remains out of reach for this backend
+(GCC has SSA, vectorization and loop transforms we do not);
+the remaining gap is mostly `movsd` copy chains from
+two-address selection in straight-line float code.

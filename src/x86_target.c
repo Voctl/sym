@@ -157,13 +157,16 @@ X86TargetStatus x86_default_mapping(const MirRegisterPool *pool, X86RegisterMapp
         return X86_TARGET_INVALID_MAP;
     /* R10 is omitted: ABI lowering uses it as the static-link
      * register for nested functions. */
+    /* R11 is intentionally absent: the selector reserves it as
+     * a scratch register for two-address operand staging. */
     static const X86Reg gp_order[] = {
         X86_RCX, X86_RSI, X86_RDI, X86_R8, X86_R9,
-        X86_R11, X86_RBX, X86_R12, X86_R13, X86_R14, X86_R15
+        X86_RBX, X86_R12, X86_R13, X86_R14, X86_R15
     };
+    /* XMM15 is reserved as the selector's float scratch. */
     static const X86Reg xmm_order[] = {
         X86_XMM1, X86_XMM2, X86_XMM3, X86_XMM4, X86_XMM5, X86_XMM6, X86_XMM7,
-        X86_XMM8, X86_XMM9, X86_XMM10, X86_XMM11, X86_XMM12, X86_XMM13, X86_XMM14, X86_XMM15
+        X86_XMM8, X86_XMM9, X86_XMM10, X86_XMM11, X86_XMM12, X86_XMM13, X86_XMM14
     };
     size_t gp_next = 0;
     size_t xmm_next = 0;

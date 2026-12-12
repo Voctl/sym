@@ -371,6 +371,8 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
     }
     {
         IrOptStatus inline_status = ir_inline_small(ir);
+        if (inline_status == IR_OPT_OK)
+            inline_status = ir_hoist_constants(ir);
         if (inline_status != IR_OPT_OK){
             stage = SYM_STAGE_IR_OPTIMIZE;
             status = SYM_DRIVER_OUT_OF_MEMORY;
@@ -474,10 +476,10 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
     }
     {
         size_t count = 0;
-        for (int i = 0; i < 11; i++){
+        for (int i = 0; i < 10; i++){
             abstract_regs[count++] = (MirPhysicalRegister){100 + i, MIR_VALUE_INT};
         }
-        for (int i = 0; i < 15; i++){
+        for (int i = 0; i < 14; i++){
             abstract_regs[count++] = (MirPhysicalRegister){200 + i, MIR_VALUE_FLOAT};
         }
         abstract_pool.registers = abstract_regs;
