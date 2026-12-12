@@ -14,8 +14,10 @@
  * loads read the reaching definition, and MIR_PHI nodes are
  * inserted at iterated dominance frontiers of definition
  * blocks, dead phis are pruned, and single-definition moves
- * are copy-propagated. Parameters seed the renaming stack
- * with their parameter vreg. Slots that must stay in memory (captured,
+ * are copy-propagated, same-block common subexpressions are
+ * eliminated, pure operations on known constants are folded
+ * to constants, and dead pure code is removed. Parameters
+ * seed the renaming stack with their parameter vreg. Slots that must stay in memory (captured,
  * address-taken, aggregate/array, or not must-defined before
  * every load) are left untouched, so the result is mixed
  * memory/SSA MIR.
