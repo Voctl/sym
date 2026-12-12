@@ -1759,6 +1759,30 @@ Stmt *parser_parse_statement(Parser *parser){
                 return NULL;
             }
             source = read_whole_file(resolved);
+            if (!source){
+                /* Last resort: one directory above the working
+                 * directory (running tests from a subdirectory). */
+                char *parent_path = join_path("..", relative);
+                if (parent_path){
+                    free(canonical);
+                    free(resolved);
+                    resolved = parent_path;
+                    canonical = canonical_path(resolved);
+                    if (!canonical){
+                        free(resolved);
+                        free(relative);
+                        return NULL;
+                    }
+                    if (parser->imports && import_stack_contains(parser->imports, canonical)){
+                        free(canonical);
+                        free(resolved);
+                        free(relative);
+                        set_error(parser, "import cycle");
+                        return NULL;
+                    }
+                    source = read_whole_file(resolved);
+                }
+            }
         }
         if (!source){
             free(canonical);
