@@ -4,14 +4,14 @@
 -->
 # sym modules and separate compilation
 
-This document defines the module system. It is a design for the
-target language: the current compiler compiles a single source
-file, and everything here beyond the last paragraph of this
-introduction is sequenced work, recorded in the roadmap, mostly
-after pointers and aggregates exist — because a module interface
-must be able to name types, and types are the feature that decides
-what an interface contains. Nothing in this document describes
-current behavior except where it says so.
+This document defines the module system as designed for the
+target language. The current compiler implements a first
+increment of it — file imports with statement splicing and
+cycle detection, described at the end of this document — while
+namespaces, `pub` visibility, and selective imports remain
+sequenced design. Everything between this introduction and the
+implementation notes below is the target design, not current
+behavior.
 
 ## Modules and files
 
@@ -113,3 +113,16 @@ compiler, and `SYM_PATH`-style search directories are a later
 convenience that does not change the semantics above. A program
 that needs a C library links it by name at the final link step,
 in the same invocation that links the sym objects.
+
+
+## Implementation status
+
+Today `import "path";` loads a file at parse time and splices
+its top-level statements into the importing program, in order.
+Paths resolve relative to the importing file first, then the
+working directory, then its parent. Cyclic imports are parse
+errors. There is no namespace or visibility: every top-level
+name shares one scope, so library authors prefix their names.
+The shipped standard library (`std/memory.sym`, `std/string.sym`,
+`std/vec.sym`) uses exactly this mechanism. The namespace and
+`pub` design above is the direction for a later increment.

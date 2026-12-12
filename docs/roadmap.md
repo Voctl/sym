@@ -261,17 +261,14 @@ expensive pass to change.
 
 ## Explicitly deferred decisions
 
-Nested functions and captures work today through a static link
-and are cheap when unused. Whether they survive into the final
-language, or are replaced by function pointers plus explicit
-context parameters, is decided when function pointers land and
-their interaction can be measured; the captures example is the
-test case either way. Cast syntax (`x as i64`) replaces or
-coexists with `to_i64`/`to_f64` at the `bool` increment. `for`
-loops, `break`/`continue`, slices, and string literals each need
-a semantics section before code; string literals in particular
-interact with the memory model (static read-only storage) and are
-expected with the first real standard-library modules, not
-before. Generics, traits, classes, exceptions, and garbage
+Nested functions and captures keep their static-link semantics
+and coexist with function pointers (top-level functions as
+values); replacing them is no longer under consideration.
+Conversions remain spelled `to_i64`/`to_f64`/etc. — no `as`
+cast syntax is planned. `for` loops, `break`/`continue`, and
+string literals have landed with full semantics sections in
+the language and memory-model documents. Slices remain
+undeveloped (indexing and pointers cover the current use
+cases). Generics, traits, classes, exceptions, and garbage
 collection are out of scope for this roadmap altogether, per the
 language-design document's closing section.

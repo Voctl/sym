@@ -1,7 +1,7 @@
 # sym IR binary format
 
 The binary format is the on-disk form of the IR described in
-`docs/ir-spec.md`. It is version 4, little-endian, and contains no C
+`docs/ir-spec.md`. It is version 9, little-endian, and contains no C
 structs, pointers, or padding: every integer is stored in a fixed width
 (unsigned 32-bit counts and lengths, signed 32-bit ids and operands,
 64-bit doubles by bit pattern), and strings are length-prefixed byte
@@ -11,7 +11,11 @@ round trip preserves them exactly.
 
 The layout is a twelve-byte header followed by one record per function.
 The header is the four magic bytes `SYMI`, a `u32` version (currently
-`4`; older versions are rejected), and a `u32` function count. Each function record then stores, in
+`9`; older versions are rejected), and a `u32` function count. A
+module record ends with the string table (count, then each
+entry as a `u32` byte length plus raw bytes), added in v9 for
+string literals; v6 added per-call aggregate metadata, v7 the
+function-pointer instructions, and v8 per-parameter kinds. Each function record then stores, in
 this order: signed function id, signed lexical parent id, the function
 name as a length-prefixed string, the parameter count followed by each
 parameter as a string and a signed parameter variable id, the capture
@@ -38,7 +42,7 @@ the partially built module is freed on any failure. After decoding,
 the module must pass `ir_validate()` in full — opcodes, operands,
 labels, call targets, result-slot shape and both definite-assignment
 analyses — or deserialization fails with `IR_SER_INVALID_DATA` and no
-module is returned. Bad magic is invalid data, a version other than 4
+module is returned. Bad magic is invalid data, a version other than 9
 is `IR_SER_UNSUPPORTED_VERSION`, and running out of input mid-record is
 invalid data rather than a crash.
 

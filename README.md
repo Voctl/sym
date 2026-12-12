@@ -1,78 +1,90 @@
 # sym
 
-sym is a small programming language for numerical and symbolic
-mathematics, written in C11 with no dependencies beyond the C
-standard library, libm, and (for the native backend) the system
-linker. It has one numeric type, doubles -- with the typed `i64` increment described below -- a deliberately small set
-of statements, user-defined functions that can be recursive and can
-close over variables from enclosing scopes, a set of math builtins,
-and symbolic simplification and differentiation in the REPL. The
-same language is implemented several times over, on purpose:
+sym is a small, statically typed systems programming language
+written in C11 with no dependencies beyond the C standard
+library, libm, and (for the native backend) the system linker.
+It started as a small mathematical language (that dialect still
+compiles and runs unchanged) and has grown into a general
+purpose language with a genuine type system: integer widths
+`i8`–`u64`, `f64`, `bool`, `char`, typed pointers (`*T`,
+`*const T`), fixed-size arrays, nominal structs/unions/enums
+with C-compatible layout, payload enums with `match`, function
+pointers, immutable string literals, heap allocation
+(`alloc`/`free`), file imports, and a sym-written standard
+library in `std/` (`std.memory` arena allocation,
+`std.string`, `std.vec` growable collections).
+
+The same language is implemented several times over, on purpose:
 an AST evaluator that defines the semantics, an IR with its own
 interpreter, optimizer and binary serialization format, a
 machine-independent MIR with liveness analysis and linear-scan
-register allocation, and an x86-64 backend that goes through target
-descriptions, instruction selection, SysV ABI lowering, stack frame
-generation, a real machine-code encoder, and an ELF64 relocatable
-object writer. Differential tests run identical programs through
-every layer and compare the results, so the layers cannot silently
-drift apart.
+register allocation, and a native x86-64 backend that goes
+through target descriptions, instruction selection, SysV ABI
+lowering (including aggregate eightbyte classification),
+stack frame generation, a machine-code encoder, and an ELF64
+relocatable object writer. Differential tests run identical
+programs through every layer and compare the results, so the
+layers cannot silently drift apart.
 
-This document describes the implementation as it is at version
-1.0.0, including where it is knowingly incomplete. If a sentence
-here disagrees with the code, the code is right and the document is
-a bug.
+The driver still reports version 1.0.0. This document describes
+the implementation as it is today; if a sentence here disagrees
+with the code, the code is right and the document is a bug.
 
-## Status: transformation in progress
+## Status
 
-sym is being transformed from the 1.0.0 mathematical language
-described below into a small, statically typed, general-purpose
-systems programming language ("small by design, native by
-nature"). The design is defined in `docs/language-design.md`, with
-`docs/type-system.md`, `docs/memory-model.md`, `docs/modules.md`,
-`docs/c-interop.md`, `docs/compiler-architecture.md`,
-`docs/migration.md`, and `docs/roadmap.md` covering the details;
-start with the roadmap for what lands when. The two documents
-describe different things on purpose: this README describes the
-language that exists, and the design documents describe the
-language it is becoming, with implemented and planned features
-kept explicitly separate.
+The transformation described in the design documents
+(`docs/language-design.md`, `docs/type-system.md`,
+`docs/memory-model.md`, `docs/modules.md`, `docs/c-interop.md`,
+`docs/compiler-architecture.md`, `docs/migration.md`,
+`docs/roadmap.md`) is largely landed. Implemented today:
 
-Implemented today, on top of everything below: type annotations
-(`let x: i64 = 5;`, `fn add(a: i64, b: i64) -> i64 { ... }`) checked
-by a type checker that runs as a compiler stage, native
-integer arithmetic at every width through the full
-IR/MIR/x86-64 pipeline (separate integer registers, IDIV division,
-wrapping overflow, integer `%`), a genuine `bool` type
-(comparisons produce `bool`, typed conditions must be `bool`,
-short-circuit `&&`/`||`), pointers and fixed-size arrays, a
-native program entry point — `fn main() -> i32 { ... }` at the top
-level compiles to an executable whose process exit status is
-`main`'s return value (see `examples/is_even_main.sym`) — and C
-interoperability through the System V AMD64 ABI: `extern "C" fn
-puts(s: *const i8) -> i32;` (linked with `--extern-object`/`--extern-lib`)
-calls real C functions with no wrappers. Unannotated 1.0 programs compile
-and behave exactly as they always have; the migration document
-lists precisely what changes for annotated code and what is
-sequenced next (aggregates, heap allocation, modules and separate
-compilation, and the standard library). Annotations
-other than `i64` and `f64` are recognized and rejected with a
-diagnostic naming the unsupported type — never silently
-approximated.
+- type annotations (`let x: i64 = 5;`, `fn add(a: i64, b: i64) -> i64`)
+  checked by a type checker that runs as a compiler stage, at
+  every integer width through the full IR/MIR/x86-64 pipeline
+  (separate integer registers, IDIV division, wrapping
+  overflow, integer `%`), with explicit `to_*` conversions;
+- a genuine `bool` (comparisons produce `bool`, typed
+  conditions must be `bool`, short-circuit `&&`/`||`);
+- pointers and fixed-size arrays, `char` and immutable,
+  NUL-terminated string literals in static `.rodata`;
+- structs, unions, and enums with C-compatible layout
+  (verified byte-for-byte against a C reference program),
+  passed and returned by value, and across `extern "C"` under
+  the System V eightbyte classification;
+- payload enums and exhaustive `match`, a `Result`-style
+  `Ok`/`Err` convention with the `?` operator;
+- function pointers: named functions as values, indirect
+  calls, parameters and returns, and C callbacks in both
+  directions through `extern "C"`;
+- heap allocation (`alloc`/`free`, `*u8` raw pointers),
+  `for` loops with `break`/`continue`, file imports, and the
+  `std/` library described above;
+- a native entry point: `fn main() -> i32 { ... }` at the top
+  level compiles to an executable whose exit status is
+  `main`'s return value (see `examples/is_even_main.sym`).
+
+Unannotated 1.0 programs compile and behave exactly as they
+always have: in unannotated contexts every value is an `f64`
+and boolean results are the numbers `1`/`0`, as before. The
+migration document spells out precisely what changes for
+annotated code. Not yet landed: generic types, first-class
+closures, namespaces/visibility for imports, variadic calls,
+`f32`, and non-Linux targets — see "Known limitations" below
+and the roadmap.
 
 ## What sym is intended to do
 
-sym programs are single expressions or blocks of statements that
-evaluate to a number. There are no strings, no arrays, no objects,
-and only the small `print` and `input` builtins for output and
-input; a native
-executable prints the value of the top-level program when it exits.
-That narrowness is intentional. The interesting problems in sym are
-exact ones: how expressions evaluate, how scopes resolve, how a
-program is lowered through several increasingly machine-shaped
-representations without changing its meaning, and how symbolic
-rewriting interacts with numeric evaluation. A larger language
-would make each of those problems harder to see.
+sym programs are blocks of statements in a small, deliberately
+conservative language: typed scalars, pointers, arrays,
+aggregates, strings as bytes, and explicit heap allocation --
+no garbage collector, no hidden allocation, no implicit
+conversions between integer and floating point. The interesting
+problems in sym are exact ones: how programs are lowered
+through several increasingly machine-shaped representations
+without changing their meaning, how one layout and calling
+convention story stays consistent from the AST evaluator to
+native machine code, and how C interoperability stays honest
+(real C objects, real ABI classification, no approximations).
 
 The implementation philosophy throughout has been to prefer a
 boring, inspectable representation over a clever one, and to make
@@ -199,7 +211,13 @@ exit
 
 ## The language
 
-There is exactly one value type: IEEE doubles. Integers in source
+The unannotated dialect is the original 1.0 language, and it is
+still fully supported: in unannotated contexts every value is an
+IEEE double, exactly as described here. Annotated code adds the
+typed features listed in the status section above; the design
+documents describe both dialects precisely.
+
+There is exactly one value type in the legacy dialect: IEEE doubles. Integers in source
 text are just doubles that happen to be whole, boolean literals
 `true` and `false` are `1` and `0`, and every operator produces a
 double. Division by zero and other non-finite results are errors
@@ -485,8 +503,8 @@ recomputes kinds, hulls and the interference graph from scratch
 and rejects missing or duplicated assignments, class mismatches,
 physical register conflicts between interfering registers, and
 spill slot collisions between overlapping hulls. Move preferences
-from the interference graph are recorded but not yet used for
-coalescing.
+from the interference graph are used for coalescing when the
+source register is free at the allocation point.
 
 ## Allocation rewriting and spilling
 
@@ -704,7 +722,12 @@ in `runtime/` with its own Makefile, because it is linked into
 user programs and should not depend on compiler internals.
 `tests/` contains one test binary per module plus the
 differential and driver suites, and its Makefile is an
-alternative way to build them. `docs/` contains the IR
+alternative way to build them. `std/` holds the sym-written
+standard library (`memory.sym`, `string.sym`, `vec.sym`),
+imported with `import "std/memory.sym";` and similar paths, and
+`examples/` holds runnable programs for each feature area
+(pointers, arrays, structs, enums/unions, function pointers,
+strings, `alloc` arenas, imports, and `Result`/`?`). `docs/` contains the IR
 specification, the IR binary format description, the MIR design
 notes, and the x86 backend notes. `examples/main.sym` is a small
 program that compiles and runs as shown there. `vendor/` contains
@@ -734,14 +757,30 @@ rules in native code (`sin(-0)` is `-0`), and the interpreters'
 algebraic simplifications deliberately avoid identities that would
 change it.
 
-Closures cannot escape: functions are not values, captures live
-exactly as long as their defining activation, and the frontend
-rejects programs that try to return or store a function. Within
-that restriction captures are now correct in native code via the
-static link described above, including owner mutations after the
-nested function was defined, sibling sharing, deep nesting,
+Closures cannot escape: a nested function that captures
+variables is not a value and cannot be stored or returned --
+only top-level (and block-level) functions can be used as
+values, as plain code addresses through function pointers.
+Calling through a null function pointer is undefined behavior.
+Within that restriction captures are correct in native code via
+the static link described above, including owner mutations after
+the nested function was defined, sibling sharing, deep nesting,
 recursive nested functions, and independent environments across
 calls of the same outer function.
+
+Documented representation deviations: `bool` fields and bool
+array elements are word-sized in sym storage (one byte in C), so
+a struct containing `bool` fields must not be passed to C yet;
+`[char; N]` arrays use the uniform word-slot stride inside
+sym-owned storage, so they are not C byte arrays (string
+*pointers* are byte-exact everywhere). Indexing is unchecked
+and dangling pointers are undefined behavior natively; the
+interpreters report some of these as runtime errors instead.
+
+Imports splice files into one scope: there are no namespaces or
+visibility yet, cyclic imports are rejected, and imported names
+share the program's single namespace, so library authors prefix
+their names.
 
 The allocator's interval hull is conservative and can spill more
 than a path-sensitive allocator would. Rewriting can fail with
@@ -757,14 +796,15 @@ driver's generated shim is what prints the program's result.
 
 ## Future directions
 
-The natural next steps are an ELF executable writer to drop the
-external linker dependency, a runtime error channel so native
-error behavior can match the interpreters, coalescing from the
-move preferences the interference graph already records,
-path-sensitive live intervals in the allocator, and eventually
-other targets behind the same Machine IR. None of those are
-started in 1.0.0; the release is the current design made honest
-and reproducible.
+The remaining large items are generic types (deferred by
+design, see `docs/roadmap.md`), a full SSA/mem2reg
+reconstruction once the typed rules are stable, namespace and
+visibility rules for imports, more of the standard library in
+sym (collections beyond `IntVec`/`StrBuf`), an ELF executable
+writer to drop the external linker dependency, and a runtime
+error channel so native error behavior can match the
+interpreters. None of those are started yet; this release is
+the current design made honest and reproducible.
 
 ## Documentation
 

@@ -299,19 +299,20 @@ functions with C-compatible names and layouts. Primitive types map
 to their C counterparts of the same size and signedness (`i32` is
 `int32_t`'s bit pattern, passed in a general-purpose register;
 `f64` is `double`, passed in an XMM register). The same program can
-call `puts` from libc through an extern declaration today once the
-declaration syntax lands; until that increment, the runtime
-wrappers are the only C surface and the document says so.
+call `puts` from libc through an `extern "C"` declaration today;
+the runtime wrappers are the other C surface, for the math
+builtins and allocation.
 
 ## Modules
 
 The module system is designed in `docs/modules.md`: named modules,
 explicit imports, visibility by declaration, one translation unit
 per file, object files via `-c`, and no package manager in the
-first version. The current compiler is single-file; the module
-increment is sequenced after pointers and aggregates because those
-features decide what a module interface must contain (types, not
-just functions).
+first version. The current compiler implements file imports
+(splicing with cycle detection, no namespaces yet); the module
+increment adds namespaces and visibility once the type system
+they must name is stable — pointers and aggregates have landed,
+so that sequencing constraint is satisfied.
 
 ## What is not planned
 

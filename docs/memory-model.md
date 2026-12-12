@@ -32,12 +32,10 @@ can never outlive the frame it points into, and the compiler
 rejects nothing here — the situation is simply unreachable in a
 valid program.
 
-Heap storage is obtained from the standard library's allocation
-functions, which wrap the C allocator exposed by the runtime
-library. The planned interface is deliberately small:
-`alloc(size) -> *u8` (or a typed variant), `free(ptr)`, and a
-typed allocation helper for arrays. Allocation returns null on
-failure. Freeing a null pointer is a no-op. Freeing a pointer
+Heap storage is obtained from the `alloc`/`free` builtins,
+which wrap the C allocator exposed by the runtime library
+(`sym_alloc`/`sym_free`). Allocation returns null on failure
+or for a non-positive size. Freeing a null pointer is a no-op. Freeing a pointer
 twice, freeing a pointer that did not come from the allocator, or
 using a pointer after freeing it are outside the defined
 semantics; the language provides the rope and defines the
@@ -47,10 +45,11 @@ on every free would cost more than the programs this language is
 for can afford. Ownership stays a convention between programmer
 and library, documented at each allocation point.
 
-Static storage (module-level mutable state) is part of the module
-design and not yet implemented; when it arrives, its lifetime is
-the whole program and its initialization order is declaration
-order within a file, before `main` runs.
+Static storage (module-level mutable state) does not exist in
+the current language: there are no global variables. The only
+static storage is immutable string-literal bytes in `.rodata`
+and function code; all mutable state lives in activations and
+on the heap.
 
 ## Pointers and arithmetic
 

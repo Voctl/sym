@@ -10,10 +10,13 @@ the two are not source-compatible in general. This document is the
 complete list of what changes, what keeps working during the
 transition, and what is removed when. It is written for someone
 with a working 1.0 program who wants to know what to do with it.
-At the time of writing, the first typed increment has landed
-(`i64`/`f64` annotations, the type checker, native integer
-lowering); the later rows of the table are sequenced work, and
-each one lands with its own migration note appended here.
+Most of the transformation has landed: the full scalar type
+set, `bool`, pointers and arrays, aggregates with C-compatible
+layout and ABI passing, function pointers, `char` and string
+literals, heap allocation, file imports with a small standard
+library, dynamic collections, enum payloads with `match`, and
+the `Result`/`?` convention. This document records what
+changed for existing programs and what remains open.
 
 ## What keeps working, unchanged
 
@@ -57,31 +60,28 @@ calls an `i64` function fine, and `1.5 + 2` promotes the literal.
 But a variable is not a literal. `let x: i64 = 40; f64_fn(x)` is an
 error, and the fix is `f64_fn(to_f64(x))`, not a literal rewrite.
 
-## What changes later (sequenced, not yet landed)
+## What changed, and what remains
 
-The rest of the transformation arrives in increments, each of which
-will amend this document at its landing. The planned breaking
-changes, in the order they are expected to matter to existing
-programs, are these. Comparison results are now `bool` everywhere (with legacy
-contexts reading them as the numbers 1.0/0.0 at legacy boundaries,
-so no 1.0 program changes meaning), and conditions inside typed
-functions must be `bool`. The typed entry point `fn main() -> i32`
-now exists alongside the legacy program form: a program with a
-top-level typed `main` exits with its return value instead of
-printing its result, so a 1.0 program that becomes a typed program
-wraps its computation in `main` and returns `to_i32(...)` of the
-result, or prints it itself with `print`. Function bodies stop
-implicitly returning their block value once a return type is
-declared (today the checker enforces the declared type for the
-implicit value too, which is the first step of that change).
-Statement-terminating semicolons become required in the new syntax
-areas (declarations, externs, struct fields already use them in
-the design), while the legacy optional-semicolon style remains
-accepted in legacy contexts during the transition. Nested functions
-and captures are under review for the final language (see the
-roadmap); if they are removed, the replacement is function pointers
-plus explicit context parameters, and `examples/captures.sym` is
-the program that will be rewritten to show the migration.
+Landed since the 1.0 baseline, in order: the type checker and
+integer widths; genuine `bool` (comparison results are `bool`
+everywhere, with legacy contexts reading them as `1.0`/`0.0`, so
+no 1.0 program changes meaning); the typed entry point
+`fn main() -> i32` alongside the legacy program form (a program
+with a top-level typed `main` exits with its return value
+instead of printing its result — wrap the computation in `main`
+and return `to_i32(...)` of the result, or print it yourself);
+pointers and arrays; structs/unions/enums with C layout;
+System V aggregate passing to C; function pointers; `char` and
+string literals; `alloc`/`free`; imports and `std/`; `for`
+loops with `break`/`continue`; payload enums with `match`; and
+integer `a.b` field access keeps working unchanged throughout.
+
+Still open, by design decision rather than omission: nested
+functions and captures keep their static-link semantics (they
+coexist with function pointers; `examples/captures.sym` remains
+valid and unchanged), and conversions stay spelled `to_i64`/
+`to_f64`/`to_char`/etc. rather than a cast operator — see the
+roadmap's deferred decisions.
 
 ## Keeping the mathematics
 
