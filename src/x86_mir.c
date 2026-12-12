@@ -231,6 +231,8 @@ static X86MachineStatus validate_operand(const X86MachineModule *module, const X
             return X86_MACHINE_INVALID_OPERAND;
         if (operand->index != (X86Reg)-1 && !reg_class_ok(operand->index, X86_CLASS_GP))
             return X86_MACHINE_INVALID_OPERAND;
+        if (operand->index == X86_RSP)
+            return X86_MACHINE_INVALID_OPERAND;
         if (operand->scale != 1 && operand->scale != 2 && operand->scale != 4 && operand->scale != 8)
             return X86_MACHINE_INVALID_OPERAND;
         if (operand->slot_kind != X86_SLOT_NONE && operand->slot_id < 0)

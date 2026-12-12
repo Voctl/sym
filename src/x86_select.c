@@ -860,7 +860,272 @@ static X86SelectStatus emit_two_address(const MirAllocatedFunction *function, co
         status = emit_binary_reg(block, input, op, destination, source2);
     return status;
 }
-static X86SelectStatus select_instruction(const MirAllocatedFunction *function, const MirRegisterPool *pool, const ScratchInfo *scratch, size_t instr_index, X86BasicBlock *out_block, const MirAllocatedInstruction *input){
+typedef struct {
+    int base_reg;
+    int index_reg;
+    int scale;
+    int valid;
+} MemFold;
+static size_t block_vreg_defs(const MirAllocatedBlock *block, int vreg){
+    size_t count = 0;
+    for (size_t i = 0; i < block->instruction_count; i++){
+        const MirAllocatedInstruction *instruction = &block->instructions[i];
+        if (instruction->destination.kind == MIR_OPERAND_REGISTER && instruction->destination.virtual_register == vreg)
+            count++;
+    }
+    return count;
+}
+static size_t block_vreg_uses(const MirAllocatedBlock *block, int vreg){
+    size_t count = 0;
+    for (size_t i = 0; i < block->instruction_count; i++){
+        const MirAllocatedInstruction *instruction = &block->instructions[i];
+        if (instruction->source1.virtual_register == vreg)
+            count++;
+        if (instruction->source2.virtual_register == vreg)
+            count++;
+        for (size_t a = 0; a < instruction->argument_count; a++){
+            if (instruction->arguments[a].virtual_register == vreg)
+                count++;
+        }
+    }
+    return count;
+}
+static int block_def_between(const MirAllocatedBlock *block, int vreg, size_t from_exclusive, size_t to_exclusive){
+    for (size_t i = from_exclusive + 1; i < to_exclusive && i < block->instruction_count; i++){
+        const MirAllocatedInstruction *instruction = &block->instructions[i];
+        if (instruction->destination.kind == MIR_OPERAND_REGISTER && instruction->destination.virtual_register == vreg)
+            return 1;
+    }
+    return 0;
+}
+static int fold_const_value(const MirAllocatedFunction *function, const MirAllocatedOperand *operand, int64_t *value_out){
+    if (operand->kind == MIR_OPERAND_IMMEDIATE_INT){
+        *value_out = operand->int_value;
+        return 1;
+    }
+    if (operand->kind == MIR_OPERAND_REGISTER)
+        return allocated_const_int_value(function, operand->virtual_register, value_out);
+    return 0;
+}
+/* Finds base + index*scale address patterns feeding a load/store
+ * in this block and marks the mul/add instructions for skipping.
+ * A scaled value may feed several folded addresses in the block;
+ * its mul is skipped only when every use folds. */
+static X86SelectStatus compute_mem_folds(const MirAllocatedFunction *function, const MirRegisterPool *pool,
+                                         const MirAllocatedBlock *block, MemFold *folds, unsigned char *skip){
+    size_t count = block->instruction_count;
+    int *candidate_add = malloc((count ? count : 1) * sizeof(*candidate_add));
+    int *mul_for_add = malloc((count ? count : 1) * sizeof(*mul_for_add));
+    unsigned char *is_candidate_add = calloc(count ? count : 1, sizeof(*is_candidate_add));
+    if (!candidate_add || !mul_for_add || !is_candidate_add){
+        free(candidate_add);
+        free(mul_for_add);
+        free(is_candidate_add);
+        return X86_SELECT_OUT_OF_MEMORY;
+    }
+    for (size_t i = 0; i < count; i++){
+        candidate_add[i] = -1;
+        mul_for_add[i] = -1;
+    }
+    for (size_t i = 0; i < count; i++){
+        const MirAllocatedInstruction *instruction = &block->instructions[i];
+        if (instruction->op != MIR_ALLOC_LOAD_MEM && instruction->op != MIR_ALLOC_STORE_MEM)
+            continue;
+        const MirAllocatedOperand *addr_op = instruction->op == MIR_ALLOC_LOAD_MEM ? &instruction->source1 : &instruction->source2;
+        if (addr_op->kind != MIR_OPERAND_REGISTER || addr_op->virtual_register < 0)
+            continue;
+        int addr_vreg = addr_op->virtual_register;
+        if (block_vreg_uses(block, addr_vreg) != 1 || block_vreg_defs(block, addr_vreg) != 1)
+            continue;
+        for (size_t j = 0; j < i; j++){
+            const MirAllocatedInstruction *candidate = &block->instructions[j];
+            if (candidate->op == MIR_ALLOC_ADD && candidate->destination.kind == MIR_OPERAND_REGISTER &&
+                candidate->destination.virtual_register == addr_vreg){
+                candidate_add[i] = (int)j;
+                is_candidate_add[j] = 1;
+            }
+        }
+    }
+    for (size_t i = 0; i < count; i++){
+        if (candidate_add[i] < 0)
+            continue;
+        size_t add_index = (size_t)candidate_add[i];
+        const MirAllocatedInstruction *add = &block->instructions[add_index];
+        const MirAllocatedOperand *orientations[2][2] = {
+            {&add->source1, &add->source2},
+            {&add->source2, &add->source1}
+        };
+        for (int o = 0; o < 2 && !folds[i].valid; o++){
+            const MirAllocatedOperand *base_op = orientations[o][0];
+            const MirAllocatedOperand *scaled_op = orientations[o][1];
+            if (base_op->kind != MIR_OPERAND_REGISTER || scaled_op->kind != MIR_OPERAND_REGISTER ||
+                base_op->virtual_register < 0 || scaled_op->virtual_register < 0)
+                continue;
+            int base_vreg = base_op->virtual_register;
+            int scaled_vreg = scaled_op->virtual_register;
+            int index_vreg = -1;
+            const MirAllocatedOperand *index_op_found = NULL;
+            int scale = 1;
+            size_t mul_index = 0;
+            int have_mul = 0;
+            if (block_vreg_defs(block, scaled_vreg) == 1){
+                for (size_t j = 0; j < add_index; j++){
+                    const MirAllocatedInstruction *candidate = &block->instructions[j];
+                    if (candidate->destination.virtual_register == scaled_vreg && candidate->destination.kind == MIR_OPERAND_REGISTER &&
+                        candidate->op == MIR_ALLOC_MUL){
+                        mul_index = j;
+                        have_mul = 1;
+                    }
+                }
+                if (!have_mul)
+                    continue;
+                int scaled_uses_folded = 1;
+                for (size_t u = 0; u < count; u++){
+                    const MirAllocatedInstruction *user = &block->instructions[u];
+                    int uses_scaling = user->source1.virtual_register == scaled_vreg || user->source2.virtual_register == scaled_vreg;
+                    for (size_t a = 0; a < user->argument_count; a++){
+                        if (user->arguments[a].virtual_register == scaled_vreg)
+                            uses_scaling = 1;
+                    }
+                    if (uses_scaling && !is_candidate_add[u])
+                        scaled_uses_folded = 0;
+                }
+                if (!scaled_uses_folded)
+                    continue;
+                const MirAllocatedInstruction *mul = &block->instructions[mul_index];
+                const MirAllocatedOperand *mul_ops[2][2] = {
+                    {&mul->source1, &mul->source2},
+                    {&mul->source2, &mul->source1}
+                };
+                int matched = 0;
+                for (int mo = 0; mo < 2 && !matched; mo++){
+                    int64_t scale_value = 0;
+                    if (!fold_const_value(function, mul_ops[mo][0], &scale_value))
+                        continue;
+                    if (scale_value != 1 && scale_value != 2 && scale_value != 4 && scale_value != 8)
+                        continue;
+                    if (mul_ops[mo][1]->kind != MIR_OPERAND_REGISTER || mul_ops[mo][1]->virtual_register < 0)
+                        continue;
+                    scale = (int)scale_value;
+                    index_vreg = mul_ops[mo][1]->virtual_register;
+                    index_op_found = mul_ops[mo][1];
+                    matched = 1;
+                }
+                if (!matched)
+                    continue;
+                if (block_def_between(block, index_vreg, mul_index, i) ||
+                    block_def_between(block, base_vreg, add_index, i))
+                    continue;
+            } else if (block_vreg_defs(block, scaled_vreg) == 0){
+                int defined_by_mul_elsewhere = 0;
+                for (size_t fb = 0; fb < function->block_count && !defined_by_mul_elsewhere; fb++){
+                    const MirAllocatedBlock *fblock = &function->blocks[fb];
+                    for (size_t fi = 0; fi < fblock->instruction_count; fi++){
+                        const MirAllocatedInstruction *candidate = &fblock->instructions[fi];
+                        if (candidate->op == MIR_ALLOC_MUL && candidate->destination.virtual_register == scaled_vreg)
+                            defined_by_mul_elsewhere = 1;
+                    }
+                }
+                if (defined_by_mul_elsewhere)
+                    continue;
+                index_vreg = scaled_vreg;
+                index_op_found = scaled_op;
+                scale = 1;
+                have_mul = 0;
+                if (block_def_between(block, base_vreg, add_index, i))
+                    continue;
+            } else {
+                continue;
+            }
+            X86Operand base_xop;
+            X86Operand index_xop;
+            if (index_vreg < 0 || !index_op_found || translate_register(pool, base_op, &base_xop) != X86_SELECT_OK ||
+                translate_register(pool, index_op_found, &index_xop) != X86_SELECT_OK)
+                continue;
+            if ((int)index_xop.reg == (int)X86_RSP)
+                continue;
+            /* The folded load reads base/index registers at the
+             * load point, so neither the address computation nor
+             * any intervening instruction may have overwritten
+             * them by then. */
+            {
+                int add_dest_phys = add->destination.kind == MIR_OPERAND_REGISTER ? add->destination.physical_register : -1;
+                /* allocated operands carry pool ids equal to X86Reg values */
+                if (add_dest_phys == (int)base_xop.reg || add_dest_phys == (int)index_xop.reg)
+                    continue;
+                if (have_mul){
+                    const MirAllocatedInstruction *mul = &block->instructions[mul_index];
+                    int mul_dest_phys = mul->destination.kind == MIR_OPERAND_REGISTER ? mul->destination.physical_register : -1;
+                    if (mul_dest_phys == (int)index_xop.reg)
+                        continue;
+                }
+                int clobbered = 0;
+                for (size_t j = mul_index + (have_mul ? 1 : 0); j < i && !clobbered; j++){
+                    const MirAllocatedInstruction *between = &block->instructions[j];
+                    if (between->destination.kind != MIR_OPERAND_REGISTER)
+                        continue;
+                    if (between->destination.physical_register == (int)index_xop.reg &&
+                        between->destination.virtual_register != index_vreg)
+                        clobbered = 1;
+                    if (j > add_index && between->destination.physical_register == (int)base_xop.reg &&
+                        between->destination.virtual_register != base_vreg)
+                        clobbered = 1;
+                }
+                if (clobbered)
+                    continue;
+            }
+            folds[i].base_reg = (int)base_xop.reg;
+            folds[i].index_reg = (int)index_xop.reg;
+            folds[i].scale = scale;
+            folds[i].valid = 1;
+            skip[add_index] = 1;
+            if (have_mul)
+                mul_for_add[add_index] = (int)mul_index;
+        }
+    }
+    for (size_t i = 0; i < count; i++){
+        if (mul_for_add[i] < 0)
+            continue;
+        size_t mul_index = (size_t)mul_for_add[i];
+        int scaled_vreg = block->instructions[mul_index].destination.virtual_register;
+        int all_folded = 1;
+        for (size_t u = 0; u < count; u++){
+            const MirAllocatedInstruction *user = &block->instructions[u];
+            int uses_scaling = user->source1.virtual_register == scaled_vreg || user->source2.virtual_register == scaled_vreg;
+            for (size_t a = 0; a < user->argument_count; a++){
+                if (user->arguments[a].virtual_register == scaled_vreg)
+                    uses_scaling = 1;
+            }
+            if (uses_scaling && !(is_candidate_add[u] && skip[u]))
+                all_folded = 0;
+        }
+        if (all_folded){
+            skip[mul_index] = 1;
+            const MirAllocatedInstruction *mul = &block->instructions[mul_index];
+            const MirAllocatedOperand *mul_ops[2] = {&mul->source1, &mul->source2};
+            for (int oi = 0; oi < 2; oi++){
+                if (mul_ops[oi]->kind != MIR_OPERAND_REGISTER || mul_ops[oi]->virtual_register < 0)
+                    continue;
+                int const_vreg = mul_ops[oi]->virtual_register;
+                int64_t const_value = 0;
+                if (!allocated_const_int_value(function, const_vreg, &const_value))
+                    continue;
+                if (block_vreg_uses(block, const_vreg) != 1)
+                    continue;
+                for (size_t j = 0; j < count; j++){
+                    const MirAllocatedInstruction *candidate = &block->instructions[j];
+                    if (candidate->op == MIR_ALLOC_CONST_INT && candidate->destination.virtual_register == const_vreg)
+                        skip[j] = 1;
+                }
+            }
+        }
+    }
+    free(candidate_add);
+    free(mul_for_add);
+    free(is_candidate_add);
+    return X86_SELECT_OK;
+}
+static X86SelectStatus select_instruction(const MirAllocatedFunction *function, const MirRegisterPool *pool, const ScratchInfo *scratch, size_t instr_index, X86BasicBlock *out_block, const MirAllocatedInstruction *input, const MemFold *fold){
     X86SelectStatus status = X86_SELECT_OK;
     X86Operand destination;
     X86Operand source1;
@@ -946,6 +1211,11 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         memory.virtual_register = -1;
         memory.width_bits = destination.width_bits;
         memory.value_kind = destination.value_kind;
+        if (fold && fold->valid){
+            memory.base = (X86Reg)fold->base_reg;
+            memory.index = (X86Reg)fold->index_reg;
+            memory.scale = fold->scale;
+        }
         if (input->int_value == 1 || input->int_value == 2){
             memory.width_bits = 8;
             return emit_mov(out_block, input, input->int_value == 1 ? X86_MOVSX : X86_MOVZX, destination, memory);
@@ -966,6 +1236,11 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         memory.virtual_register = -1;
         memory.width_bits = source1.width_bits;
         memory.value_kind = source1.value_kind;
+        if (fold && fold->valid){
+            memory.base = (X86Reg)fold->base_reg;
+            memory.index = (X86Reg)fold->index_reg;
+            memory.scale = fold->scale;
+        }
         if (input->int_value == 1 || input->int_value == 2)
             memory.width_bits = 8;
         return emit_mov(out_block, input, source1.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, memory, source1);
@@ -1649,6 +1924,12 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
         }
         for (size_t sl = 0; sl < function->slot_count; sl++)
             forward_map[sl] = -1;
+        MemFold *folds = calloc(function->blocks[b].instruction_count ? function->blocks[b].instruction_count : 1, sizeof(*folds));
+        unsigned char *skip = calloc(function->blocks[b].instruction_count ? function->blocks[b].instruction_count : 1, sizeof(*skip));
+        if (!folds || !skip)
+            status = X86_SELECT_OUT_OF_MEMORY;
+        if (status == X86_SELECT_OK)
+            status = compute_mem_folds(function, pool, &function->blocks[b], folds, skip);
         for (size_t i = 0; i < function->blocks[b].instruction_count && status == X86_SELECT_OK; i++){
             const MirAllocatedInstruction *input = &function->blocks[b].instructions[i];
             int slot_index = -1;
@@ -1674,8 +1955,8 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
                     forwarded = status == X86_SELECT_OK;
                 }
             }
-            if (!forwarded)
-                status = select_instruction(function, pool, &scratch, function->blocks[b].start_index + i, out_block, input);
+            if (!forwarded && !skip[i])
+                status = select_instruction(function, pool, &scratch, function->blocks[b].start_index + i, out_block, input, &folds[i]);
             if (status == X86_SELECT_OK && forward_map){
                 if (input->op == MIR_ALLOC_STORE_MEM){
                     /* A store through a pointer may alias any slot. */
@@ -1705,6 +1986,8 @@ static X86SelectStatus select_function(const MirAllocatedFunction *function, con
             }
         }
         free(forward_map);
+        free(folds);
+        free(skip);
     }
     scratch_dispose(&scratch);
     if (status != X86_SELECT_OK)
