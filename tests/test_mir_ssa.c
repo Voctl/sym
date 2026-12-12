@@ -144,7 +144,7 @@ static size_t count_op(const MirModule *module, MirOp op){
     return count;
 }
 static void test_cse(void){
-    MirModule *mir = make_mir("{ let x = 3; let y = x * x + x * x; y }");
+    MirModule *mir = make_mir("{ fn f(x) { return x * x + x * x } f(3) }");
     assert(mir_ssa_build(mir) == MIR_SSA_OK);
     assert(count_op(mir, MIR_MUL) == 1);
     double value = 0.0;
@@ -154,6 +154,28 @@ static void test_cse(void){
     mir = make_mir("{ let i = 0; let a = 0; while (i < 4) { a = a + (i * i + i * i); i = i + 1 } a }");
     assert(mir_ssa_build(mir) == MIR_SSA_OK);
     assert(count_op(mir, MIR_MUL) == 1);
+    assert(mir_interpret(mir, &value) == MIR_INTERPRETER_OK);
+    assert(value == 28);
+    mir_module_free(mir);
+}
+static void test_constant_fold(void){
+    MirModule *mir = make_mir("{ let x = 2 + 3 * 4; x + 1 }");
+    assert(mir_ssa_build(mir) == MIR_SSA_OK);
+    assert(count_op(mir, MIR_ADD) == 0);
+    assert(count_op(mir, MIR_MUL) == 0);
+    double value = 0.0;
+    assert(mir_interpret(mir, &value) == MIR_INTERPRETER_OK);
+    assert(value == 15);
+    mir_module_free(mir);
+    mir = make_mir("{ let x: i64 = 2 + 3; x * 4 }");
+    assert(mir_ssa_build(mir) == MIR_SSA_OK);
+    assert(count_op(mir, MIR_MUL) == 0);
+    assert(count_op(mir, MIR_ADD) == 0);
+    assert(mir_interpret(mir, &value) == MIR_INTERPRETER_OK);
+    assert(value == 20);
+    mir_module_free(mir);
+    mir = make_mir("{ let i = 0; let a = 10; while (i < 3) { a = a + 2 * 3; i = i + 1 } a }");
+    assert(mir_ssa_build(mir) == MIR_SSA_OK);
     assert(mir_interpret(mir, &value) == MIR_INTERPRETER_OK);
     assert(value == 28);
     mir_module_free(mir);
@@ -172,6 +194,7 @@ int main(void){
     test_other_control_flow();
     test_liveness_phi_edges();
     test_cse();
+    test_constant_fold();
     test_invalid_input();
     puts("mir ssa tests passed");
     return 0;
