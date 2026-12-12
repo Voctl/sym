@@ -141,6 +141,12 @@ static void test_compile_and_run(void){
     compile_and_run(compiler, "sym_driver_array_sum.sym", "{ let a: [i64; 5] = [1, 2, 3, 4, 5]; let s: i64 = 0; let i: i64 = 0; while (i < 5) { s = s + a[i]; i = i + 1 } s }", 15);
     compile_and_run(compiler, "sym_driver_array_ptr.sym", "{ let a: [i64; 4] = [10, 20, 30, 40]; let p: *i64 = &a[0]; p[2] }", 30);
     compile_and_run(compiler, "sym_driver_array_bool.sym", "{ let a: [bool; 3] = [true, false, true]; if (a[0] && a[2]) { 1 } else { 0 } }", 1);
+    /* Constant-divisor division/remainder use magic multiplication;
+     * expected values are truncating div/mod sums over -50..49. */
+    compile_and_run(compiler, "sym_driver_constdiv7.sym", "{ let s: i64 = 0; let i: i64 = -50; while (i < 50) { s = s + (i * 1000) % 7 + (i * 1000) / 7; i = i + 1; } to_f64(s) }", -7148);
+    compile_and_run(compiler, "sym_driver_constdivm7.sym", "{ let s: i64 = 0; let i: i64 = -50; while (i < 50) { s = s + (i * 1000) % -7 + (i * 1000) / -7; i = i + 1; } to_f64(s) }", 7136);
+    compile_and_run(compiler, "sym_driver_constdiv97.sym", "{ let s: i64 = 0; let i: i64 = -50; while (i < 50) { s = s + (i * 1000) % 97 + (i * 1000) / 97; i = i + 1; } to_f64(s) }", -560);
+    compile_and_run(compiler, "sym_driver_constdivbig.sym", "{ let s: i64 = 0; let i: i64 = -50; while (i < 50) { s = s + (i * 1000) % 1000003 + (i * 1000) / 1000003; i = i + 1; } to_f64(s) }", -50000);
     compile_and_run(compiler, "sym_driver_capture_addr.sym", "{ let x: i64 = 1; fn set() -> i64 { let q: *i64 = &x; *q = 9; return x } set() + x }", 18);
     compile_and_exit(compiler, "sym_driver_struct_exit.sym", "struct P { x: i64, y: i64 } fn main() -> i32 { let p: P = P { x: 10, y: 20 }; p.x = p.x + p.y; return to_i32(p.x); }", 30);
     compile_and_exit(compiler, "sym_driver_struct_ptr.sym", "struct P { x: i64, y: i64 } fn main() -> i32 { let p: P = P { x: 3, y: 4 }; let q: *P = &p; q.x = 30; if (q.y == 4 && p.x == 30) { return 0; } return 1; }", 0);
