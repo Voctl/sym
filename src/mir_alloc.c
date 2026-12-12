@@ -18,6 +18,11 @@ typedef struct {
     int kind;
     size_t start;
     size_t end;
+    /* Live segments from liveness; when segment_count is 0 the
+     * interval uses the single hull range [start, end) (dead
+     * definitions synthesized by compute_hull). */
+    const MirLiveSegment *segments;
+    size_t segment_count;
     int physical_index;
     int spill_slot;
 } Interval;
@@ -69,6 +74,7 @@ static int is_definition_op(MirOp op){
     case MIR_CALL:
     case MIR_FUNC_ADDR:
     case MIR_STR_ADDR:
+    case MIR_PHI:
     case MIR_INDIRECT_CALL:
         return 1;
     default:
@@ -126,6 +132,7 @@ static int expected_dest_kind(const MirModule *module, const MirFunction *functi
         if (source1 < 0 || source2 < 0)
             return -1;
         return source1 == MIR_VALUE_FLOAT && source2 == MIR_VALUE_FLOAT ? MIR_VALUE_FLOAT : -2;
+    case MIR_PHI: return (int)instruction->kind;
     case MIR_CMP: return instruction->kind == MIR_VALUE_BOOL ? MIR_VALUE_BOOL : MIR_VALUE_INT;
     case MIR_FTOI: return source1 == MIR_VALUE_FLOAT ? MIR_VALUE_INT : (source1 < 0 ? -1 : -2);
     case MIR_ITOF: return source1 == MIR_VALUE_INT || source1 == MIR_VALUE_BOOL ? MIR_VALUE_FLOAT : (source1 < 0 ? -1 : -2);
@@ -240,6 +247,7 @@ static void compute_hull(const MirFunction *function, const MirRegisterLiveness 
             case MIR_CALL:
             case MIR_FUNC_ADDR:
     case MIR_STR_ADDR:
+            case MIR_PHI:
             case MIR_INDIRECT_CALL:
                 definition = instruction->destination;
                 break;
@@ -257,6 +265,39 @@ static void compute_hull(const MirFunction *function, const MirRegisterLiveness 
     }
     *start = first;
     *end = last;
+}
+static int ranges_overlap(size_t a_start, size_t a_end, size_t b_start, size_t b_end){
+    return a_start < b_end && b_start < a_end;
+}
+static int segments_overlap(const MirLiveSegment *a_segments, size_t a_count, size_t a_start, size_t a_end,
+                            const MirLiveSegment *b_segments, size_t b_count, size_t b_start, size_t b_end){
+    if (!a_count && !b_count)
+        return ranges_overlap(a_start, a_end, b_start, b_end);
+    if (!a_count){
+        for (size_t i = 0; i < b_count; i++){
+            if (ranges_overlap(a_start, a_end, b_segments[i].start, b_segments[i].end))
+                return 1;
+        }
+        return 0;
+    }
+    if (!b_count){
+        for (size_t i = 0; i < a_count; i++){
+            if (ranges_overlap(a_segments[i].start, a_segments[i].end, b_start, b_end))
+                return 1;
+        }
+        return 0;
+    }
+    for (size_t i = 0; i < a_count; i++){
+        for (size_t j = 0; j < b_count; j++){
+            if (ranges_overlap(a_segments[i].start, a_segments[i].end, b_segments[j].start, b_segments[j].end))
+                return 1;
+        }
+    }
+    return 0;
+}
+static int intervals_overlap(const Interval *left, const Interval *right){
+    return segments_overlap(left->segments, left->segment_count, left->start, left->end,
+                            right->segments, right->segment_count, right->start, right->end);
 }
 static MirAllocStatus validate_pool(const MirRegisterPool *pool){
     if (!pool)
@@ -277,14 +318,15 @@ static MirAllocStatus validate_pool(const MirRegisterPool *pool){
 static int pool_kind_for(int kind){
     return kind == MIR_VALUE_BOOL ? MIR_VALUE_INT : kind;
 }
-static int find_free_physical(const MirRegisterPool *pool, const Interval *intervals, const size_t *active, size_t active_count, int kind){
+static int find_free_physical(const MirRegisterPool *pool, const Interval *intervals, const size_t *active, size_t active_count, int kind, const Interval *current){
     kind = pool_kind_for(kind);
     for (size_t p = 0; p < pool->register_count; p++){
         if ((int)pool->registers[p].kind != kind)
             continue;
         int used = 0;
         for (size_t a = 0; a < active_count; a++){
-            if (intervals[active[a]].physical_index == (int)p){
+            const Interval *other = &intervals[active[a]];
+            if (other->physical_index == (int)p && intervals_overlap(other, current)){
                 used = 1;
                 break;
             }
@@ -375,6 +417,8 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
         intervals[i].vreg = live->registers[i].vreg;
         intervals[i].kind = kinds[i];
         compute_hull(function, &live->registers[i], &intervals[i].start, &intervals[i].end);
+        intervals[i].segments = live->registers[i].segments;
+        intervals[i].segment_count = live->registers[i].segment_count;
         intervals[i].physical_index = -1;
         intervals[i].spill_slot = -1;
     }
@@ -420,7 +464,8 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
                         continue;
                     int in_use = 0;
                     for (size_t a = 0; a < active_count; a++){
-                        if (intervals[active[a]].physical_index == candidate)
+                        if (intervals[active[a]].physical_index == candidate &&
+                            intervals_overlap(&intervals[active[a]], current))
                             in_use = 1;
                     }
                     if (!in_use && !interval_conflicts_with_graph(graph, intervals, count, current->vreg, candidate))
@@ -430,7 +475,7 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
             }
         }
         if (physical < 0)
-            physical = find_free_physical(pool, intervals, active, active_count, current->kind);
+            physical = find_free_physical(pool, intervals, active, active_count, current->kind, current);
         if (physical >= 0 && interval_conflicts_with_graph(graph, intervals, count, current->vreg, physical))
             physical = -1;
         if (physical >= 0){
@@ -452,7 +497,17 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
             }
         }
         int slot = -1;
-        int steal_victim = candidate != SIZE_MAX && candidate_end > current->end &&
+        int steal_blocked = 0;
+        if (candidate != SIZE_MAX){
+            for (size_t a = 0; a < active_count; a++){
+                if (active[a] == candidate)
+                    continue;
+                if (intervals[active[a]].physical_index == intervals[candidate].physical_index &&
+                    intervals_overlap(&intervals[active[a]], current))
+                    steal_blocked = 1;
+            }
+        }
+        int steal_victim = candidate != SIZE_MAX && candidate_end > current->end && !steal_blocked &&
             !interval_conflicts_excluding(graph, intervals, count, current->vreg, intervals[candidate].physical_index, candidate);
         if (steal_victim){
             /* A victim's hull starts in the past, so it may overlap
@@ -689,7 +744,11 @@ MirAllocStatus mir_allocation_validate(const MirModule *module, const MirRegiste
             for (size_t b = a + 1; b < fn_alloc->assignment_count; b++){
                 const MirVRegAssignment *right = &fn_alloc->assignments[b];
                 int right_column = live_column(fn_live, right->vreg);
-                int overlap = starts[left_column] < ends[right_column] && starts[right_column] < ends[left_column];
+                int overlap = segments_overlap(
+                    fn_live->registers[left_column].segments, fn_live->registers[left_column].segment_count,
+                    starts[left_column], ends[left_column],
+                    fn_live->registers[right_column].segments, fn_live->registers[right_column].segment_count,
+                    starts[right_column], ends[right_column]);
                 if (!overlap)
                     continue;
                 if (left->location == MIR_LOCATION_REGISTER && right->location == MIR_LOCATION_REGISTER &&
