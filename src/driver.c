@@ -18,6 +18,7 @@
 #include "mir_validate.h"
 #include "mir_alloc.h"
 #include "mir_rewrite.h"
+#include "mir_ssa.h"
 #include "x86_target.h"
 #include "x86_mir.h"
 #include "x86_select.h"
@@ -455,6 +456,17 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
             stage = SYM_STAGE_MIR_VALIDATE;
             status = SYM_DRIVER_MIR_VALIDATE_FAILED;
             set_diag(diagnostic, stage, status, mir_validate_status_string(validate_status), 0, 0);
+            goto done;
+        }
+    }
+    {
+        MirSsaStatus ssa_status = mir_ssa_build(mir);
+        if (ssa_status == MIR_SSA_OK)
+            ssa_status = mir_ssa_eliminate_phis(mir);
+        if (ssa_status != MIR_SSA_OK){
+            stage = SYM_STAGE_MIR_VALIDATE;
+            status = ssa_status == MIR_SSA_OUT_OF_MEMORY ? SYM_DRIVER_OUT_OF_MEMORY : SYM_DRIVER_MIR_VALIDATE_FAILED;
+            set_diag(diagnostic, stage, status, "ssa construction failed", 0, 0);
             goto done;
         }
     }

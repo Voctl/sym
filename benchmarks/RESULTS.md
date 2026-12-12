@@ -179,3 +179,20 @@ Benchmarks are within noise of the previous round
 ~4.0x, frequent_calls ~5.4x, captures ~2.9x, fib ~6x);
 true SSA construction and auto-vectorization remain
 unimplemented.
+
+## SSA in the native pipeline (2026-12)
+
+MIR now passes through SSA construction and phi elimination
+before localization promotion and allocation
+(`mir_ssa_build` + `mir_ssa_eliminate_phis` in the driver).
+Loop-carried values survive as phi nodes, then as staged
+parallel copies (through fresh temporaries) on predecessor
+edges, then ordinary MOVs the allocator can coalesce.
+Liveness treats phi arguments as uses on predecessor edges;
+interference treats phi destinations as definitions
+conflicting with values live after the phi.
+
+Benchmarks are within noise of the previous round; the
+value of the SSA stage is as a foundation for SSA-based
+optimizations (copy propagation, SCCP-style folding, GVN)
+that need reaching definitions rather than stack slots.
