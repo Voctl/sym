@@ -803,3 +803,5 @@ so native error behavior can match the interpreters. None of those are started y
 sym is distributed under the BSD 2-Clause License. See `LICENSE`
 for the full text. The runtime library is part of the same
 distribution and carries the same license.
+
+[![OpenRepos](https://img.shields.io/endpoint?url=https://openrepos.org/status/sym.openrepos.org.json&style=flat-square)](https://sym.openrepos.org/)
