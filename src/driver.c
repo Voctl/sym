@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include "driver.h"
@@ -167,6 +168,11 @@ static SymDriverStatus run_link(const char *object_path, const char *runtime_lib
     int result = system(command);
     free(command);
     return result == 0 ? SYM_DRIVER_OK : SYM_DRIVER_LINK_FAILED;
+}
+static double sym_profile_now(void){
+    struct timespec ts;
+    timespec_get(&ts, TIME_UTC);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
 }
 static SymDriverStatus dump_text_file(const char *path, int kind, const void *data){
     FILE *file = fopen(path, "w");
@@ -370,7 +376,9 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
             goto done;
         }
     }
+    if (getenv("SYM_PROFILE")) fprintf(stderr, "driver stage=IRLOWER t=%.3f\n", sym_profile_now());
     {
+    if (getenv("SYM_PROFILE")) fprintf(stderr, "driver stage=PREINLINE t=%.3f\n", sym_profile_now());
         IrOptStatus inline_status = ir_inline_small(ir);
         if (inline_status == IR_OPT_OK)
             inline_status = ir_hoist_constants(ir);
@@ -382,6 +390,7 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         }
     }
     {
+    if (getenv("SYM_PROFILE")) fprintf(stderr, "driver stage=POSTINLINE t=%.3f\n", sym_profile_now());
         IrValidateStatus validate_status = ir_validate(ir);
         if (validate_status == IR_VALID_OUT_OF_MEMORY){
             stage = SYM_STAGE_IR_VALIDATE;
@@ -396,6 +405,7 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
             goto done;
         }
     }
+    if (getenv("SYM_PROFILE")) fprintf(stderr, "driver stage=PREIROPT t=%.3f\n", sym_profile_now());
     if (options->optimize){
         IrOptOptions opt_options = ir_opt_default_options();
         IrOptStatus opt_status = ir_optimize_module(ir, &opt_options, &optimized);
@@ -422,6 +432,7 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
             goto done;
         }
     }
+    if (getenv("SYM_PROFILE")) fprintf(stderr, "driver stage=IROPT t=%.3f\n", sym_profile_now());
     {
         MirLowerStatus lower_status = mir_lower(ir, &mir);
         if (lower_status == MIR_LOWER_OUT_OF_MEMORY){
@@ -460,6 +471,7 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         }
     }
     {
+    if (getenv("SYM_PROFILE")) fprintf(stderr, "driver stage=MIRVALIDATE t=%.3f\n", sym_profile_now());
         MirSsaStatus ssa_status = mir_ssa_build(mir);
         if (ssa_status == MIR_SSA_OK)
             ssa_status = mir_ssa_eliminate_phis(mir);
@@ -471,6 +483,7 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         }
     }
     {
+    if (getenv("SYM_PROFILE")) fprintf(stderr, "driver stage=SSA t=%.3f\n", sym_profile_now());
         MirRewriteStatus promote_status = mir_promote_locals(mir);
         if (promote_status != MIR_REWRITE_OK){
             stage = SYM_STAGE_MIR_VALIDATE;
@@ -512,6 +525,7 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         }
     }
     {
+    if (getenv("SYM_PROFILE")) fprintf(stderr, "driver stage=PROMOTE t=%.3f\n", sym_profile_now());
         MirAllocStatus alloc_status = mir_allocate(mir, &concrete_pool, &allocation);
         if (alloc_status == MIR_ALLOC_OUT_OF_MEMORY){
             stage = SYM_STAGE_ALLOCATE;
@@ -527,6 +541,7 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         }
     }
     {
+    if (getenv("SYM_PROFILE")) fprintf(stderr, "driver stage=ALLOC t=%.3f\n", sym_profile_now());
         MirRewriteStatus rewrite_status = mir_rewrite_allocate(mir, &concrete_pool, allocation, &allocated);
         if (rewrite_status == MIR_REWRITE_OUT_OF_MEMORY){
             stage = SYM_STAGE_REWRITE;
@@ -542,6 +557,7 @@ SymDriverStatus sym_driver_compile(const SymDriverOptions *options, SymDriverDia
         }
     }
     {
+    if (getenv("SYM_PROFILE")) fprintf(stderr, "driver stage=REWRITE t=%.3f\n", sym_profile_now());
         X86SelectStatus select_status = x86_select_module(allocated, &concrete_pool, &machine);
         if (select_status == X86_SELECT_OUT_OF_MEMORY){
             stage = SYM_STAGE_SELECT;
