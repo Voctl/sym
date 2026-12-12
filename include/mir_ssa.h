@@ -13,8 +13,9 @@
  * form in place: every store defines a fresh virtual register,
  * loads read the reaching definition, and MIR_PHI nodes are
  * inserted at iterated dominance frontiers of definition
- * blocks. Parameters seed the renaming stack with their
- * parameter vreg. Slots that must stay in memory (captured,
+ * blocks, dead phis are pruned, and single-definition moves
+ * are copy-propagated. Parameters seed the renaming stack
+ * with their parameter vreg. Slots that must stay in memory (captured,
  * address-taken, aggregate/array, or not must-defined before
  * every load) are left untouched, so the result is mixed
  * memory/SSA MIR.
