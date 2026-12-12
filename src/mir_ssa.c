@@ -736,3 +736,145 @@ MirSsaStatus mir_ssa_validate(const MirModule *module){
     }
     return MIR_SSA_OK;
 }
+static MirSsaStatus eliminate_phis_function(MirFunction *function){
+    size_t n = function->block_count;
+    if (!n)
+        return MIR_SSA_OK;
+    unsigned char *reachable = calloc(n, sizeof(*reachable));
+    size_t *stack = malloc(n * sizeof(*stack));
+    if (!reachable || !stack){
+        free(reachable);
+        free(stack);
+        return MIR_SSA_OUT_OF_MEMORY;
+    }
+    size_t depth = 0;
+    reachable[0] = 1;
+    stack[depth++] = 0;
+    while (depth){
+        size_t current = stack[--depth];
+        const MirBasicBlock *block = &function->blocks[current];
+        for (size_t s = 0; s < block->successor_count; s++){
+            int target = block_index_of(function, block->successor_ids[s]);
+            if (target >= 0 && !reachable[target]){
+                reachable[target] = 1;
+                stack[depth++] = (size_t)target;
+            }
+        }
+    }
+    free(stack);
+    int next_vreg = compute_max_vreg(function);
+    MirSsaStatus status = MIR_SSA_OK;
+    for (size_t b = 0; b < n && status == MIR_SSA_OK; b++){
+        MirBasicBlock *block = &function->blocks[b];
+        size_t phi_count = 0;
+        while (phi_count < block->instruction_count && block->instructions[phi_count].op == MIR_PHI)
+            phi_count++;
+        if (!phi_count)
+            continue;
+        int *dests = malloc(phi_count * sizeof(*dests));
+        MirValueKind *kinds = malloc(phi_count * sizeof(*kinds));
+        if (!dests || !kinds){
+            free(dests);
+            free(kinds);
+            status = MIR_SSA_OUT_OF_MEMORY;
+            break;
+        }
+        for (size_t i = 0; i < phi_count; i++){
+            dests[i] = block->instructions[i].destination;
+            kinds[i] = block->instructions[i].kind;
+        }
+        for (size_t pi = 0; pi < block->predecessor_count && status == MIR_SSA_OK; pi++){
+            int pred = block_index_of(function, block->predecessor_ids[pi]);
+            if (pred < 0)
+                continue;
+            if (!reachable[pred])
+                continue;
+            int *temps = malloc(phi_count * sizeof(*temps));
+            if (!temps){
+                status = MIR_SSA_OUT_OF_MEMORY;
+                break;
+            }
+            for (size_t i = 0; i < phi_count; i++){
+                int arg = block->instructions[i].arguments[pi];
+                if (arg < 0)
+                    status = MIR_SSA_NOT_SSA;
+                if (next_vreg == INT_MAX)
+                    status = MIR_SSA_OUT_OF_MEMORY;
+                temps[i] = ++next_vreg;
+            }
+            if (status == MIR_SSA_OK){
+                MirBasicBlock *pred_block = &function->blocks[pred];
+                size_t insert_at = pred_block->instruction_count - 1;
+                size_t line = pred_block->instructions[insert_at].line;
+                MirInstruction *grown = realloc(pred_block->instructions,
+                    (pred_block->instruction_count + 2 * phi_count) * sizeof(*grown));
+                if (!grown){
+                    status = MIR_SSA_OUT_OF_MEMORY;
+                } else {
+                    pred_block->instructions = grown;
+                    memmove(&pred_block->instructions[insert_at + 2 * phi_count],
+                            &pred_block->instructions[insert_at],
+                            sizeof(*grown));
+                    for (size_t i = 0; i < phi_count; i++){
+                        MirInstruction *stage = &pred_block->instructions[insert_at + i];
+                        MirInstruction *commit = &pred_block->instructions[insert_at + phi_count + i];
+                        memset(stage, 0, sizeof(*stage));
+                        stage->op = MIR_MOV;
+                        stage->destination = temps[i];
+                        stage->source1 = block->instructions[i].arguments[pi];
+                        stage->source2 = -1;
+                        stage->slot_id = -1;
+                        stage->label_id = -1;
+                        stage->function_id = -1;
+                        stage->kind = kinds[i];
+                        stage->line = line;
+                        memset(commit, 0, sizeof(*commit));
+                        commit->op = MIR_MOV;
+                        commit->destination = dests[i];
+                        commit->source1 = temps[i];
+                        commit->source2 = -1;
+                        commit->slot_id = -1;
+                        commit->label_id = -1;
+                        commit->function_id = -1;
+                        commit->kind = kinds[i];
+                        commit->line = line;
+                    }
+                    pred_block->instruction_count += 2 * phi_count;
+                }
+            }
+            free(temps);
+        }
+        free(dests);
+        free(kinds);
+        if (status != MIR_SSA_OK)
+            break;
+        for (size_t i = 0; i < phi_count; i++)
+            free(block->instructions[i].arguments);
+        memmove(&block->instructions[0], &block->instructions[phi_count],
+                (block->instruction_count - phi_count) * sizeof(*block->instructions));
+        block->instruction_count -= phi_count;
+    }
+    free(reachable);
+    if (status != MIR_SSA_OK)
+        return status;
+    size_t position = 0;
+    for (size_t b = 0; b < n; b++){
+        function->blocks[b].start_index = position;
+        position += function->blocks[b].instruction_count;
+        function->blocks[b].end_index = position;
+    }
+    return MIR_SSA_OK;
+}
+MirSsaStatus mir_ssa_eliminate_phis(MirModule *module){
+    if (!module)
+        return MIR_SSA_INVALID_MODULE;
+    MirSsaStatus checked = mir_ssa_validate(module);
+    if (checked != MIR_SSA_OK)
+        return checked;
+    for (size_t f = 0; f < module->function_count; f++){
+        MirSsaStatus status = eliminate_phis_function(&module->functions[f]);
+        if (status != MIR_SSA_OK)
+            return status;
+    }
+    return MIR_SSA_OK;
+}

@@ -21,9 +21,14 @@
  *
  * The transformed module stays valid for the MIR validator
  * and the MIR interpreter (phis execute in parallel on block
- * entry). Lowering SSA through liveness, allocation and
- * instruction selection (phi elimination on edges) is a
- * later stage and is not wired into the native pipeline yet.
+ * entry). Liveness treats phi arguments as uses on the
+ * corresponding predecessor edges.
+ *
+ * mir_ssa_eliminate_phis() destroys SSA form before register
+ * allocation: for every phi and predecessor it inserts a
+ * parallel copy on the edge (staged through fresh temporaries
+ * so simultaneous phis cannot clobber each other's sources),
+ * then removes the phi instructions.
  */
 typedef enum {
     MIR_SSA_OK = 0,
@@ -37,4 +42,5 @@ MirSsaStatus mir_ssa_build(MirModule *module);
  * predecessor, phi destinations are defined exactly once,
  * and every phi argument is filled in. */
 MirSsaStatus mir_ssa_validate(const MirModule *module);
+MirSsaStatus mir_ssa_eliminate_phis(MirModule *module);
 #endif
