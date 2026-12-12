@@ -92,7 +92,8 @@ static const BuiltinFunction builtins[] = {
 int eval_is_builtin_function(const char *name){
     if (!name || !name[0])
         return 0;
-    if (strcmp(name, "pow") == 0 || strcmp(name, "input") == 0)
+    if (strcmp(name, "pow") == 0 || strcmp(name, "input") == 0 ||
+        strcmp(name, "alloc") == 0 || strcmp(name, "free") == 0)
         return 1;
     for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++){
         if (strcmp(name, builtins[i].name) == 0)
@@ -107,8 +108,10 @@ static int ref_is_scalar(SymTypeRef ref, SymType type){
     return ref.kind == SYM_TYPE_REF_SCALAR && ref.scalar == type;
 }
 static int scalar_kind_of(SymType type){
-    if (type == SYM_TYPE_CHAR)
+    if (type == SYM_TYPE_CHAR || type == SYM_TYPE_I8)
         return 3;
+    if (type == SYM_TYPE_U8)
+        return 4;
     if (type == SYM_TYPE_I64 || type == SYM_TYPE_I32)
         return 1;
     if (type == SYM_TYPE_BOOL)
@@ -280,11 +283,11 @@ static EvalStatus read_memory_value(Environment *env, size_t address, int kind, 
         *result = value;
         return EVAL_OK;
     }
-    if (kind == 3){
+    if (kind == 3 || kind == 4){
         unsigned char byte = 0;
         if (!environment_mem_read(env, address, &byte, sizeof(byte)))
             return EVAL_INVALID_EXPRESSION;
-        *result = (double)(int8_t)byte;
+        *result = kind == 3 ? (double)(int8_t)byte : (double)byte;
         return EVAL_OK;
     }
     int64_t value = 0;
@@ -298,7 +301,7 @@ static EvalStatus write_memory_value(Environment *env, size_t address, int kind,
         return EVAL_INVALID_EXPRESSION;
     if (kind == 0)
         return environment_mem_write(env, address, &value, sizeof(value)) ? EVAL_OK : EVAL_INVALID_EXPRESSION;
-    if (kind == 3){
+    if (kind == 3 || kind == 4){
         unsigned char byte = (unsigned char)(int64_t)value;
         return environment_mem_write(env, address, &byte, sizeof(byte)) ? EVAL_OK : EVAL_INVALID_EXPRESSION;
     }
@@ -349,7 +352,7 @@ static EvalStatus eval_index_address(const Expr *expr, Environment *env, size_t 
     /* Signed offset computation with a bounds sanity check against
      * the shared registry is done by the memory read/write helpers. */
     {
-        int64_t stride = (!base_is_array && kind == 3) ? 1 : 8;
+        int64_t stride = (!base_is_array && (kind == 3 || kind == 4)) ? 1 : 8;
         *address_out = (size_t)((int64_t)base_address + index * stride);
     }
     *kind_out = kind;
@@ -622,6 +625,32 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
         if (!isfinite(value))
             return EVAL_MATH_ERROR;
         *result = value;
+        return EVAL_OK;
+    }
+    if (strcmp(name, "alloc") == 0 || strcmp(name, "free") == 0){
+        if (count != 1)
+            return EVAL_ARGUMENT_COUNT;
+        double argument = 0.0;
+        EvalStatus status = eval_node(expr->as.call.arguments[0], env, &argument, depth + 1);
+        if (status != EVAL_OK)
+            return status;
+        if (strcmp(name, "free") == 0){
+            /* Interpreter memory is bump-owned for the whole run:
+             * free releases nothing (documented divergence; the
+             * storage simply stays valid until the run ends). */
+            *result = 0.0;
+            return EVAL_OK;
+        }
+        int64_t size = (int64_t)argument;
+        if (size <= 0){
+            *result = 0.0;
+            return EVAL_OK;
+        }
+        size_t address = environment_alloc_bytes((Environment *)env, (size_t)size);
+        if (!address)
+            return EVAL_OUT_OF_MEMORY;
+        memset(env->memory->bytes + address, 0, (size_t)size);
+        *result = (double)address;
         return EVAL_OK;
     }
     if (strcmp(name, "pow") == 0){

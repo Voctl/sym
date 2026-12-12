@@ -140,6 +140,9 @@ static int expected_dest_kind(const MirModule *module, const MirFunction *functi
     case MIR_INDIRECT_CALL:
         return (int)instruction->kind;
     case MIR_CALL:
+        if (instruction->function_id == -1 && instruction->name && strcmp(instruction->name, "alloc") == 0){
+            return MIR_VALUE_INT;
+        }
         if (instruction->function_id == -2){
             return (int)instruction->kind;
         }

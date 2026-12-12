@@ -32,5 +32,8 @@ double sym_ceil(double x);
 double sym_round(double x);
 double sym_pow(double x, double y);
 double sym_print(double x);
+#include <stddef.h>
+void *sym_alloc(size_t size);
+void sym_free(void *pointer);
 double sym_input(void);
 #endif

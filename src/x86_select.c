@@ -875,9 +875,9 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         memory.virtual_register = -1;
         memory.width_bits = destination.width_bits;
         memory.value_kind = destination.value_kind;
-        if (input->int_value == 1){
+        if (input->int_value == 1 || input->int_value == 2){
             memory.width_bits = 8;
-            return emit_mov(out_block, input, X86_MOVSX, destination, memory);
+            return emit_mov(out_block, input, input->int_value == 1 ? X86_MOVSX : X86_MOVZX, destination, memory);
         }
         return emit_mov(out_block, input, destination.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, destination, memory);
     }
@@ -895,7 +895,7 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         memory.virtual_register = -1;
         memory.width_bits = source1.width_bits;
         memory.value_kind = source1.value_kind;
-        if (input->int_value == 1)
+        if (input->int_value == 1 || input->int_value == 2)
             memory.width_bits = 8;
         return emit_mov(out_block, input, source1.value_kind != MIR_VALUE_FLOAT ? X86_MOV : X86_MOVSD, memory, source1);
     }

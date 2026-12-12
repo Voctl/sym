@@ -657,13 +657,15 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
             MirValue address_value;
             status = reg_get(&frame, instruction->source1, &address_value);
             if (status == MIR_INTERPRETER_OK){
-                if (instruction->int_value == 1){
+                if (instruction->int_value == 1 || instruction->int_value == 2){
                     if (address_value.kind == MIR_VALUE_FLOAT || address_value.integer <= 0 ||
                         (size_t)address_value.integer + 1 > ctx->memory_used)
                         status = MIR_INTERPRETER_RUNTIME_ERROR;
                     else
                         status = reg_set(&frame, instruction->destination,
-                            make_int((int64_t)(int8_t)ctx->memory[(size_t)address_value.integer]));
+                            make_int(instruction->int_value == 1
+                                ? (int64_t)(int8_t)ctx->memory[(size_t)address_value.integer]
+                                : (int64_t)ctx->memory[(size_t)address_value.integer]));
                 } else if (address_value.kind == MIR_VALUE_FLOAT || address_value.integer <= 0 ||
                     (size_t)address_value.integer + 8 > ctx->memory_used)
                     status = MIR_INTERPRETER_RUNTIME_ERROR;
@@ -681,7 +683,7 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
             if (status == MIR_INTERPRETER_OK)
                 status = reg_get(&frame, instruction->source1, &stored_value);
             if (status == MIR_INTERPRETER_OK){
-                if (instruction->int_value == 1){
+                if (instruction->int_value == 1 || instruction->int_value == 2){
                     if (address_value.kind == MIR_VALUE_FLOAT || address_value.integer <= 0 ||
                         (size_t)address_value.integer + 1 > ctx->memory_used || stored_value.kind != instruction->kind)
                         status = MIR_INTERPRETER_RUNTIME_ERROR;
@@ -928,6 +930,23 @@ static MirInterpreterStatus execute_function(ExecCtx *ctx, const MirFunction *fu
                         status = MIR_INTERPRETER_RUNTIME_ERROR;
                     else
                         status = call_function(ctx, (int)(fp_value.integer - 1), instruction->name, values, instruction->argument_count, depth, &value);
+                }
+            } else if (status == MIR_INTERPRETER_OK && instruction->function_id == -1 && instruction->name &&
+                       (strcmp(instruction->name, "alloc") == 0 || strcmp(instruction->name, "free") == 0)){
+                if (instruction->argument_count != 1){
+                    status = MIR_INTERPRETER_INVALID_ARGUMENT_COUNT;
+                } else if (strcmp(instruction->name, "free") == 0){
+                    value = make_int(0);
+                } else if (values[0].kind != MIR_VALUE_INT || values[0].integer <= 0){
+                    value = make_int(0);
+                } else {
+                    size_t address = ctx_mem_alloc(ctx, (size_t)values[0].integer);
+                    if (!address)
+                        status = MIR_INTERPRETER_OUT_OF_MEMORY;
+                    else {
+                        memset(ctx->memory + address, 0, (size_t)values[0].integer);
+                        value = make_int((int64_t)address);
+                    }
                 }
             } else if (status == MIR_INTERPRETER_OK)
                 status = call_function(ctx, instruction->function_id, instruction->name, values, instruction->argument_count, depth, &value);

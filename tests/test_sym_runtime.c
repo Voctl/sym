@@ -123,8 +123,19 @@ static void test_runtime_io(void){
     fclose(file);
     assert(value == 41.0);
 }
+static void test_alloc_free(void){
+    assert(sym_alloc(0) == NULL);
+    unsigned char *p = sym_alloc(16);
+    assert(p != NULL);
+    p[0] = 65;
+    p[15] = 66;
+    assert(p[0] == 65 && p[15] == 66);
+    sym_free(p);
+    sym_free(NULL);
+}
 int main(void){
     test_wrappers_match_libm();
+    test_alloc_free();
     test_boundaries();
     test_interpreter_comparison();
     test_runtime_io();

@@ -4,6 +4,7 @@
  */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "../include/sym_runtime.h"
 const int sym_runtime_abi_version = SYM_RUNTIME_ABI_VERSION;
 double sym_sin(double x){ return sin(x); }
@@ -26,6 +27,12 @@ double sym_print(double x){
     printf("%.17g\n", x);
     fflush(stdout);
     return x;
+}
+void *sym_alloc(size_t size){
+    return size ? malloc(size) : NULL;
+}
+void sym_free(void *pointer){
+    free(pointer);
 }
 double sym_input(void){
     double value = 0.0;

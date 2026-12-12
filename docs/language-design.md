@@ -123,7 +123,10 @@ type and no concatenation. Character literals (`'a'`) have type
 `char`). The full rules — escapes, embedded NULs, UTF-8 source
 bytes, and how `char` storage differs between pointer access
 (byte-exact, C-compatible) and ordinary variables/arrays
-(word-normalized like every other narrow integer) — are in the
+(word-normalized like every other narrow integer). Heap storage
+is explicit through the `alloc`/`free` builtins returning the
+raw `*u8` pointer type; there is no garbage collector and no
+hidden allocation anywhere in the language — are in the
 type-system and memory-model documents.
 
 ## Functions and control flow

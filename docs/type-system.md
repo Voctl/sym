@@ -342,6 +342,18 @@ differ only inside sym-owned storage, never for bytes that come
 from or go to C strings, which are always byte-packed. Struct
 fields of type `char` are one byte at their C-layout offset.
 
+## Heap allocation
+
+`alloc(bytes: i64) -> *u8` allocates uninitialized heap storage
+and returns it as the raw-memory pointer type `*u8` (null when
+`bytes` is not positive or allocation fails); `free(p: *u8)`
+releases any object pointer (null is a no-op). Because `*u8` is
+the raw type, it converts freely with every other pointer type:
+`let p: *Point = alloc(...)` and `free(p)` both type-check.
+Layout and lifetime are the programmer's responsibility, as in
+C: the checker tracks no ownership, and accessing freed storage
+is undefined behavior.
+
 ## Legacy typing
 
 Programs written before annotations existed type-check under one

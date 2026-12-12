@@ -176,7 +176,10 @@ there); an aggregate-signature sym function must not be handed
 to C, because C would classify the arguments by eightbytes while
 sym expects its internal pointer convention. The checker rejects
 that conversion. Calling through a null function pointer is
-undefined behavior, as with data pointers.
+undefined behavior, as with data pointers. The `alloc`/`free`
+builtins are ordinary runtime calls (`sym_alloc`/`sym_free`
+over `malloc`/`free`); a C allocation must be released with
+`free`, and memory from `alloc` may be handed to C freely.
 
 ## Strings and characters
 

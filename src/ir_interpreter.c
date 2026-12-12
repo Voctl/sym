@@ -793,11 +793,13 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
         }
         case IR_LOAD_MEM: {
             int64_t address_value = temp_get_int(&frame, instruction->source1);
-            if (instruction->is_int && instruction->int_value == 1){
+            if (instruction->is_int && instruction->int_value >= 1 && instruction->int_value <= 2){
                 if (address_value <= 0 || (size_t)address_value + 1 > ctx->memory_used)
                     status = IR_INTERPRETER_RUNTIME_ERROR;
                 else
-                    temp_set_int(&frame, instruction->destination, (int64_t)(int8_t)ctx->memory[(size_t)address_value]);
+                    temp_set_int(&frame, instruction->destination, instruction->int_value == 1
+                        ? (int64_t)(int8_t)ctx->memory[(size_t)address_value]
+                        : (int64_t)ctx->memory[(size_t)address_value]);
             } else if (address_value <= 0 || (size_t)address_value + 8 > ctx->memory_used){
                 status = IR_INTERPRETER_RUNTIME_ERROR;
             } else if (instruction->is_bool){
@@ -826,7 +828,7 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
         }
         case IR_STORE_MEM: {
             int64_t address_value = temp_get_int(&frame, instruction->source2);
-            if (instruction->is_int && instruction->int_value == 1){
+            if (instruction->is_int && instruction->int_value >= 1 && instruction->int_value <= 2){
                 if (address_value <= 0 || (size_t)address_value + 1 > ctx->memory_used)
                     status = IR_INTERPRETER_RUNTIME_ERROR;
                 else
@@ -1045,6 +1047,28 @@ static IrInterpreterStatus execute_function(ExecCtx *ctx, const IrFunction *func
                     status = IR_INTERPRETER_RUNTIME_ERROR;
                 else
                     status = call_function(ctx, (int)(fp_value - 1), instruction->name, values, ivalue_args, arg_kinds, instruction->argument_count, depth, &value, &ivalue, &value_is_int);
+            } else if (instruction->function_id == -1 && instruction->name &&
+                       (strcmp(instruction->name, "alloc") == 0 || strcmp(instruction->name, "free") == 0)){
+                if (instruction->argument_count != 1){
+                    status = IR_INTERPRETER_INVALID_ARGUMENT_COUNT;
+                } else if (strcmp(instruction->name, "free") == 0){
+                    value_is_int = 1;
+                } else {
+                    int64_t size = ivalue_args[0];
+                    if (size <= 0){
+                        value_is_int = 1;
+                        ivalue = 0;
+                    } else {
+                        size_t address = ctx_mem_alloc(ctx, (size_t)size);
+                        if (!address)
+                            status = IR_INTERPRETER_OUT_OF_MEMORY;
+                        else {
+                            memset(ctx->memory + address, 0, (size_t)size);
+                            value_is_int = 1;
+                            ivalue = (int64_t)address;
+                        }
+                    }
+                }
             } else {
                 status = call_function(ctx, instruction->function_id, instruction->name, values, ivalue_args, arg_kinds, instruction->argument_count, depth, &value, &ivalue, &value_is_int);
             }

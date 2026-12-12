@@ -230,6 +230,13 @@ static void test_typed_execution(void){
     check_typecheck("{ let c: char = 'a'; c + 1 }", TYPECHECK_OK);
     check_typecheck("{ let p: *char = null; let s: *const char = p; s }", TYPECHECK_OK);
     check_three("fn add(a: i64, b: i64) -> i64 { return a + b; } { let f = add; f(20, 22) }", 42);
+    check_three("{ let b: *u8 = alloc(4); b[0] = 65; b[1] = 66; to_i64(b[0]) + to_i64(b[1]) }", 131);
+    check_three("struct P { x: i64, y: i64 } { let p: *P = alloc(16); p.x = 20; p.y = 22; free(p); p.x + p.y }", 42);
+    check_three("{ let b: *u8 = alloc(0); if (b == null) { 42 } else { 0 } }", 42);
+    check_three("{ free(null); 42 }", 42);
+    check_typecheck("{ let p: *i64 = alloc(8); free(p); p }", TYPECHECK_OK);
+    check_typecheck("{ alloc(1.5) }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("{ free(42) }", TYPECHECK_TYPE_MISMATCH);
     check_three("fn add(a: i64, b: i64) -> i64 { return a + b; } fn mul(a: i64, b: i64) -> i64 { return a * b; } fn pick(w: i64) -> fn(i64, i64) -> i64 { if (w == 1) { return add; } return mul; } { let p = pick(1); p(20, 22) }", 42);
     check_three("fn add(a: i64, b: i64) -> i64 { return a + b; } fn apply(f: fn(i64, i64) -> i64, x: i64, y: i64) -> i64 { return f(x, y); } { apply(add, 20, 22) }", 42);
     check_three("fn add(a: i64, b: i64) -> i64 { return a + b; } { let f: fn(i64, i64) -> i64 = add; if (f == null) { 0 } else { f(20, 22) } }", 42);

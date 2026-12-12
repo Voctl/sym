@@ -173,6 +173,16 @@ loads/stores through char pointers and struct fields, explicit
 mixing that view with byte pointer indexing into the same
 storage is documented as unsupported.
 
+## Done: heap allocation interface (Task 33)
+
+`alloc`/`free` builtins over the C allocator (null on failure
+or non-positive size), the raw `*u8` pointer type converting
+freely with other pointers, and bump allocation in all three
+interpreters. One-byte integer pointer indexing (`*i8`, `*u8`,
+`*char`) is byte-stride with byte loads/stores everywhere,
+which also fixed word-store clobbering of narrow struct
+fields. `bool` fields keep their documented word deviation.
+
 ## Next: C library examples
 
 A sym program calling a libc function that takes a struct by

@@ -355,6 +355,16 @@ static void test_function_pointers(void){
     snprintf(source, sizeof(source), "%sfn main() -> i32 { if (fp_apply_d(dbl, 21.0) != 42.0) { return 6; } let p: P = P { x: 20, y: 22 }; if (fp_sum_via(add, p) != 42) { return 7; } let r: P = fp_make_via(add, 20, 22); if (r.x != 42 || r.y != 21) { return 8; } return 0; }", decls);
     compile_extern_exit(compiler, lib_obj, "sym_driver_fp_agg.sym", source, 0);
 }
+static void test_alloc(void){
+    const char *compiler = find_compiler();
+    assert(compiler != NULL);
+    compile_and_exit(compiler, "sym_driver_alloc_struct.sym",
+        "struct P { x: i64, y: i64 } fn main() -> i32 { let p: *P = alloc(16); if (p == null) { return 1; } p.x = 20; p.y = 22; if (p.x + p.y != 42) { return 2; } free(p); return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_alloc_bytes.sym",
+        "fn main() -> i32 { let b: *u8 = alloc(4); if (b == null) { return 1; } b[0] = 65; b[1] = 66; if (to_i64(b[0]) + to_i64(b[1]) != 131) { return 2; } free(b); free(null); let z: *u8 = alloc(0); if (z != null) { return 3; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_alloc_loop.sym",
+        "fn main() -> i32 { let i: i64 = 0; let total: i64 = 0; while (i < 100) { let p: *i64 = alloc(8); *p = i; total = total + *p; free(p); i = i + 1; } if (total != 4950) { return 1; } return 0; }", 0);
+}
 static void test_strings(void){
     const char *compiler = find_compiler();
     assert(compiler != NULL);
@@ -555,6 +565,7 @@ int main(void){
     test_aggregate_interop();
     test_function_pointers();
     test_strings();
+    test_alloc();
     test_layout_matches_c();
     test_object_only_and_dumps();
     test_io_program();

@@ -173,7 +173,20 @@ single bytes sign-extended to the working word; stores through
 such a pointer write exactly one byte. Ordinary `char`
 variables and `[char; N]` array elements keep the uniform
 word-sized slot representation used by every narrow integer
-type in sym-owned storage.
+type in sym-owned storage. (One-byte integer types — `i8`, `u8`,
+`char` — are byte-exact through pointers and struct fields;
+`bool` keeps its own word representation.)
+
+Heap storage is explicit: `alloc(size)` returns a `*u8` raw
+pointer to `size` uninitialized bytes (null for zero or failed
+requests), and `free(p)` releases it. `*u8` is the raw-memory
+pointer type and converts freely with every other pointer type
+(the `void*` round-trip); writing through a narrower pointer
+view with indexing uses byte offsets and byte stores. Freed
+memory must not be accessed (use-after-free is undefined
+behavior). The interpreters bump-allocate from their flat
+memories and never reuse freed space within a run, so
+use-after-free reads stale bytes there instead of faulting.
 
 ## Alignment and initialization
 
