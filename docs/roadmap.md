@@ -244,11 +244,10 @@ multiple files and run against the system utilities they mirror.
 
 ## Performance work, interleaved
 
-Performance is measured, not asserted: `benchmarks/` holds the
-harness and the recorded baseline (see `benchmarks/RESULTS.md`
-for the call-overhead work already done: per-call-site register
-preservation, direct float argument moves, and branch fusion,
-worth 22-42% on call-heavy programs). Integer benchmarks join the
+Performance is measured, not asserted. The call-overhead work
+(per-call-site register preservation, direct float argument
+moves, and branch fusion, worth 22-42% on call-heavy programs)
+is the recorded baseline. Integer benchmarks join the
 suite with the `i32` increment, since native integer arithmetic is
 the feature those programs need. The known next costs are the
 `movsd` copy chains in straight-line floating code (copy-aware

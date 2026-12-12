@@ -136,9 +136,7 @@ MIR slots. Each widening lands behind the same validators and
 differential tests. A full SSA form with phi nodes is explicitly
 deferred until the typed IR and the memory model are stable;
 `mem2reg` in its current limited form plus the allocator's move
-coalescing carry the performance load until then, and the
-benchmarks in `benchmarks/RESULTS.md` are the record of what that
-buys against C `-O2`.
+coalescing carry the performance load until then.
 
 ## Aggregate ABI lowering
 
@@ -205,6 +203,5 @@ runtime, driver, x86 stages) pin each layer's contract. The typed
 increment added `tests/test_typed.c`, which checks parser
 annotations, checker accept/reject cases, and three-interpreter
 agreement on typed programs, plus native typed programs in the
-driver tests. Benchmarks live in `benchmarks/` and are run
-manually via `benchmarks/run_benchmarks.py`; no timing assertion
-exists in the correctness suite, by design.
+driver tests. No timing assertion exists in the correctness
+suite, by design.
