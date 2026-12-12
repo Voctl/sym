@@ -657,6 +657,64 @@ static int phys_used_by_other_vreg(const MirAllocatedFunction *function, int phy
     }
     return 0;
 }
+static int div_magic_params(int64_t divisor, uint64_t *magic_out, int *shift_out, uint64_t *abs_divisor_out){
+    if (divisor == 0 || divisor == 1 || divisor == -1 || divisor == INT64_MIN)
+        return 0;
+    uint64_t absolute = divisor > 0 ? (uint64_t)divisor : 0ULL - (uint64_t)divisor;
+    int shift = 0;
+    uint64_t remaining = absolute - 1;
+    while (remaining > 1){
+        remaining >>= 1;
+        shift++;
+    }
+    int total_bits = 64 + shift;
+    uint64_t dividend_hi = total_bits > 64 ? ((1ULL << (total_bits - 64)) - 1ULL) : 0;
+    uint64_t dividend_lo = total_bits >= 64 ? ~0ULL : ((1ULL << total_bits) - 1ULL);
+    uint64_t remainder = 0;
+    uint64_t quotient_hi = 0;
+    uint64_t quotient_lo = 0;
+    for (int bit = 127; bit >= 0; bit--){
+        int next_bit = bit >= 64 ? (int)((dividend_hi >> (bit - 64)) & 1ULL) : (int)((dividend_lo >> bit) & 1ULL);
+        remainder = (remainder << 1) | (uint64_t)next_bit;
+        if (remainder >= absolute){
+            remainder -= absolute;
+            if (bit >= 64)
+                quotient_hi |= 1ULL << (bit - 64);
+            else
+                quotient_lo |= 1ULL << bit;
+        }
+    }
+    if (quotient_hi != 0 || quotient_lo == ~0ULL)
+        return 0;
+    *magic_out = quotient_lo + 1;
+    *shift_out = shift;
+    *abs_divisor_out = absolute;
+    return 1;
+}
+static int allocated_const_int_value(const MirAllocatedFunction *function, int vreg, int64_t *value_out){
+    size_t definitions = 0;
+    size_t constants = 0;
+    int64_t value = 0;
+    if (vreg < 0)
+        return 0;
+    for (size_t b = 0; b < function->block_count; b++){
+        const MirAllocatedBlock *block = &function->blocks[b];
+        for (size_t i = 0; i < block->instruction_count; i++){
+            const MirAllocatedInstruction *instruction = &block->instructions[i];
+            if (instruction->destination.virtual_register != vreg)
+                continue;
+            definitions++;
+            if (instruction->op == MIR_ALLOC_CONST_INT){
+                constants++;
+                value = instruction->int_value;
+            }
+        }
+    }
+    if (definitions != 1 || constants != 1)
+        return 0;
+    *value_out = value;
+    return 1;
+}
 static X86SelectStatus emit_mov(X86BasicBlock *block, const MirAllocatedInstruction *source, X86Mnemonic op, X86Operand destination, X86Operand input){
     if (destination.kind == X86_OPERAND_REGISTER && input.kind == X86_OPERAND_REGISTER && destination.reg == input.reg)
         return X86_SELECT_OK;
@@ -1083,6 +1141,123 @@ static X86SelectStatus select_instruction(const MirAllocatedFunction *function, 
         }
         int source1_vreg = input->source1.virtual_register;
         int dest_vreg = input->destination.virtual_register;
+        {
+            /* Division/remainder by a known constant uses a
+             * magic multiply instead of idiv: with M = ceil(2^(64+s)/|d|)
+             * and 2^s < |d|, mulhi(|x|, M) >> s is either the exact
+             * unsigned quotient or one too large, corrected below. */
+            int64_t divisor_const = 0;
+            int have_const = 0;
+            if (input->source2.kind == MIR_OPERAND_IMMEDIATE_INT){
+                divisor_const = input->source2.int_value;
+                have_const = 1;
+            } else {
+                have_const = allocated_const_int_value(function, input->source2.virtual_register, &divisor_const);
+            }
+            uint64_t magic = 0;
+            uint64_t abs_divisor = 0;
+            int magic_shift = 0;
+            if (have_const && div_magic_params(divisor_const, &magic, &magic_shift, &abs_divisor) &&
+                !phys_used_by_other_vreg(function, X86_RAX, source1_vreg, input->source2.virtual_register, dest_vreg) &&
+                !phys_used_by_other_vreg(function, X86_RDX, source1_vreg, input->source2.virtual_register, dest_vreg)){
+                int t_scratch = choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_INT,
+                    (int[]){destination.reg, source1.reg, source2.reg, X86_RAX, X86_RDX}, 5);
+                int s_scratch = t_scratch >= 0 ? choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_INT,
+                    (int[]){destination.reg, source1.reg, source2.reg, X86_RAX, X86_RDX, t_scratch}, 6) : -1;
+                int u_scratch = s_scratch >= 0 ? choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_INT,
+                    (int[]){destination.reg, source1.reg, source2.reg, X86_RAX, X86_RDX, t_scratch, s_scratch}, 7) : -1;
+                int w_scratch = u_scratch >= 0 ? choose_live_scratch(function, pool, scratch, instr_index, MIR_VALUE_INT,
+                    (int[]){destination.reg, source1.reg, source2.reg, X86_RAX, X86_RDX, t_scratch, s_scratch, u_scratch}, 8) : -1;
+                if (t_scratch >= 0 && s_scratch >= 0 && u_scratch >= 0 && w_scratch >= 0){
+                    X86Operand t_op = reg_operand((X86Reg)t_scratch, 64, -1, MIR_VALUE_INT);
+                    X86Operand s_op = reg_operand((X86Reg)s_scratch, 64, -1, MIR_VALUE_INT);
+                    X86Operand u_op = reg_operand((X86Reg)u_scratch, 64, -1, MIR_VALUE_INT);
+                    X86Operand rax_op = reg_operand(X86_RAX, 64, -1, MIR_VALUE_INT);
+                    X86Operand rdx_op = reg_operand(X86_RDX, 64, -1, MIR_VALUE_INT);
+                    X86Operand w_op = reg_operand((X86Reg)w_scratch, 64, -1, MIR_VALUE_INT);
+                    int64_t magic_bits;
+                    int64_t abs_bits;
+                    memcpy(&magic_bits, &magic, sizeof(magic_bits));
+                    memcpy(&abs_bits, &abs_divisor, sizeof(abs_bits));
+                    status = emit_mov(out_block, input, X86_MOV, t_op, source1);
+                    if (status == X86_SELECT_OK)
+                        status = emit_mov(out_block, input, X86_MOV, s_op, t_op);
+                    if (status == X86_SELECT_OK){
+                        X86Instruction shift_insn = make_instruction(X86_SAR, input);
+                        shift_insn.operands[0] = s_op;
+                        shift_insn.operands[1] = imm_operand(63);
+                        shift_insn.operand_count = 2;
+                        shift_insn.width_bits = 64;
+                        status = emit(out_block, &shift_insn);
+                    }
+                    if (status == X86_SELECT_OK)
+                        status = emit_binary_reg(out_block, input, X86_XOR, t_op, s_op);
+                    if (status == X86_SELECT_OK)
+                        status = emit_binary_reg(out_block, input, X86_SUB, t_op, s_op);
+                    if (status == X86_SELECT_OK)
+                        status = emit_mov(out_block, input, X86_MOV, rax_op, t_op);
+                    if (status == X86_SELECT_OK)
+                        status = emit_mov(out_block, input, X86_MOV, w_op, imm_operand(magic_bits));
+                    if (status == X86_SELECT_OK){
+                        X86Instruction mul_insn = make_instruction(X86_MUL, input);
+                        mul_insn.operands[0] = w_op;
+                        mul_insn.operand_count = 1;
+                        mul_insn.width_bits = 64;
+                        mul_insn.implicit_registers[mul_insn.implicit_count++] = X86_RAX;
+                        mul_insn.implicit_registers[mul_insn.implicit_count++] = X86_RDX;
+                        status = emit(out_block, &mul_insn);
+                    }
+                    if (status == X86_SELECT_OK && magic_shift > 0){
+                        X86Instruction shift_insn = make_instruction(X86_SHR, input);
+                        shift_insn.operands[0] = rdx_op;
+                        shift_insn.operands[1] = imm_operand(magic_shift);
+                        shift_insn.operand_count = 2;
+                        shift_insn.width_bits = 64;
+                        status = emit(out_block, &shift_insn);
+                    }
+                    if (status == X86_SELECT_OK)
+                        status = emit_mov(out_block, input, X86_MOV, u_op, rdx_op);
+                    if (status == X86_SELECT_OK)
+                        status = emit_mov(out_block, input, X86_MOV, w_op, imm_operand(abs_bits));
+                    if (status == X86_SELECT_OK)
+                        status = emit_binary_reg(out_block, input, X86_IMUL, u_op, w_op);
+                    if (status == X86_SELECT_OK)
+                        status = emit_binary_reg(out_block, input, X86_SUB, t_op, u_op);
+                    if (status == X86_SELECT_OK)
+                        status = emit_binary_reg(out_block, input, X86_XOR, u_op, u_op);
+                    if (status == X86_SELECT_OK)
+                        status = emit_binary_reg(out_block, input, X86_CMP, t_op, w_op);
+                    if (status == X86_SELECT_OK)
+                        status = emit_unary(out_block, input, X86_SETAE, reg_operand((X86Reg)u_scratch, 8, -1, MIR_VALUE_INT));
+                    if (status == X86_SELECT_OK)
+                        status = emit_binary_reg(out_block, input, X86_ADD, rdx_op, u_op);
+                    if (status == X86_SELECT_OK && input->op == MIR_ALLOC_MOD){
+                        /* T holds the unsigned remainder before the
+                         * quotient correction; adjust it, then apply
+                         * the dividend's sign. */
+                        status = emit_binary_reg(out_block, input, X86_IMUL, u_op, w_op);
+                        if (status == X86_SELECT_OK)
+                            status = emit_binary_reg(out_block, input, X86_SUB, t_op, u_op);
+                        if (status == X86_SELECT_OK)
+                            status = emit_binary_reg(out_block, input, X86_XOR, t_op, s_op);
+                        if (status == X86_SELECT_OK)
+                            status = emit_binary_reg(out_block, input, X86_SUB, t_op, s_op);
+                        if (status == X86_SELECT_OK)
+                            status = emit_mov(out_block, input, X86_MOV, destination, t_op);
+                    } else if (status == X86_SELECT_OK){
+                        if (divisor_const < 0)
+                            status = emit_unary(out_block, input, X86_NOT, s_op);
+                        if (status == X86_SELECT_OK)
+                            status = emit_binary_reg(out_block, input, X86_XOR, rdx_op, s_op);
+                        if (status == X86_SELECT_OK)
+                            status = emit_binary_reg(out_block, input, X86_SUB, rdx_op, s_op);
+                        if (status == X86_SELECT_OK)
+                            status = emit_mov(out_block, input, X86_MOV, destination, rdx_op);
+                    }
+                    return status;
+                }
+            }
+        }
         if (phys_used_by_other_vreg(function, X86_RAX, source1_vreg, input->source2.virtual_register, dest_vreg) ||
             phys_used_by_other_vreg(function, X86_RDX, source1_vreg, input->source2.virtual_register, dest_vreg))
             return X86_SELECT_IMPLICIT_REGISTER_CONFLICT;
