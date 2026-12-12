@@ -22,7 +22,8 @@ typedef enum {
     EXPR_CHAR,
     EXPR_STRING,
     EXPR_VARIANT_CTOR,
-    EXPR_MATCH
+    EXPR_MATCH,
+    EXPR_TRY
 } ExprKind;
 typedef enum {
     UNARY_POSITIVE,
@@ -73,6 +74,7 @@ struct Expr {
         struct { char *bytes; size_t length; } str;
         struct { int nominal_id; char *variant; Expr **arguments; size_t argument_count; } variant_ctor;
         struct { Expr *scrutinee; MatchArm *arms; size_t arm_count; } match;
+        struct { Expr *operand; } try_expr;
         struct { UnaryOp op; Expr *operand; } unary;
         struct { BinaryOp op; Expr *left; Expr *right; } binary;
         struct {
@@ -176,6 +178,7 @@ Expr *expr_char(unsigned char value);
 Expr *expr_string(const char *bytes, size_t length);
 Expr *expr_variant_ctor(int nominal_id, const char *variant, size_t variant_length, Expr **arguments, size_t argument_count);
 Expr *expr_match(Expr *scrutinee, MatchArm *arms, size_t arm_count);
+Expr *expr_try(Expr *operand);
 Expr *expr_index(Expr *base, Expr *index);
 Expr *expr_array_init(Expr **elements, size_t element_count);
 Expr *expr_field(Expr *base, const char *field, size_t field_length);

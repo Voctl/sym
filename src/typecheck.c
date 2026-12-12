@@ -1074,6 +1074,34 @@ static TypecheckStatus check_expr(Checker *checker, const Expr *expr, SymTypeRef
         }
         return TYPECHECK_OK;
     }
+    case EXPR_TRY: {
+        SymTypeRef scrutinee_type = invalid_ref();
+        int scrutinee_literal = 0;
+        TypecheckStatus status = check_expr(checker, expr->as.try_expr.operand, &scrutinee_type, &scrutinee_literal);
+        if (status != TYPECHECK_OK)
+            return status;
+        if (!checker->in_function || scrutinee_type.kind != SYM_TYPE_REF_NOMINAL ||
+            !sym_types_enum_tagged(scrutinee_type.nominal_id)){
+            diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, invalid_ref(), scrutinee_type);
+            return TYPECHECK_TYPE_MISMATCH;
+        }
+        const SymNominal *entry = sym_types_nominal(scrutinee_type.nominal_id);
+        const SymField *ok_variant = sym_types_field(scrutinee_type.nominal_id, "Ok", 2);
+        const SymField *err_variant = sym_types_field(scrutinee_type.nominal_id, "Err", 3);
+        SymTypeRef return_type = checker->current_return;
+        const SymNominal *return_entry = return_type.kind == SYM_TYPE_REF_NOMINAL
+            ? sym_types_nominal(return_type.nominal_id) : NULL;
+        const SymField *return_err = return_entry ? sym_types_field(return_type.nominal_id, "Err", 3) : NULL;
+        if (!entry || !ok_variant || !err_variant || ok_variant->payload_count != 1 ||
+            err_variant->payload_count != 1 || !return_entry || !return_entry->is_enum ||
+            !sym_types_enum_tagged(return_type.nominal_id) || !return_err || return_err->payload_count != 1 ||
+            !compatible(checker, return_err->payload_types[0], err_variant->payload_types[0], 0)){
+            diag_expr(checker, TYPECHECK_TYPE_MISMATCH, expr, return_type, scrutinee_type);
+            return TYPECHECK_TYPE_MISMATCH;
+        }
+        *out_type = ok_variant->payload_types[0];
+        return TYPECHECK_OK;
+    }
     case EXPR_VARIANT_CTOR: {
         const SymNominal *entry = sym_types_nominal(expr->as.variant_ctor.nominal_id);
         if (!entry || !entry->is_enum || !entry->defined){

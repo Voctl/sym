@@ -619,7 +619,18 @@ static Expr *parse_postfix(Parser *parser){
     Expr *base = parse_primary(parser);
     if (!base)
         return NULL;
-    while (check(parser, TOKEN_LBRACKET) || check(parser, TOKEN_DOT)){
+    while (check(parser, TOKEN_LBRACKET) || check(parser, TOKEN_DOT) || check(parser, TOKEN_QUESTION)){
+        if (check(parser, TOKEN_QUESTION)){
+            Token question = parser->current;
+            advance(parser);
+            Expr *wrapped = located_expr(expr_try(base), question);
+            if (!wrapped){
+                expr_free(base);
+                return NULL;
+            }
+            base = wrapped;
+            continue;
+        }
         if (check(parser, TOKEN_DOT)){
             Token dot = parser->current;
             advance(parser);

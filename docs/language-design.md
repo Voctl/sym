@@ -175,6 +175,9 @@ arm covers the rest, and the checker requires exhaustiveness.
 Equality and integer conversion are not defined on payload
 enums — match on them instead. Payload-free enums keep the
 plain discriminant representation and all existing operations.
+A tagged enum with one-payload `Ok`/`Err` variants doubles as a
+result type: `expr?` unwraps `Ok` or returns `Err` from the
+enclosing function (see the type-system document).
 
 Control flow consists of `if` with an optional `else` (including
 `else if` chains), `while`, `for`, `break`, `continue`, and

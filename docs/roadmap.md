@@ -215,6 +215,14 @@ with geometric growth. Indexing a pointer-typed struct field
 evaluator — previously it indexed the field's own storage,
 which corrupted the pointer field itself.
 
+## Done: Result convention and the `?` operator (Task 38)
+
+`expr?` unwraps `Ok` payloads and propagates `Err` from the
+enclosing function across all execution paths, for any tagged
+enum pair following the `Ok`/`Err` one-payload convention.
+There are no generic result types by design; `examples/result.sym`
+shows the pattern.
+
 ## Next: C library examples
 
 A sym program calling a libc function that takes a struct by

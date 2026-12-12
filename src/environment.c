@@ -63,6 +63,15 @@ static Expr *clone_expr(const Expr *expr){
             expr_free(base);
         break;
     }
+    case EXPR_TRY: {
+        Expr *operand = clone_expr(expr->as.try_expr.operand);
+        if (!operand)
+            return NULL;
+        copy = expr_try(operand);
+        if (!copy)
+            expr_free(operand);
+        break;
+    }
     case EXPR_VARIANT_CTOR: {
         size_t count = expr->as.variant_ctor.argument_count;
         Expr **arguments = NULL;

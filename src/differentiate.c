@@ -46,6 +46,7 @@ static Expr *clone_expr(const Expr *expr, DiffStatus *status, unsigned depth){
     case EXPR_STRING: result = NULL; *status = DIFF_INVALID_EXPRESSION; return NULL;
     case EXPR_VARIANT_CTOR: result = NULL; *status = DIFF_INVALID_EXPRESSION; return NULL;
     case EXPR_MATCH: result = NULL; *status = DIFF_INVALID_EXPRESSION; return NULL;
+    case EXPR_TRY: result = NULL; *status = DIFF_INVALID_EXPRESSION; return NULL;
     case EXPR_STRUCT_INIT: result = NULL; *status = DIFF_INVALID_EXPRESSION; return NULL;
     case EXPR_SIZEOF: result = NULL; *status = DIFF_INVALID_EXPRESSION; return NULL;
     case EXPR_BOOL:

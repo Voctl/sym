@@ -369,6 +369,19 @@ Payload-free enums keep the discriminant-only representation
 and their integer conversions and equality. On tagged enums,
 equality and `to_*` conversions are type errors — match instead.
 
+## Result and the `?` operator
+
+A tagged enum with one-payload `Ok` and `Err` variants is a
+result type. In a function returning such an enum, `expr?`
+(where `expr` has a result type) unwraps `Ok` to its payload or
+returns `Err` (converted to the enclosing function's `Err`
+payload type) from the enclosing function immediately. The
+checker enforces the convention: both enums must be tagged, the
+variants must be named `Ok`/`Err` with exactly one payload each,
+and the payloads must be compatible. There is no generic
+`Result[T, E]` — users declare their own enums, which keeps the
+type system nominal and the layout explicit.
+
 ## Legacy typing
 
 Programs written before annotations existed type-check under one

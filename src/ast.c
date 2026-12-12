@@ -100,6 +100,14 @@ Expr *expr_match(Expr *scrutinee, MatchArm *arms, size_t arm_count){
     expr->as.match.arm_count = arm_count;
     return expr;
 }
+Expr *expr_try(Expr *operand){
+    Expr *expr = calloc(1, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    expr->kind = EXPR_TRY;
+    expr->as.try_expr.operand = operand;
+    return expr;
+}
 Expr *expr_index(Expr *base, Expr *index){
     Expr *expr = calloc(1, sizeof(*expr));
     if (!expr)
@@ -202,6 +210,9 @@ void expr_free(Expr *expr){
         break;
     case EXPR_STRING:
         free(expr->as.str.bytes);
+        break;
+    case EXPR_TRY:
+        expr_free(expr->as.try_expr.operand);
         break;
     case EXPR_VARIANT_CTOR:
         free(expr->as.variant_ctor.variant);

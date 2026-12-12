@@ -222,6 +222,11 @@ static void test_typed_execution(void){
     check_three("enum Shape: i32 { Circle(f64), Unit } { let s: Shape = Shape.Circle(2.0); match s { _ => 42.0 } }", 42);
     check_three("enum Shape: i32 { Circle(f64), Unit } struct Wrap { shape: Shape, tag: i64 } { let w: Wrap = Wrap { shape: Shape.Circle(42.0), tag: 7 }; match w.shape { Shape.Circle(r) => r, Shape.Unit => 0.0 } }", 42);
     check_three("enum Shape: i32 { Circle(f64), Unit } fn area(s: Shape) -> f64 { return match s { Shape.Circle(r) => r * r * 3.0, Shape.Unit => 0.0 }; } { area(Shape.Circle(2.0)) }", 12);
+    check_three("enum Res: i32 { Ok(i64), Err(i64) } fn div2(a: i64) -> Res { if (a == 0) { return Res.Err(1); } return Res.Ok(84 / a); } fn compute(a: i64) -> Res { let v: i64 = div2(a)?; return Res.Ok(v + 1); } { match compute(2) { Res.Ok(v) => v, Res.Err(e) => e } }", 43);
+    check_three("enum Res: i32 { Ok(i64), Err(i64) } fn div2(a: i64) -> Res { if (a == 0) { return Res.Err(1); } return Res.Ok(84 / a); } fn compute(a: i64) -> Res { let v: i64 = div2(a)?; return Res.Ok(v + 1); } { match compute(0) { Res.Ok(v) => v, Res.Err(e) => 40 + e } }", 41);
+    check_typecheck("enum Res: i32 { Ok(i64), Err(i64) } { let v: i64 = Res.Ok(1)?; v }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("enum Res: i32 { Ok(i64), Err(i64) } fn f() -> i64 { let v: i64 = Res.Ok(1)?; return v; }", TYPECHECK_TYPE_MISMATCH);
+    check_typecheck("enum Other: i32 { Ok(i64), Fail(i64) } fn f() -> Other { let v: i64 = Other.Ok(1)?; return Other.Ok(v); }", TYPECHECK_TYPE_MISMATCH);
     check_typecheck("enum Shape: i32 { Circle(f64), Unit } { let s = Shape.Circle(1.0); match s { Shape.Circle(r) => r } }", TYPECHECK_TYPE_MISMATCH);
     check_typecheck("enum Shape: i32 { Circle(f64), Unit } { let s = Shape.Circle(1.0, 2.0); 0 }", TYPECHECK_WRONG_ARGUMENT_COUNT);
     check_typecheck("enum Shape: i32 { Circle(f64), Unit } { let s = Shape.Circle(1.0); if (s == Shape.Unit) { 1 } else { 0 } }", TYPECHECK_TYPE_MISMATCH);

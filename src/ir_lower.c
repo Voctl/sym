@@ -1790,6 +1790,215 @@ static void lower_expr(Lowerer *ctx, const Expr *expr, int *result){
             return;
         }
     }
+    case EXPR_TRY: {
+        SymTypeRef scrutinee_ref = sym_type_ref_scalar(SYM_TYPE_INVALID);
+        if (!expr_type_ref_of(ctx, expr->as.try_expr.operand, &scrutinee_ref) ||
+            scrutinee_ref.kind != SYM_TYPE_REF_NOMINAL || !sym_types_enum_tagged(scrutinee_ref.nominal_id) ||
+            ctx->return_ref.kind != SYM_TYPE_REF_NOMINAL){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        int nominal_id = scrutinee_ref.nominal_id;
+        const SymNominal *entry = sym_types_nominal(nominal_id);
+        const SymField *ok_variant = sym_types_field(nominal_id, "Ok", 2);
+        const SymField *err_variant = sym_types_field(nominal_id, "Err", 3);
+        int return_nominal = ctx->return_ref.nominal_id;
+        const SymNominal *return_entry = sym_types_nominal(return_nominal);
+        const SymField *return_err = return_entry ? sym_types_field(return_nominal, "Err", 3) : NULL;
+        if (!entry || !ok_variant || !err_variant || ok_variant->payload_count != 1 ||
+            err_variant->payload_count != 1 || !return_entry || !return_err || return_err->payload_count != 1 ||
+            !sym_types_layout(return_nominal)){
+            ctx->status = IR_LOWER_INVALID_AST;
+            return;
+        }
+        entry = sym_types_nominal(nominal_id);
+        return_entry = sym_types_nominal(return_nominal);
+        int base_address = -1;
+        const Expr *operand = expr->as.try_expr.operand;
+        if (operand->kind == EXPR_VARIANT_CTOR || operand->kind == EXPR_CALL){
+            lower_expr(ctx, operand, &base_address);
+            if (ctx->status != IR_LOWER_OK || base_address < 0)
+                return;
+            base_address = emit_cast_to(ctx, base_address, 1);
+        } else {
+            base_address = lower_address_of(ctx, operand);
+            if (base_address < 0)
+                return;
+        }
+        int disc_temp = emit_load_mem(ctx, base_address, 1);
+        if (disc_temp < 0)
+            return;
+        size_t ok_index = (size_t)(ok_variant - entry->fields);
+        size_t err_index = (size_t)(err_variant - entry->fields);
+        int label_ok = new_label(ctx);
+        int label_err = new_label(ctx);
+        if (label_ok < 0 || label_err < 0)
+            return;
+        int disc_const = emit_int_const(ctx, ok_variant->discriminant);
+        if (disc_const < 0)
+            return;
+        int not_ok = new_temp(ctx);
+        if (not_ok < 0)
+            return;
+        temp_kind_set(ctx, not_ok, 2);
+        {
+            IrInstruction *cmp = make_instruction(IR_BINARY);
+            if (!cmp){
+                ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                return;
+            }
+            cmp->destination = not_ok;
+            cmp->source1 = disc_temp;
+            cmp->source2 = disc_const;
+            cmp->binary_op = BINARY_NE;
+            set_instr_kind(cmp, 2);
+            emit(ctx, cmp);
+        }
+        emit_branch(ctx, not_ok, label_err);
+        emit_jump(ctx, label_ok);
+        emit_label(ctx, label_err);
+        /* Err path: build the enclosing function's Err value and return it. */
+        {
+            char synthetic[32];
+            snprintf(synthetic, sizeof(synthetic), "%%agg%d", ctx->next_agg++);
+            size_t units = (return_entry->size + 7) / 8;
+            if (!units)
+                units = 1;
+            int var_id = -1;
+            int created = 0;
+            declare_variable_ref(ctx, synthetic, ctx->return_ref, &var_id, &created);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+            int zero = emit_int_const(ctx, 0);
+            if (zero < 0)
+                return;
+            emit_binding(ctx, IR_DECLARE, synthetic, var_id, zero, units);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+            Expr symbol_view;
+            memset(&symbol_view, 0, sizeof(symbol_view));
+            symbol_view.kind = EXPR_SYMBOL;
+            symbol_view.as.symbol.name = synthetic;
+            int out_address = lower_address_of(ctx, &symbol_view);
+            if (out_address < 0)
+                return;
+            int tag_const = emit_int_const(ctx, return_err->discriminant);
+            if (tag_const < 0)
+                return;
+            emit_store_mem(ctx, out_address, tag_const, 1);
+            if (ctx->status != IR_LOWER_OK)
+                return;
+            size_t src_off = 0;
+            size_t dst_off = 0;
+            if (!sym_types_enum_payload_offset(nominal_id, err_index, 0, &src_off) ||
+                !sym_types_enum_payload_offset(return_nominal, (size_t)(return_err - return_entry->fields), 0, &dst_off)){
+                ctx->status = IR_LOWER_INVALID_AST;
+                return;
+            }
+            int src_address = base_address;
+            int dst_address = out_address;
+            {
+                int soff = emit_int_const(ctx, (int64_t)src_off);
+                int doff = emit_int_const(ctx, (int64_t)dst_off);
+                if (soff < 0 || doff < 0)
+                    return;
+                if (src_off){
+                    src_address = emit_int_binary(ctx, BINARY_ADD, base_address, soff);
+                    if (src_address < 0)
+                        return;
+                }
+                if (dst_off){
+                    dst_address = emit_int_binary(ctx, BINARY_ADD, out_address, doff);
+                    if (dst_address < 0)
+                        return;
+                }
+            }
+            SymTypeRef src_payload = err_variant->payload_types[0];
+            SymTypeRef dst_payload = return_err->payload_types[0];
+            if (ref_is_aggregate(src_payload)){
+                if (lower_copy_aggregate(ctx, dst_address, src_address, dst_payload) < 0)
+                    return;
+            } else {
+                int kind = ref_category_kind_ir(src_payload);
+                int loaded = emit_load_mem(ctx, src_address, kind);
+                if (loaded < 0)
+                    return;
+                loaded = emit_cast_to(ctx, loaded, kind == 3 || kind == 4 ? 1 : kind);
+                if (ctx->status != IR_LOWER_OK)
+                    return;
+                if (dst_payload.kind == SYM_TYPE_REF_SCALAR)
+                    loaded = emit_wrap_to(ctx, loaded, dst_payload.scalar);
+                emit_store_mem(ctx, dst_address, loaded, ref_category_kind_ir(dst_payload));
+                if (ctx->status != IR_LOWER_OK)
+                    return;
+            }
+            if (emit_aggregate_return_copy(ctx, out_address) < 0)
+                return;
+            int zero_ret = emit_int_const(ctx, 0);
+            if (zero_ret < 0)
+                return;
+            IrInstruction *instruction = make_instruction(IR_RETURN);
+            if (!instruction){
+                ctx->status = IR_LOWER_OUT_OF_MEMORY;
+                return;
+            }
+            instruction->source1 = zero_ret;
+            set_instr_kind(instruction, 1);
+            emit(ctx, instruction);
+        }
+        emit_label(ctx, label_ok);
+        {
+            size_t poff = 0;
+            if (!sym_types_enum_payload_offset(nominal_id, ok_index, 0, &poff)){
+                ctx->status = IR_LOWER_INVALID_AST;
+                return;
+            }
+            SymTypeRef payload = ok_variant->payload_types[0];
+            int payload_address = base_address;
+            if (poff){
+                int offset = emit_int_const(ctx, (int64_t)poff);
+                if (offset < 0)
+                    return;
+                payload_address = emit_int_binary(ctx, BINARY_ADD, base_address, offset);
+                if (payload_address < 0)
+                    return;
+            }
+            if (ref_is_aggregate(payload)){
+                char synthetic[32];
+                snprintf(synthetic, sizeof(synthetic), "%%agg%d", ctx->next_agg++);
+                int var_id = -1;
+                int created = 0;
+                declare_variable_ref(ctx, synthetic, payload, &var_id, &created);
+                if (ctx->status != IR_LOWER_OK)
+                    return;
+                int zero = emit_int_const(ctx, 0);
+                if (zero < 0)
+                    return;
+                size_t punits = (ref_byte_size(payload) + 7) / 8;
+                if (!punits)
+                    punits = 1;
+                emit_binding(ctx, IR_DECLARE, synthetic, var_id, zero, punits);
+                if (ctx->status != IR_LOWER_OK)
+                    return;
+                Expr symbol_view;
+                memset(&symbol_view, 0, sizeof(symbol_view));
+                symbol_view.kind = EXPR_SYMBOL;
+                symbol_view.as.symbol.name = synthetic;
+                int dst_address = lower_address_of(ctx, &symbol_view);
+                if (dst_address < 0)
+                    return;
+                if (lower_copy_aggregate(ctx, dst_address, payload_address, payload) < 0)
+                    return;
+                *result = dst_address;
+                return;
+            }
+            int loaded = emit_load_mem(ctx, payload_address, ref_category_kind_ir(payload));
+            if (loaded < 0)
+                return;
+            *result = loaded;
+            return;
+        }
+    }
     case EXPR_VARIANT_CTOR: {
         const SymNominal *entry = sym_types_nominal(expr->as.variant_ctor.nominal_id);
         if (!entry || !entry->is_enum || !sym_types_layout(expr->as.variant_ctor.nominal_id)){

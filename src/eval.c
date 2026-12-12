@@ -14,6 +14,9 @@
 #define MAX_STMT_DEPTH 256
 #define MAX_LOOP_ITERATIONS 100000ul
 static unsigned long loop_iterations;
+/* Enclosing function return nominal id while its body runs
+ * (for `?` error propagation); saved/restored per call. */
+static int eval_try_return_nominal = -1;
 
 typedef double (*MathFunction)(double);
 static double builtin_identity(double value){
@@ -828,7 +831,11 @@ static EvalStatus eval_call(const Expr *expr, const Environment *env, double *re
             return EVAL_OUT_OF_MEMORY;
         }
     }
+    int saved_try_nominal = eval_try_return_nominal;
+    eval_try_return_nominal = function->return_type.kind == SYM_TYPE_REF_NOMINAL
+        ? function->return_type.nominal_id : -1;
     EvalStatus status = eval_statement_node(function->body, &local, result, depth);
+    eval_try_return_nominal = saved_try_nominal;
     environment_free(&local);
     if (status == EVAL_RETURN){
         if (ref_is_scalar(function->return_type, SYM_TYPE_CHAR))
@@ -950,6 +957,125 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
         }
         *result = (double)address;
         return EVAL_OK;
+    }
+    case EXPR_TRY: {
+        const Expr *operand = expr->as.try_expr.operand;
+        int nominal_id = -1;
+        if (operand->kind == EXPR_VARIANT_CTOR)
+            nominal_id = operand->as.variant_ctor.nominal_id;
+        else if (operand->kind == EXPR_CALL){
+            const FunctionEntry *callee = environment_get_function(env, operand->as.call.name);
+            if (callee && callee->return_type.kind == SYM_TYPE_REF_NOMINAL)
+                nominal_id = callee->return_type.nominal_id;
+        }
+        if (nominal_id < 0)
+            expr_nominal_type(operand, env, &nominal_id);
+        const SymNominal *entry = nominal_id >= 0 ? sym_types_nominal(nominal_id) : NULL;
+        if (!entry || !entry->is_enum || !sym_types_enum_tagged(nominal_id))
+            return EVAL_INVALID_EXPRESSION;
+        const SymField *ok_variant = sym_types_field(nominal_id, "Ok", 2);
+        const SymField *err_variant = sym_types_field(nominal_id, "Err", 3);
+        if (!ok_variant || !err_variant || ok_variant->payload_count != 1 || err_variant->payload_count != 1 ||
+            eval_try_return_nominal < 0)
+            return EVAL_INVALID_EXPRESSION;
+        size_t base_address = 0;
+        if (operand->kind == EXPR_VARIANT_CTOR || operand->kind == EXPR_CALL){
+            double addr_value = 0.0;
+            EvalStatus status = eval_node(operand, env, &addr_value, depth + 1);
+            if (status != EVAL_OK)
+                return status;
+            base_address = (size_t)(int64_t)addr_value;
+        } else if (operand->kind == EXPR_SYMBOL &&
+                   environment_entry_nominal(env, operand->as.symbol.name) < 0){
+            double addr_value = 0.0;
+            EvalStatus status = eval_node(operand, env, &addr_value, depth + 1);
+            if (status != EVAL_OK)
+                return status;
+            base_address = (size_t)(int64_t)addr_value;
+        } else {
+            EvalStatus status = eval_object_address(operand, (Environment *)env, &base_address, depth + 1);
+            if (status != EVAL_OK)
+                return status;
+        }
+        int64_t disc = 0;
+        if (!base_address || !environment_mem_read(env, base_address, &disc, sizeof(disc)))
+            return EVAL_INVALID_EXPRESSION;
+        size_t ok_index = (size_t)(ok_variant - entry->fields);
+        size_t err_index = (size_t)(err_variant - entry->fields);
+        if (disc == ok_variant->discriminant){
+            size_t poff = 0;
+            if (!sym_types_enum_payload_offset(nominal_id, ok_index, 0, &poff))
+                return EVAL_INVALID_EXPRESSION;
+            SymTypeRef payload = ok_variant->payload_types[0];
+            int payload_is_agg = payload.kind == SYM_TYPE_REF_ARRAY ||
+                (payload.kind == SYM_TYPE_REF_NOMINAL && sym_types_nominal(payload.nominal_id) &&
+                 (!sym_types_nominal(payload.nominal_id)->is_enum || sym_types_enum_tagged(payload.nominal_id)));
+            if (payload_is_agg){
+                size_t psize = 0, palign = 0;
+                if (!sym_type_ref_size_align(payload, &psize, &palign))
+                    return EVAL_INVALID_EXPRESSION;
+                size_t units = (psize + 7) / 8;
+                if (!units) units = 1;
+                size_t copy_address = environment_alloc_bytes((Environment *)env, units * 8);
+                if (!copy_address)
+                    return EVAL_OUT_OF_MEMORY;
+                memset(env->memory->bytes + copy_address, 0, units * 8);
+                if (base_address + poff + psize > env->memory->used)
+                    return EVAL_INVALID_EXPRESSION;
+                memcpy(env->memory->bytes + copy_address, env->memory->bytes + base_address + poff, psize);
+                *result = (double)copy_address;
+                return EVAL_OK;
+            }
+            return read_memory_value(env, base_address + poff, ref_category_kind(payload), result);
+        }
+        if (disc != err_variant->discriminant)
+            return EVAL_INVALID_EXPRESSION;
+        {
+            const SymNominal *return_entry = sym_types_nominal(eval_try_return_nominal);
+            const SymField *return_err = return_entry
+                ? sym_types_field(eval_try_return_nominal, "Err", 3) : NULL;
+            if (!return_entry || !return_err || return_err->payload_count != 1 ||
+                !sym_types_layout(eval_try_return_nominal))
+                return EVAL_INVALID_EXPRESSION;
+            return_entry = sym_types_nominal(eval_try_return_nominal);
+            size_t units = (return_entry->size + 7) / 8;
+            if (!units)
+                units = 1;
+            size_t address = environment_alloc_bytes((Environment *)env, units * 8);
+            if (!address)
+                return EVAL_OUT_OF_MEMORY;
+            memset(env->memory->bytes + address, 0, units * 8);
+            int64_t tag = return_err->discriminant;
+            if (!environment_mem_write(env, address, &tag, sizeof(tag)))
+                return EVAL_INVALID_EXPRESSION;
+            size_t src_off = 0;
+            size_t dst_off = 0;
+            if (!sym_types_enum_payload_offset(nominal_id, err_index, 0, &src_off) ||
+                !sym_types_enum_payload_offset(eval_try_return_nominal, (size_t)(return_err - return_entry->fields), 0, &dst_off))
+                return EVAL_INVALID_EXPRESSION;
+            SymTypeRef src_payload = err_variant->payload_types[0];
+            SymTypeRef dst_payload = return_err->payload_types[0];
+            int src_is_agg = src_payload.kind == SYM_TYPE_REF_ARRAY ||
+                (src_payload.kind == SYM_TYPE_REF_NOMINAL && sym_types_nominal(src_payload.nominal_id) &&
+                 (!sym_types_nominal(src_payload.nominal_id)->is_enum || sym_types_enum_tagged(src_payload.nominal_id)));
+            if (src_is_agg){
+                size_t psize = 0, palign = 0;
+                if (!sym_type_ref_size_align(src_payload, &psize, &palign) ||
+                    base_address + src_off + psize > env->memory->used)
+                    return EVAL_INVALID_EXPRESSION;
+                memcpy(env->memory->bytes + address + dst_off, env->memory->bytes + base_address + src_off, psize);
+            } else {
+                double pvalue = 0.0;
+                EvalStatus status = read_memory_value(env, base_address + src_off, ref_category_kind(src_payload), &pvalue);
+                if (status != EVAL_OK)
+                    return status;
+                status = write_memory_value(env, address + dst_off, ref_category_kind(dst_payload), pvalue);
+                if (status != EVAL_OK)
+                    return status;
+            }
+            *result = (double)address;
+            return EVAL_RETURN;
+        }
     }
     case EXPR_MATCH: {
         int nominal_id = -1;
@@ -1254,6 +1380,10 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
         }
         double value;
         EvalStatus status = eval_node(expr->as.unary.operand, env, &value, depth + 1);
+        if (status == EVAL_RETURN){
+            *result = value;
+            return status;
+        }
         if (status != EVAL_OK)
             return status;
         if (expr->as.unary.op == UNARY_NEGATIVE && expr_is_typed_int(expr->as.unary.operand, env)){
@@ -1273,6 +1403,10 @@ static EvalStatus eval_node(const Expr *expr, const Environment *env, double *re
     case EXPR_BINARY: {
         double left, right;
         EvalStatus status = eval_node(expr->as.binary.left, env, &left, depth + 1);
+        if (status == EVAL_RETURN){
+            *result = left;
+            return status;
+        }
         if (status != EVAL_OK)
             return status;
         if (expr->as.binary.op == BINARY_AND && left == 0.0){
@@ -1458,6 +1592,10 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
             return EVAL_INVALID_EXPRESSION;
         double value;
         EvalStatus status = eval_node(stmt->as.let.initializer, env, &value, depth);
+        if (status == EVAL_RETURN){
+            *result = value;
+            return status;
+        }
         if (status != EVAL_OK)
             return status;
         if (declared.kind == SYM_TYPE_REF_POINTER){
@@ -1701,6 +1839,10 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         }
         double value;
         EvalStatus status = eval_node(stmt->as.assign.value, env, &value, depth);
+        if (status == EVAL_RETURN){
+            *result = value;
+            return status;
+        }
         if (status != EVAL_OK)
             return status;
         if (entry_kind == 3){
@@ -1731,6 +1873,10 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
     case STMT_IF: {
         double condition = 0.0;
         EvalStatus status = eval_node(stmt->as.if_statement.condition, env, &condition, depth);
+        if (status == EVAL_RETURN){
+            *result = condition;
+            return status;
+        }
         if (status != EVAL_OK)
             return status;
         if (condition != 0.0)
@@ -1755,6 +1901,10 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
         for (;;){
             double condition = 0.0;
             EvalStatus status = eval_node(stmt->as.while_statement.condition, env, &condition, depth);
+            if (status == EVAL_RETURN){
+                *result = condition;
+                return status;
+            }
             if (status != EVAL_OK)
                 return status;
             if (condition == 0.0)
@@ -1800,6 +1950,11 @@ static EvalStatus eval_statement_node(const Stmt *stmt, Environment *env, double
             if (stmt->as.for_statement.condition){
                 double condition = 0.0;
                 status = eval_node(stmt->as.for_statement.condition, &local, &condition, depth + 1);
+                if (status == EVAL_RETURN){
+                    environment_free(&local);
+                    *result = condition;
+                    return status;
+                }
                 if (status != EVAL_OK){
                     environment_free(&local);
                     return status;

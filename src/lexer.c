@@ -315,6 +315,7 @@ Token lexer_next_token(Lexer *lexer)
     advance(lexer);
 
     switch (c) {
+        case '?': return make_token(lexer, TOKEN_QUESTION, start, line, column);
         case '+': return make_token(lexer, TOKEN_PLUS, start, line, column);
         case '-':
             if (match(lexer, '>'))

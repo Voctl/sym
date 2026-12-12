@@ -89,6 +89,10 @@ static void print_node(FILE *stream, const Expr *expr, int parent_precedence, in
     case EXPR_NULL:
         fputs("null", stream);
         break;
+    case EXPR_TRY:
+        print_node(stream, expr->as.try_expr.operand, current_precedence, 0, BINARY_ADD);
+        fputc('?', stream);
+        break;
     case EXPR_VARIANT_CTOR: {
         const SymNominal *entry = sym_types_nominal(expr->as.variant_ctor.nominal_id);
         fprintf(stream, "%s.%s(", entry && entry->name ? entry->name : "?", expr->as.variant_ctor.variant);

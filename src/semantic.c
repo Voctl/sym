@@ -76,6 +76,8 @@ static SemanticStatus analyze_expr(const Expr *expr, const Environment *scope, S
         }
         return analyze_expr(expr->as.field.base, scope, diag, function_name);
     }
+    case EXPR_TRY:
+        return analyze_expr(expr->as.try_expr.operand, scope, diag, function_name);
     case EXPR_VARIANT_CTOR: {
         for (size_t i = 0; i < expr->as.variant_ctor.argument_count; i++){
             SemanticStatus status = analyze_expr(expr->as.variant_ctor.arguments[i], scope, diag, function_name);

@@ -1,0 +1,19 @@
+// Result-style error propagation with the ? operator.
+enum Res: i32 { Ok(i64), Err(i64) }
+fn div2(a: i64) -> Res {
+    if (a == 0) { return Res.Err(1); }
+    return Res.Ok(84 / a);
+}
+fn compute(a: i64) -> Res {
+    let v: i64 = div2(a)?;
+    return Res.Ok(v + 1);
+}
+fn main() -> i32 {
+    let good: Res = compute(2);
+    let v: i64 = match good { Res.Ok(v) => v, Res.Err(e) => 0 };
+    print(to_f64(v));
+    let bad: Res = compute(0);
+    let e: i64 = match bad { Res.Ok(v) => v, Res.Err(e) => e };
+    if (e != 1) { return 1; }
+    return 0;
+}

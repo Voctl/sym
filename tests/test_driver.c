@@ -435,6 +435,14 @@ static void test_modules(void){
     status = system(exe_path);
     assert(status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
+static void test_try(void){
+    const char *compiler = find_compiler();
+    assert(compiler != NULL);
+    compile_and_exit(compiler, "sym_driver_try_basic.sym",
+        "enum Res: i32 { Ok(i64), Err(i64) } fn div2(a: i64) -> Res { if (a == 0) { return Res.Err(1); } return Res.Ok(84 / a); } fn compute(a: i64) -> Res { let v: i64 = div2(a)?; return Res.Ok(v + 1); } fn main() -> i32 { let r1: Res = compute(2); let v1: i64 = match r1 { Res.Ok(v) => v, Res.Err(e) => 0 }; if (v1 != 43) { return 1; } let r2: Res = compute(0); let v2: i64 = match r2 { Res.Ok(v) => v, Res.Err(e) => e }; if (v2 != 1) { return 2; } return 0; }", 0);
+    compile_and_exit(compiler, "sym_driver_try_chain.sym",
+        "enum Res: i32 { Ok(i64), Err(i64) } fn step(x: i64) -> Res { if (x < 0) { return Res.Err(x); } return Res.Ok(x + 1); } fn go(x: i64) -> Res { let a: i64 = step(x)?; let b: i64 = step(a)?; return Res.Ok(b * 2); } fn main() -> i32 { let r: Res = go(20); let v: i64 = match r { Res.Ok(v) => v, Res.Err(e) => 0 }; if (v != 44) { return 1; } let r2: Res = go(-5); let e2: i64 = match r2 { Res.Ok(v) => v, Res.Err(e) => e }; if (e2 != -5) { return 2; } return 0; }", 0);
+}
 static void test_match(void){
     const char *compiler = find_compiler();
     assert(compiler != NULL);
@@ -669,6 +677,7 @@ int main(void){
     test_for_loops();
     test_match();
     test_modules();
+    test_try();
     test_layout_matches_c();
     test_object_only_and_dumps();
     test_io_program();
