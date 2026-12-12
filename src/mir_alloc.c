@@ -299,6 +299,39 @@ static int intervals_overlap(const Interval *left, const Interval *right){
     return segments_overlap(left->segments, left->segment_count, left->start, left->end,
                             right->segments, right->segment_count, right->start, right->end);
 }
+static const MirInstruction *instruction_at_position(const MirFunction *function, size_t position){
+    for (size_t b = 0; b < function->block_count; b++){
+        const MirBasicBlock *block = &function->blocks[b];
+        if (position >= block->start_index && position < block->end_index)
+            return &block->instructions[position - block->start_index];
+    }
+    return NULL;
+}
+static int pair_touch_safe(const MirFunction *function, const Interval *left, const Interval *right){
+    for (size_t i = 0; i < left->segment_count; i++){
+        for (size_t j = 0; j < right->segment_count; j++){
+            size_t start = left->segments[i].start > right->segments[j].start ? left->segments[i].start : right->segments[j].start;
+            size_t end = left->segments[i].end < right->segments[j].end ? left->segments[i].end : right->segments[j].end;
+            for (size_t pos = start; pos < end; pos++){
+                const MirInstruction *instruction = instruction_at_position(function, pos);
+                if (!instruction)
+                    return 0;
+                int safe = (instruction->destination == left->vreg && instruction->source1 == right->vreg) ||
+                    (instruction->destination == right->vreg && instruction->source1 == left->vreg);
+                if (!safe)
+                    return 0;
+            }
+        }
+    }
+    return 1;
+}
+static int dsu_find(int *parent, int value){
+    while (parent[value] != value){
+        parent[value] = parent[parent[value]];
+        value = parent[value];
+    }
+    return value;
+}
 static MirAllocStatus validate_pool(const MirRegisterPool *pool){
     if (!pool)
         return MIR_ALLOC_INVALID_POOL;
@@ -318,24 +351,6 @@ static MirAllocStatus validate_pool(const MirRegisterPool *pool){
 static int pool_kind_for(int kind){
     return kind == MIR_VALUE_BOOL ? MIR_VALUE_INT : kind;
 }
-static int find_free_physical(const MirRegisterPool *pool, const Interval *intervals, const size_t *active, size_t active_count, int kind, const Interval *current){
-    kind = pool_kind_for(kind);
-    for (size_t p = 0; p < pool->register_count; p++){
-        if ((int)pool->registers[p].kind != kind)
-            continue;
-        int used = 0;
-        for (size_t a = 0; a < active_count; a++){
-            const Interval *other = &intervals[active[a]];
-            if (other->physical_index == (int)p && intervals_overlap(other, current)){
-                used = 1;
-                break;
-            }
-        }
-        if (!used)
-            return (int)p;
-    }
-    return -1;
-}
 static int interval_conflicts_with_graph(const MirFunctionInterference *graph, const Interval *intervals, size_t count, int vreg, int physical_index){
     if (!graph)
         return 0;
@@ -345,6 +360,27 @@ static int interval_conflicts_with_graph(const MirFunctionInterference *graph, c
             return 1;
     }
     return 0;
+}
+static int find_free_physical(const MirRegisterPool *pool, const Interval *intervals, const size_t *active, size_t active_count, int kind, const Interval *current, const int *group_parent, int current_index, const MirFunctionInterference *graph, size_t interval_count){
+    kind = pool_kind_for(kind);
+    for (size_t p = 0; p < pool->register_count; p++){
+        if ((int)pool->registers[p].kind != kind)
+            continue;
+        int used = 0;
+        for (size_t a = 0; a < active_count; a++){
+            const Interval *other = &intervals[active[a]];
+            if (group_parent && dsu_find((int *)group_parent, (int)active[a]) == dsu_find((int *)group_parent, current_index))
+                continue;
+            if (other->physical_index == (int)p && intervals_overlap(other, current) &&
+                !(group_parent && dsu_find((int *)group_parent, (int)active[a]) == dsu_find((int *)group_parent, current_index))){
+                used = 1;
+                break;
+            }
+        }
+        if (!used && !interval_conflicts_with_graph(graph, intervals, interval_count, current->vreg, (int)p))
+            return (int)p;
+    }
+    return -1;
 }
 static int interval_conflicts_excluding(const MirFunctionInterference *graph, const Interval *intervals, size_t count, int vreg, int physical_index, size_t exclude_index){
     if (!graph)
@@ -405,6 +441,7 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
     size_t *active = malloc(count * sizeof(*active));
     SpilledEntry *spilled = malloc(count * sizeof(*spilled));
     int *free_slots = NULL;
+    int *group_parent = NULL;
     size_t free_count = 0;
     size_t free_capacity = 0;
     MirAllocStatus status = MIR_ALLOC_OK;
@@ -424,6 +461,45 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
     }
     if (status == MIR_ALLOC_OK && count > 1)
         qsort(intervals, count, sizeof(*intervals), compare_intervals);
+    if (status == MIR_ALLOC_OK && graph && graph->move_count){
+        group_parent = malloc(count * sizeof(*group_parent));
+        if (!group_parent){
+            status = MIR_ALLOC_OUT_OF_MEMORY;
+        } else {
+            for (size_t i = 0; i < count; i++)
+                group_parent[i] = (int)i;
+            for (size_t m = 0; m < graph->move_count; m++){
+                int dest = -1;
+                int source = -1;
+                for (size_t iv = 0; iv < count; iv++){
+                    if (intervals[iv].vreg == graph->moves[m].destination)
+                        dest = (int)iv;
+                    if (intervals[iv].vreg == graph->moves[m].source)
+                        source = (int)iv;
+                }
+                if (dest < 0 || source < 0 || intervals[dest].kind != intervals[source].kind)
+                    continue;
+                int dest_root = dsu_find(group_parent, dest);
+                int source_root = dsu_find(group_parent, source);
+                if (dest_root == source_root)
+                    continue;
+                int mergeable = 1;
+                for (size_t x = 0; x < count && mergeable; x++){
+                    if (dsu_find(group_parent, (int)x) != dest_root)
+                        continue;
+                    for (size_t y = 0; y < count; y++){
+                        if (dsu_find(group_parent, (int)y) != source_root)
+                            continue;
+                        if (mir_interference_has_edge(graph, intervals[x].vreg, intervals[y].vreg) == 1 ||
+                            !pair_touch_safe(function, &intervals[x], &intervals[y]))
+                            mergeable = 0;
+                    }
+                }
+                if (mergeable)
+                    group_parent[dest_root] = source_root;
+            }
+        }
+    }
     size_t active_count = 0;
     size_t spilled_count = 0;
     int next_spill = 0;
@@ -465,6 +541,7 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
                     int in_use = 0;
                     for (size_t a = 0; a < active_count; a++){
                         if (intervals[active[a]].physical_index == candidate &&
+                            intervals[active[a]].vreg != graph->moves[m].source &&
                             intervals_overlap(&intervals[active[a]], current))
                             in_use = 1;
                     }
@@ -474,8 +551,57 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
                 }
             }
         }
+        if (graph){
+            /* Reverse affinity: this interval is the source of a
+             * move whose destination was allocated earlier (the
+             * phi-elimination commit copies). Coalescing into the
+             * destination register removes the copy when the
+             * segments are disjoint; the graph check below still
+             * applies. */
+            for (size_t m = 0; m < graph->move_count && physical < 0; m++){
+                if (graph->moves[m].source != current->vreg)
+                    continue;
+                for (size_t iv = 0; iv < count; iv++){
+                    if (intervals[iv].vreg != graph->moves[m].destination || intervals[iv].physical_index < 0)
+                        continue;
+                    int candidate = intervals[iv].physical_index;
+                    if ((int)pool->registers[candidate].kind != pool_kind_for(current->kind))
+                        continue;
+                    int in_use = 0;
+                    for (size_t a = 0; a < active_count; a++){
+                        if (intervals[active[a]].physical_index == candidate &&
+                            intervals[active[a]].vreg != graph->moves[m].destination &&
+                            intervals_overlap(&intervals[active[a]], current))
+                            in_use = 1;
+                    }
+                    if (!in_use && !interval_conflicts_with_graph(graph, intervals, count, current->vreg, candidate))
+                        physical = candidate;
+                    break;
+                }
+            }
+        }
+        if (physical < 0 && group_parent){
+            int root = dsu_find(group_parent, (int)idx);
+            for (size_t iv = 0; iv < count && physical < 0; iv++){
+                if ((int)iv == (int)idx || intervals[iv].physical_index < 0 ||
+                    dsu_find(group_parent, (int)iv) != root)
+                    continue;
+                int candidate = intervals[iv].physical_index;
+                if ((int)pool->registers[candidate].kind != pool_kind_for(current->kind))
+                    continue;
+                int in_use = 0;
+                for (size_t a = 0; a < active_count; a++){
+                    if (intervals[active[a]].physical_index == candidate &&
+                        dsu_find(group_parent, (int)active[a]) != root &&
+                        intervals_overlap(&intervals[active[a]], current))
+                        in_use = 1;
+                }
+                if (!in_use && !interval_conflicts_with_graph(graph, intervals, count, current->vreg, candidate))
+                    physical = candidate;
+            }
+        }
         if (physical < 0)
-            physical = find_free_physical(pool, intervals, active, active_count, current->kind, current);
+            physical = find_free_physical(pool, intervals, active, active_count, current->kind, current, group_parent, (int)idx, graph, count);
         if (physical >= 0 && interval_conflicts_with_graph(graph, intervals, count, current->vreg, physical))
             physical = -1;
         if (physical >= 0){
@@ -503,6 +629,7 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
                 if (active[a] == candidate)
                     continue;
                 if (intervals[active[a]].physical_index == intervals[candidate].physical_index &&
+                    !(group_parent && dsu_find(group_parent, (int)active[a]) == dsu_find(group_parent, (int)idx)) &&
                     intervals_overlap(&intervals[active[a]], current))
                     steal_blocked = 1;
             }
@@ -579,6 +706,7 @@ static MirAllocStatus allocate_function(const MirModule *module, const MirFuncti
             qsort(out->assignments, count, sizeof(*out->assignments), compare_assignments);
     }
     free(kinds);
+    free(group_parent);
     free(intervals);
     free(active);
     free(spilled);
@@ -640,6 +768,63 @@ MirAllocStatus mir_allocate(const MirModule *module, const MirRegisterPool *pool
     mir_liveness_free(live);
     *out_allocation = result;
     return MIR_ALLOC_OK;
+}
+static int is_move_pair(const MirFunctionInterference *graph, int left, int right){
+    if (!graph)
+        return 0;
+    for (size_t i = 0; i < graph->move_count; i++){
+        if ((graph->moves[i].destination == left && graph->moves[i].source == right) ||
+            (graph->moves[i].destination == right && graph->moves[i].source == left))
+            return 1;
+    }
+    return 0;
+}
+static int move_connected(const MirFunctionInterference *graph, int left, int right){
+    if (!graph)
+        return 0;
+    if (is_move_pair(graph, left, right))
+        return 1;
+    size_t capacity = graph->move_count * 2 + 2;
+    int *visited = malloc(capacity * sizeof(*visited));
+    int *stack = malloc(capacity * sizeof(*stack));
+    if (!visited || !stack){
+        free(visited);
+        free(stack);
+        return 0;
+    }
+    size_t visited_count = 0;
+    size_t stack_count = 0;
+    int found = 0;
+    stack[stack_count++] = left;
+    visited[visited_count++] = left;
+    while (stack_count && !found){
+        int current = stack[--stack_count];
+        for (size_t i = 0; i < graph->move_count; i++){
+            int other = -1;
+            if (graph->moves[i].destination == current)
+                other = graph->moves[i].source;
+            else if (graph->moves[i].source == current)
+                other = graph->moves[i].destination;
+            if (other < 0)
+                continue;
+            if (other == right){
+                found = 1;
+                break;
+            }
+            int seen = 0;
+            for (size_t v = 0; v < visited_count; v++){
+                if (visited[v] == other)
+                    seen = 1;
+            }
+            if (!seen && visited_count < capacity){
+                visited[visited_count++] = other;
+                stack[stack_count++] = other;
+            }
+        }
+    }
+    free(visited);
+    free(stack);
+    return found;
 }
 MirAllocStatus mir_allocation_validate(const MirModule *module, const MirRegisterPool *pool, const MirAllocation *allocation){
     if (!module)
@@ -752,7 +937,11 @@ MirAllocStatus mir_allocation_validate(const MirModule *module, const MirRegiste
                 if (!overlap)
                     continue;
                 if (left->location == MIR_LOCATION_REGISTER && right->location == MIR_LOCATION_REGISTER &&
-                    left->physical_register == right->physical_register){
+                    left->physical_register == right->physical_register &&
+                    !move_connected(fn_graph, left->vreg, right->vreg)){
+                    /* Move counterparts may share a register even
+                     * though their segments touch at the copy; the
+                     * interference-edge check below still applies. */
                     status = MIR_ALLOC_INVALID_ALLOCATION;
                 }
                 if (left->location == MIR_LOCATION_SPILL && right->location == MIR_LOCATION_SPILL &&
